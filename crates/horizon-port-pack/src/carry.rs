@@ -623,9 +623,9 @@ fn loot_condition(kind: &str) -> bool {
 /// one `condition` (`all_of` for several), `functions` become `modifier`,
 /// and conditions and functions name their kind in `type`. A tool match on
 /// silk touch alone, or on shears alone, becomes 26.3's
-/// `minecraft:tool/can_silk_touch` or `minecraft:tool/can_shear`. Number
-/// providers written as a bare `{min, max}` get their `type`
-/// ([`type_number`]).
+/// `minecraft:tool/can_silk_touch` or `minecraft:tool/can_shear`. A tag
+/// entry's `name` becomes `items`. Number providers written as a bare
+/// `{min, max}` get their `type` ([`type_number`]).
 pub fn upgrade_loot(v: &mut Value) {
     match v {
         Value::Array(a) => a.iter_mut().for_each(upgrade_loot),
@@ -638,6 +638,14 @@ pub fn upgrade_loot(v: &mut Value) {
             {
                 o.remove("value");
                 o.insert("type".to_owned(), json!("minecraft:empty"));
+            }
+            // 1.21.1's TagEntry named its tag in `name`; 26.3 requires `items`, with a `#`.
+            if matches!(
+                o.get("type").and_then(Value::as_str),
+                Some("minecraft:tag" | "tag")
+            ) && let Some(Value::String(tag)) = o.remove("name")
+            {
+                o.insert("items".to_owned(), json!(format!("#{tag}")));
             }
             if let Some(Value::Array(pools)) = o.get_mut("pools") {
                 for pool in pools {
@@ -3435,6 +3443,32 @@ mod tests {
             json!([{"type": "minecraft:empty", "weight": 3},
                 {"type": "minecraft:loot_table", "value": "m:other"}])
         );
+    }
+
+    /// 26.3 names a tag entry's tag in `items`, and refuses to open a world over a table still
+    /// using `name`. An item entry keeps its `name`.
+    #[test]
+    fn loot_tag_entries_name_their_tag_in_items() {
+        let mut table = json!({"pools": [{"rolls": 1.0, "entries": [
+            {"type": "minecraft:tag", "name": "m:gems", "expand": true, "weight": 3},
+            {"type": "minecraft:alternatives", "children": [
+                {"type": "tag", "name": "m:gems", "expand": false},
+                {"type": "minecraft:item", "name": "m:bag", "functions": [
+                    {"function": "minecraft:set_contents", "component": "minecraft:container",
+                        "entries": [{"type": "minecraft:tag", "name": "c:ingots", "expand": true}]}]}]}]}]});
+        upgrade_loot(&mut table);
+        assert_eq!(
+            table["pools"][0]["entries"],
+            json!([{"type": "minecraft:tag", "items": "#m:gems", "expand": true, "weight": 3},
+                {"type": "minecraft:alternatives", "children": [
+                    {"type": "tag", "items": "#m:gems", "expand": false},
+                    {"type": "minecraft:item", "name": "m:bag", "modifier": [
+                        {"type": "minecraft:set_contents", "component": "minecraft:container",
+                            "entries": [{"type": "minecraft:tag", "items": "#c:ingots", "expand": true}]}]}]}])
+        );
+        let done = table.clone();
+        upgrade_loot(&mut table);
+        assert_eq!(table, done, "a table already in 26.3's shape is left alone");
     }
 
     /// 26.3 has neither `block_state_property` nor a `reference` function, and refuses to open a
