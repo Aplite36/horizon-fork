@@ -661,8 +661,9 @@ pub fn upgrade_loot(v: &mut Value) {
                 list.iter_mut().for_each(upgrade_function);
                 o.insert("modifier".to_owned(), Value::Array(list));
             }
-            // `condition` and `modifier` are done. The others hold item data (`set_components`,
-            // `set_custom_data`, `filtered`), where custom data may look like loot.
+            // `condition` and `modifier` are not walked again. The others hold item data
+            // (`set_components`, `set_custom_data`, `filtered`), where custom data may look
+            // like loot.
             for (k, x) in o.iter_mut() {
                 if !matches!(
                     k.as_str(),
@@ -3480,7 +3481,7 @@ mod tests {
                     {"function": "minecraft:set_contents", "component": "minecraft:container",
                         "entries": [{"type": "minecraft:tag", "name": "c:ingots", "expand": true}]},
                     {"function": "minecraft:set_components", "components": {
-                        "minecraft:custom_data": {"type": "tag", "name": "quest_key"}}},
+                        "minecraft:custom_data": {"pools": [{"entries": [{"type": "tag", "name": "quest_key"}]}]}}},
                     {"function": "minecraft:set_custom_data",
                         "tag": {"pools": [{"entries": [{"type": "minecraft:tag", "name": "m:marker"}]}]}}]}]},
             {"type": "minecraft:loot_table", "value": {"pools": [{"rolls": 1.0, "entries": [
@@ -3496,7 +3497,7 @@ mod tests {
                         {"type": "minecraft:set_contents", "component": "minecraft:container",
                             "entries": [{"type": "minecraft:tag", "items": "#c:ingots", "expand": true}]},
                         {"type": "minecraft:set_components", "components": {
-                            "minecraft:custom_data": {"type": "tag", "name": "quest_key"}}},
+                            "minecraft:custom_data": {"pools": [{"entries": [{"type": "tag", "name": "quest_key"}]}]}}},
                         {"type": "minecraft:set_custom_data",
                             "tag": {"pools": [{"entries": [{"type": "minecraft:tag", "name": "m:marker"}]}]}}]}]},
                 {"type": "minecraft:loot_table", "value": {"pools": [{"rolls": 1.0, "entries": [
