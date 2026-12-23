@@ -639,14 +639,6 @@ pub fn upgrade_loot(v: &mut Value) {
                 o.remove("value");
                 o.insert("type".to_owned(), json!("minecraft:empty"));
             }
-            // 1.21.1's TagEntry named its tag in `name`; 26.3 requires `items`, with a `#`.
-            if matches!(
-                o.get("type").and_then(Value::as_str),
-                Some("minecraft:tag" | "tag")
-            ) && let Some(Value::String(tag)) = o.remove("name")
-            {
-                o.insert("items".to_owned(), json!(format!("#{tag}")));
-            }
             if let Some(Value::Array(pools)) = o.get_mut("pools") {
                 for pool in pools {
                     for key in ["rolls", "bonus_rolls"] {
@@ -654,6 +646,7 @@ pub fn upgrade_loot(v: &mut Value) {
                             type_number(n);
                         }
                     }
+                    upgrade_tag_entries(pool.get_mut("entries"));
                 }
             }
             if let Some(Value::Array(mut list)) = o.remove("conditions") {
@@ -668,13 +661,41 @@ pub fn upgrade_loot(v: &mut Value) {
                 list.iter_mut().for_each(upgrade_function);
                 o.insert("modifier".to_owned(), Value::Array(list));
             }
+            // `condition` and `modifier` are done. The others hold item data (`set_components`,
+            // `set_custom_data`, `filtered`), where custom data may look like loot.
             for (k, x) in o.iter_mut() {
-                if k != "condition" && k != "modifier" {
+                if !matches!(
+                    k.as_str(),
+                    "condition" | "modifier" | "components" | "tag" | "item_filter"
+                ) {
                     upgrade_loot(x);
                 }
             }
         }
         _ => {}
+    }
+}
+
+/// The tag entries of one list of loot entries and of its composite entries' `children`, in
+/// 26.3's shape: 1.21.1's TagEntry named its tag in `name`, 26.3 requires `items`, with a `#`.
+/// Only called on entry lists: custom data may hold an object that looks like a tag entry.
+fn upgrade_tag_entries(entries: Option<&mut Value>) {
+    for entry in entries
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+    {
+        if matches!(
+            entry.get("type").and_then(Value::as_str),
+            Some("minecraft:tag" | "tag")
+        ) && let Some(Value::String(tag)) = entry.remove("name")
+        {
+            entry
+                .entry("items")
+                .or_insert_with(|| json!(format!("#{tag}")));
+        }
+        upgrade_tag_entries(entry.get_mut("children"));
     }
 }
 
@@ -692,6 +713,7 @@ fn upgrade_function(f: &mut Value) {
                 return;
             }
         }
+        "set_contents" => upgrade_tag_entries(f.get_mut("entries")),
         "sequence" => {
             if let Some(Value::Array(mut steps)) =
                 f.as_object_mut().and_then(|o| o.remove("functions"))
@@ -3446,25 +3468,39 @@ mod tests {
     }
 
     /// 26.3 names a tag entry's tag in `items`, and refuses to open a world over a table still
-    /// using `name`. An item entry keeps its `name`.
+    /// using `name`. An item entry keeps its `name`, and custom data is the mod's own.
     #[test]
     fn loot_tag_entries_name_their_tag_in_items() {
         let mut table = json!({"pools": [{"rolls": 1.0, "entries": [
             {"type": "minecraft:tag", "name": "m:gems", "expand": true, "weight": 3},
             {"type": "minecraft:alternatives", "children": [
-                {"type": "tag", "name": "m:gems", "expand": false},
+                {"type": "minecraft:group", "children": [
+                    {"type": "tag", "name": "m:gems", "expand": false}]},
                 {"type": "minecraft:item", "name": "m:bag", "functions": [
                     {"function": "minecraft:set_contents", "component": "minecraft:container",
-                        "entries": [{"type": "minecraft:tag", "name": "c:ingots", "expand": true}]}]}]}]}]});
+                        "entries": [{"type": "minecraft:tag", "name": "c:ingots", "expand": true}]},
+                    {"function": "minecraft:set_components", "components": {
+                        "minecraft:custom_data": {"type": "tag", "name": "quest_key"}}},
+                    {"function": "minecraft:set_custom_data",
+                        "tag": {"pools": [{"entries": [{"type": "minecraft:tag", "name": "m:marker"}]}]}}]}]},
+            {"type": "minecraft:loot_table", "value": {"pools": [{"rolls": 1.0, "entries": [
+                {"type": "minecraft:tag", "name": "m:gems", "expand": true}]}]}}]}]});
         upgrade_loot(&mut table);
         assert_eq!(
             table["pools"][0]["entries"],
             json!([{"type": "minecraft:tag", "items": "#m:gems", "expand": true, "weight": 3},
                 {"type": "minecraft:alternatives", "children": [
-                    {"type": "tag", "items": "#m:gems", "expand": false},
+                    {"type": "minecraft:group", "children": [
+                        {"type": "tag", "items": "#m:gems", "expand": false}]},
                     {"type": "minecraft:item", "name": "m:bag", "modifier": [
                         {"type": "minecraft:set_contents", "component": "minecraft:container",
-                            "entries": [{"type": "minecraft:tag", "items": "#c:ingots", "expand": true}]}]}]}])
+                            "entries": [{"type": "minecraft:tag", "items": "#c:ingots", "expand": true}]},
+                        {"type": "minecraft:set_components", "components": {
+                            "minecraft:custom_data": {"type": "tag", "name": "quest_key"}}},
+                        {"type": "minecraft:set_custom_data",
+                            "tag": {"pools": [{"entries": [{"type": "minecraft:tag", "name": "m:marker"}]}]}}]}]},
+                {"type": "minecraft:loot_table", "value": {"pools": [{"rolls": 1.0, "entries": [
+                    {"type": "minecraft:tag", "items": "#m:gems", "expand": true}]}]}}])
         );
         let done = table.clone();
         upgrade_loot(&mut table);
