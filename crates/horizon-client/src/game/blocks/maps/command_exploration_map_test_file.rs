@@ -40,6 +40,7 @@ mod command_exploration_map_tests {
         )
         .unwrap();
         game.end.set_locator(Some(Arc::new(terrain)));
+        game.load_server_loot();
         assert!(game.run_command("difficulty normal"));
         assert!(game.run_command("forceload add 0 0"));
         // Independent normal-world destination control, not the command result.
@@ -346,6 +347,7 @@ mod added_preservation_tests {
     fn rolled_maps_are_searched_before_they_are_placed() {
         let mut game_resources = None;
         let mut game = game("map-loot-no-destination", &mut game_resources);
+        game.load_server_loot();
         let map = |required| {
             let mut map = ItemStack::new("minecraft:map", 1);
             let search = ExplorationMap::from_json(&json!({
