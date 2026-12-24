@@ -605,19 +605,11 @@ impl Game<'_> {
         self.gui.atlas.dynamic_sprites = dynamic_sprites;
         self.standalone_geometry = standalone_geometry;
         self.instance_groups.borrow_mut().clear();
-        self.prepared_world_texts.borrow_mut().clear();
-        // The new atlas's skin and map slots are blank: players and maps
-        // upload into it again instead of naming sprites it does not have.
-        self.skin_slots.forget();
+        self.forget_atlas_slots();
         self.skin_downloads
             .borrow_mut()
             .set_resource_root(self.pack.source.clone());
-        self.maps.slots.forget();
-        self.map_patches.clear();
-        self.text_patches.get_mut().clear();
-        // Kept mod block entities name the old atlas's sprites, and their view distances the old
-        // registry's states.
-        self.kept_block_entities.get_mut().clear();
+        // A kept scene names the old atlas's sprites and the old registry's states.
         self.live_scenes.get_mut().clear();
         self.scene_world_cache.get_mut().clear();
         self.mod_view_distances.take();
@@ -628,7 +620,6 @@ impl Game<'_> {
             &self.gui.atlas.sprites,
             &self.gui.atlas.translucent,
         );
-        horizon_client::ui_theme::reset_atlas();
         // Villager hats come from the pack's texture metadata (shared data, swapped in place).
         *self
             .res
@@ -703,9 +694,7 @@ impl Game<'_> {
                 // above returned with the old renderer keeping its work.
                 renderer.adopt_screenshot_work(old);
             }
-            self.dynamic_textures
-                .set_max_side(renderer.max_texture_side());
-            self.renderer = Some(renderer);
+            self.install_renderer(renderer, false);
             self.apply_ui_settings();
         }
         // Horizon's own shader pack is built again: its sprite tags name the old atlas's
@@ -1006,6 +995,48 @@ pub(super) fn reload_files(
 mod tests {
     use super::*;
     use std::{sync::mpsc, time::Duration};
+
+    #[test]
+    #[ignore = "daily"]
+    fn reloading_a_pack_keeps_tall_columns_cut_out_of_far_terrain() {
+        use crate::game::native_entity_refs::tests::{run_fresh_cases, with_client_game};
+        use horizon_client::{chunk::LevelShape, mesher::SectionMesh};
+
+        if run_fresh_cases(
+            "game::packs::tests::reloading_a_pack_keeps_tall_columns_cut_out_of_far_terrain",
+            "HORIZON_TALL_RELOAD_CHILD",
+            &["reload"],
+        ) {
+            return;
+        }
+        let (_event_loop, window) = crate::game::set_pointer_tests::hidden_window([320, 240]);
+        with_client_game(|game| {
+            game.options.offscreen = true;
+            game.world.shape = LevelShape::new(-64, 816, 816, true, false).unwrap();
+            let mut renderer = game.new_renderer(window.clone()).unwrap();
+            renderer.clear_sections(game.world.layout());
+            game.window = Some(window);
+            game.renderer = Some(renderer);
+
+            game.spawn_pack_reload(ReloadKind::Selection).unwrap();
+            let mut pending = game.pack_reload.take().unwrap();
+            let staged = pending.handle.take().unwrap().join().unwrap().unwrap();
+            game.apply_staged_pack(staged).unwrap();
+
+            // Even empty sections count as meshed. A vanilla column ends at 24,
+            // but this world's column is only complete after all 51 sections.
+            let renderer = game.renderer.as_mut().unwrap();
+            let mesh = SectionMesh::default();
+            for y in 0..51 {
+                assert!(
+                    renderer.lod_detail_columns().next().is_none(),
+                    "covered after only {y} sections"
+                );
+                renderer.upload((0, y, 0), &mesh);
+            }
+            assert!(renderer.lod_detail_columns().eq([(0, 0)]));
+        });
+    }
 
     #[test]
     #[ignore = "daily"]

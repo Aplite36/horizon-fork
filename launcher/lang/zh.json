@@ -1,4 +1,7 @@
 {
+  "Compiling the mod's own proc macros was not approved": "未批准编译模组自带的过程宏",
+  "Native mod runs its own code while compiling": "原生模组会在编译时运行自带的代码",
+  "The mod brings its own proc macros: native code that runs on this computer during compilation, before the game starts. Declining stops the compilation.": "该模组自带过程宏：它们是原生代码，会在游戏启动前的编译期间在这台电脑上运行。拒绝将停止编译。",
   "\"I'm playing\" ping": "“游玩中” Ping",
   ", {count} listed by their Modrinth download": "，其中 {count} 个通过 Modrinth 下载链接列出",
   ".mrpack (Modrinth), .zip (CurseForge), or a Prism, MultiMC or CurseForge instance. Horizon ports what it can on this computer, from your own downloads, and plays the pack as its own profile. Nothing is uploaded or shared.": ".mrpack (Modrinth)、.zip (CurseForge)，或 Prism、MultiMC、CurseForge 实例。Horizon 会在您的电脑上利用您已下载的文件尽最大可能进行移植，并作为独立配置文件运行该整合包。绝不会上传或共享任何内容。",

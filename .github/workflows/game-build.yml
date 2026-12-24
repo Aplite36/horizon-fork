@@ -406,7 +406,8 @@ jobs:
     # on 2026-11-18 (run 44227464218), past the old 40. Windows x64 took 76-77 min on 2026-11-19/20 with the Polytone
     # tests in it (runs 44424401791, 44515830051); they run in `polytone-windows` beside it now. The Mac legs build
     # cold on GitHub's 3-core Macs: the SDK's macOS leg, a bigger build, took 66 min there (run 45061110667).
-    timeout-minutes: ${{ matrix.mac && 120 || startsWith(matrix.name, 'windows') && 90 || 75 }}
+    # The Intel Mac leg took 113 min on 2026-12-24 (run 51635567615), 84-90 on the two Nightlies before.
+    timeout-minutes: ${{ matrix.name == 'macos-x64' && 180 || matrix.mac && 120 || startsWith(matrix.name, 'windows') && 90 || 75 }}
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
       # The release's version, built in (horizon_core::release): --version, user agents, crash reports and

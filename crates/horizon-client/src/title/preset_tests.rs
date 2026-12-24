@@ -494,6 +494,11 @@ fn registered_world_preset_editor_commits_only_on_done_and_saves_its_dimensions(
         "type".into(),
         Tag::String("minecraft:overworld_caves".into()),
     );
+    // A mod's own choice, which `ServerHost::world_gen_dimensions` reads back in the world.
+    let Some(Tag::Compound(generator)) = overworld.get_mut(&"generator".into()) else {
+        unreachable!()
+    };
+    generator.insert("example:size".into(), Tag::Int(32));
     assert!(f.title.set_preset_editor_dimensions(edited.clone()));
     f.title.escape();
     let Mode::Create { options, .. } = &f.title.mode else {

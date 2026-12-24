@@ -1,6 +1,6 @@
 //! Compiled material rule composition, sharing the condition worker's context.
 use super::{
-    CachedNoise, Compiled, Context, Facts, MaterialCondition, MaterialConditions,
+    CachedNoise, Compiled, Context, DepthRange, Facts, MaterialCondition, MaterialConditions,
     MaterialSurfaceQueries, PossibleBiomes, density::MaterialDensitySources,
 };
 use crate::{registry::BlockStateId, worldgen::DecodeError};
@@ -201,9 +201,14 @@ impl<R: RandomSource> CompiledRule<R> {
                 raw_ore_chance,
                 densities,
                 random,
+                positive_y: [low, high],
                 two_d,
-                ..
             } => {
+                // The density is never positive there, and the chunk's volume
+                // need not hold it (`MaterialRule::ore_vein_top`).
+                if context.position.y < *low || context.position.y > *high {
+                    return Ok(None);
+                }
                 // Densities use the context; randomness uses application coordinates.
                 let revision = |i: usize| {
                     if two_d[i] {
@@ -285,17 +290,17 @@ impl<R: RandomSource> CompiledRule<R> {
         }
     }
     /// The first y of each band in which this rule specialises differently
-    /// from the band below, unordered, and whether the preliminary surface is
-    /// asked for.
-    fn inputs(&self, starts: &mut Vec<i32>, surface: &mut bool) {
+    /// from the band below, unordered, whether the preliminary surface is
+    /// asked for, and the distinct floor `StoneDepth` ranges.
+    fn inputs(&self, starts: &mut Vec<i32>, surface: &mut bool, floors: &mut Vec<DepthRange>) {
         match self {
             Self::Condition { condition, rule } => {
-                condition.inputs(starts, surface);
-                rule.inputs(starts, surface);
+                condition.inputs(starts, surface, floors);
+                rule.inputs(starts, surface, floors);
             }
             Self::Sequence(children) => {
                 for child in children {
-                    child.inputs(starts, surface);
+                    child.inputs(starts, surface, floors);
                 }
             }
             Self::OreVein {
@@ -321,7 +326,7 @@ where
     /// with what can no longer produce a block, and a sequence stops at its
     /// first child that always produces one. For every position the facts
     /// cover it gives the block the whole rule gives.
-    fn specialize(&self, facts: Facts) -> Self {
+    fn specialize(&self, facts: Facts, below_floors: bool) -> Self {
         match self {
             Self::Empty => Self::Empty,
             Self::Block(block) => Self::Block(*block),
@@ -348,11 +353,19 @@ where
                     two_d: *two_d,
                 }
             }
-            Self::Condition { condition, rule } => match condition.decided(facts) {
+            Self::Condition { condition, rule } => match condition.decided(facts, below_floors) {
                 Some(false) => Self::Empty,
-                Some(true) => rule.specialize(facts),
-                None => match rule.specialize(facts) {
-                    Self::Empty => Self::Empty,
+                Some(true) => rule.specialize(facts, below_floors),
+                None => match rule.specialize(facts, below_floors) {
+                    // Preserve the outer query when only the new floor shortcut
+                    // eliminated its child. A failed provider must still stop generation.
+                    Self::Empty
+                        if !below_floors
+                            || !condition.queries_provider()
+                            || matches!(rule.specialize(facts, false), Self::Empty) =>
+                    {
+                        Self::Empty
+                    }
                     rule => Self::Condition {
                         condition: condition.clone(),
                         rule: Box::new(rule),
@@ -362,7 +375,7 @@ where
             Self::Sequence(children) => {
                 let mut result = Vec::new();
                 for child in children {
-                    let child = child.specialize(facts);
+                    let child = child.specialize(facts, below_floors);
                     if matches!(child, Self::Empty) {
                         continue;
                     }
@@ -516,7 +529,9 @@ impl MaterialRule {
 /// its vertical gradients' bounds and its ore veins' `positive_y` bounds, and
 /// below and at or above the preliminary surface when the rule asks for it:
 /// most blocks of a column, deep stone, then evaluate only the few rules that
-/// can apply there. Each variant is made when first asked for.
+/// can apply there. Above the preliminary surface each band has one more
+/// variant for blocks deeper into their solid run than every floor `StoneDepth`
+/// condition reaches. Each variant is made when first asked for.
 pub struct SurfaceVariants {
     /// The rule the variants specialise.
     base: usize,
@@ -524,7 +539,11 @@ pub struct SurfaceVariants {
     starts: Box<[i32]>,
     /// Per band (two per band, below then above the surface, when
     /// `surface`): the variant once made, `Some(None)` when it gives no block.
+    /// With `floors`, one more per band follows, below all of them.
     rules: Box<[Option<Option<BandRule>>]>,
+    /// The rule's floor `StoneDepth` ranges, those that read the secondary
+    /// surface noise last.
+    floors: Box<[DepthRange]>,
     /// The run fills the variants' `BandRule::Fill` refer to.
     fills: Vec<SurfaceFill>,
     /// Retained budget units across `base` and every materialized band variant
@@ -572,15 +591,25 @@ impl SurfaceFill {
 }
 impl SurfaceVariants {
     fn from_rule<R: RandomSource>(base: usize, rule: &CompiledRule<R>) -> Self {
-        let (mut starts, mut surface) = (Vec::new(), false);
-        rule.inputs(&mut starts, &mut surface);
+        let (mut starts, mut surface, mut floors) = (Vec::new(), false, Vec::new());
+        rule.inputs(&mut starts, &mut surface, &mut floors);
         starts.sort_unstable();
         starts.dedup();
+        floors.sort_unstable_by_key(|r| {
+            (
+                r.secondary_depth_range != 0,
+                r.secondary_depth_range,
+                r.add_surface_depth,
+                r.offset,
+            )
+        });
+        floors.dedup();
         let starts = starts.into_boxed_slice();
-        let sides = if surface { 2 } else { 1 };
+        let sides = if surface { 2 } else { 1 } + usize::from(!floors.is_empty());
         Self {
             base,
             rules: vec![None; (starts.len() + 1) * sides].into_boxed_slice(),
+            floors: floors.into_boxed_slice(),
             fills: Vec::new(),
             starts,
             retained_units: rule.retained_cost(),
@@ -594,6 +623,7 @@ impl SurfaceVariants {
         self.retained_units
             .saturating_add(self.starts.len())
             .saturating_add(self.rules.len())
+            .saturating_add(self.floors.len())
             .saturating_add(self.fills.len())
             .saturating_add(key_words)
     }
@@ -648,7 +678,31 @@ where
         if let Some(rule) = variants.rules[slot] {
             return rule;
         }
-        self.make_surface_variant(variants, band, above, slot)
+        self.make_surface_variant(variants, band, above, false, slot)
+    }
+    /// The variant for `band` below every floor range (`below_floors`), above
+    /// the preliminary surface where the rule asks for it.
+    fn below_floors_variant(
+        &mut self,
+        variants: &mut SurfaceVariants,
+        band: usize,
+    ) -> Option<BandRule> {
+        let sides = if variants.surface { 2 } else { 1 };
+        let slot = (variants.starts.len() + 1) * sides + band;
+        if let Some(rule) = variants.rules[slot] {
+            return rule;
+        }
+        self.make_surface_variant(variants, band, true, true, slot)
+    }
+    /// Whether the rule has floor `StoneDepth` conditions and none of them
+    /// holds `stone_above` blocks into a solid run of the current column. Then
+    /// none holds further down the run either.
+    pub(crate) fn below_floors(&mut self, variants: &SurfaceVariants, stone_above: i32) -> bool {
+        !variants.floors.is_empty()
+            && variants
+                .floors
+                .iter()
+                .all(|range| stone_above > range.limit(&mut self.context))
     }
     #[cold]
     fn make_surface_variant(
@@ -656,6 +710,7 @@ where
         variants: &mut SurfaceVariants,
         band: usize,
         above: bool,
+        below_floors: bool,
         slot: usize,
     ) -> Option<BandRule> {
         let [low, high] = variants.band_bounds(band);
@@ -664,7 +719,7 @@ where
             high,
             above_surface: variants.surface.then_some(above),
         };
-        let rule = match self.rules[variants.base].specialize(facts) {
+        let rule = match self.rules[variants.base].specialize(facts, below_floors) {
             CompiledRule::Empty => None,
             rule => {
                 variants.retained_units =
@@ -687,10 +742,13 @@ where
     /// A descending column can use this rule down to the returned inclusive
     /// Y. Keep the general rule until it actually asks for the preliminary
     /// surface: unreachable branches must not cause a new sampler call.
+    /// `below_floors` must hold (`Self::below_floors`) for every block the
+    /// rule is then applied to, with the depth it is applied with.
     pub(crate) fn descending_band(
         &mut self,
         variants: &mut SurfaceVariants,
         y: i32,
+        below_floors: bool,
     ) -> (i32, Option<BandRule>) {
         if variants.surface && self.context.minimum_revision != self.context.column_revision {
             return (y, Some(BandRule::Rule(variants.base)));
@@ -701,7 +759,12 @@ where
         if above {
             low = low.max(self.context.minimum);
         }
-        (low, self.surface_variant(variants, band, above))
+        let rule = if below_floors && (above || !variants.surface) {
+            self.below_floors_variant(variants, band)
+        } else {
+            self.surface_variant(variants, band, above)
+        };
+        (low, rule)
     }
     /// Whether every ore vein of `fill` places nothing at `position`: each
     /// begins with a density test, and a density that is not positive returns

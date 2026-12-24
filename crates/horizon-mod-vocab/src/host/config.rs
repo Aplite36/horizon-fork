@@ -225,6 +225,18 @@ pub trait ConfigServerHost {
     #[access(WorldOnly)]
     fn world_dir(&self) -> Option<PathBuf>;
     /// Side: server.
+    /// The open world's dimension stems as its creation saved them (`dimensions` of
+    /// `world_gen_settings`): what a mod's preset editor committed to Create World with
+    /// `set_preset_editor_dimensions`, each stem's `generator` with the fields the mod added to
+    /// it. So a choice made before the world exists (a size, a depth, an option) is read back
+    /// here, on every start of the world. A copy; changing it changes nothing.
+    ///
+    /// Read it in `level_load`, which comes before any chunk of the level, to set up a chunk
+    /// generator, which has no host itself. None before the world opens (so in
+    /// `server_about_to_start` and `server_starting`) and on a client.
+    #[access(WorldOnly)]
+    fn world_gen_dimensions(&self) -> Option<Compound>;
+    /// Side: server.
     /// The path of the server log being written now (`logs/latest.log` under the game's home).
     /// Paper has no such call; a plugin builds the path by convention. Whether the file exists
     /// yet is not checked: it is the place to read, not a promise that it is there.

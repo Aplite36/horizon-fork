@@ -136,7 +136,8 @@ SUBSTITUTES = [
     (BLOCKS, r"packed_ice_bricks", "prismarine_bricks"),
     (BLOCKS, r"packed_ice_brick_(slab|stairs)", r"prismarine_brick_\1"),
     (BLOCKS, r"packed_ice_brick_wall", "prismarine_wall"),
-    (BLOCKS, r"chiseled_packed_ice", "packed_ice"),
+    # As slippery as its bricks in 26.4 (not at all), unlike packed ice.
+    (BLOCKS, r"chiseled_packed_ice", "prismarine_bricks"),
     (BLOCKS, r"chiseled_soulshale", "chiseled_polished_blackstone"),
     (BLOCKS, r"brittle_ice", "ice"),
     (BLOCKS, r"ice_crystal", "amethyst_cluster"),

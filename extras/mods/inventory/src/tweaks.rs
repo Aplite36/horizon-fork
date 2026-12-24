@@ -180,7 +180,10 @@ impl TweaksState {
         }
         // Leave vanilla bundle scrolling alone.
         if let Some(stack) = menu.slot(host, slot).flatten()
-            && is_bundle(&stack.item().id(host))
+            && let Some(tag) = host
+                .tags()
+                .key(&mod_api::Identifier::parse("minecraft:bundles").unwrap())
+            && host.tags().is_in_tag(stack.item(), tag) == Some(true)
         {
             return false;
         }
@@ -197,10 +200,6 @@ impl TweaksState {
         }
         true
     }
-}
-
-fn is_bundle(item_id: &str) -> bool {
-    item_id == "minecraft:bundle" || item_id.ends_with("_bundle")
 }
 
 /// Only run Mouse Tweaks on menus whose slots are standard inventory/storage/crafting/furnace
@@ -384,7 +383,21 @@ mod tests {
             Some(mod_api::BackendRef::of(self))
         }
     }
-    mod_api::impl_host_areas!(DragTestHost);
+    mod_api::impl_host_areas!(DragTestHost, except(tags));
+    impl mod_api::prelude::TagsHost for DragTestHost {
+        fn tags(&self) -> &dyn mod_api::Tags {
+            self
+        }
+    }
+    impl mod_api::Tags for DragTestHost {
+        fn key(&self, id: &Identifier) -> Option<mod_api::TagKey> {
+            mod_api::__private::tag_key(id)
+        }
+        fn is_in_tag(&self, item: mod_api::ItemKey, tag: mod_api::TagKey) -> Option<bool> {
+            let bundles = self.key(&Identifier::parse("minecraft:bundles").unwrap())?;
+            Some(tag == bundles && item == self.slots.first()?.as_ref()?.item())
+        }
+    }
     impl ClientHost for DragTestHost {
         fn client_backend_mut(&mut self) -> Option<mod_api::ClientBackendMutRef<'_>> {
             Some(mod_api::ClientBackendMutRef::of(self))
@@ -399,12 +412,18 @@ mod tests {
     mod_api::impl_client_backend_mut_areas!(DragTestHost, except(menus));
 
     impl MenusBackend for DragTestHost {
+        fn menu_carried(&self, _: MenuRef) -> Option<Option<ItemStack>> {
+            Some(None)
+        }
         fn menu_slot(&self, _: MenuRef, slot: usize) -> Option<Option<ItemStack>> {
             self.slots.get(slot).cloned()
         }
     }
 
     impl MenusClientBackend for DragTestHost {
+        fn menu_inventory_type(&self, _: MenuRef) -> Option<String> {
+            Some("inventory".into())
+        }
         fn menu_slot_kinds(&self, _: MenuRef) -> Option<Vec<MenuSlotKind>> {
             Some(self.kinds.clone())
         }
@@ -440,6 +459,20 @@ mod tests {
         let _ = fake.registries.resolve_items([id.clone()]);
         let stack = ItemStack::new(fake.item_key(&id).unwrap(), 4).unwrap();
         (menu, stack)
+    }
+
+    #[test]
+    fn wheel_leaves_tagged_planks_to_the_bundle_action() {
+        let (menu, planks) = test_menu_and_planks();
+        let mut host = DragTestHost {
+            kinds: vec![MenuSlotKind::Player(0), MenuSlotKind::Player(9)],
+            slots: vec![Some(planks), None],
+            hovered: Some(0),
+            clicks: Vec::new(),
+            cancelled: false,
+        };
+        assert!(!TweaksState::default().on_scroll(&mut host, menu, -1.0));
+        assert!(host.clicks.is_empty());
     }
 
     #[test]

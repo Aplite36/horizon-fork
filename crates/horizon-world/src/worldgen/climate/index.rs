@@ -1,6 +1,9 @@
 //! Immutable climate search tree with an explicit per-worker previous result.
 use super::{TargetPoint, quantize};
-use std::cmp::Ordering;
+use std::{
+    cmp::{Ordering, Reverse},
+    collections::BTreeMap,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Parameter {
@@ -270,6 +273,56 @@ fn build(
     Ok(id)
 }
 
+/// The most boxes a cover has; a list that needs more has no cover.
+const COVER_LIMIT: usize = 8;
+/// The most entries of one depth interval a cover keeps as boxes of their own.
+const COVER_ALONE: usize = 4;
+/// A few boxes that together hold every entry, so that no entry is nearer to a
+/// target than the nearest of them: one box around the entries of each depth
+/// interval, or the entries themselves where there are few. The overworld's
+/// surface biomes are points at two depths and a few cave biomes have others,
+/// so a handful of boxes hold its thousands of entries. Empty where it would
+/// not pay: for a list the root searches directly and for many depth
+/// intervals. Empty for inverted spans too, whose union can be further away
+/// than they are.
+fn cover<T>(entries: &[(ParameterPoint, T)], branching: usize) -> Vec<SearchSpace> {
+    let inverted = |(point, _): &(ParameterPoint, T)| {
+        point
+            .coordinates
+            .iter()
+            .any(|parameter| parameter.min > parameter.max)
+    };
+    if entries.len() <= branching || entries.iter().any(inverted) {
+        return Vec::new();
+    }
+    let mut depths: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
+    for (id, (point, _)) in entries.iter().enumerate() {
+        let depth = point.coordinates[AXES[0]];
+        depths.entry((depth.min, depth.max)).or_default().push(id);
+    }
+    if depths.len() > COVER_LIMIT {
+        return Vec::new();
+    }
+    // The boxes around the most entries first: a target that left the
+    // previous result's box is mostly inside one of them.
+    let mut groups: Vec<_> = depths.into_values().collect();
+    groups.sort_by_key(|group| Reverse(group.len()));
+    let mut boxes = Vec::with_capacity(COVER_LIMIT);
+    for group in groups {
+        let spaces = group.iter().map(|&id| entries[id].0.parameter_space());
+        if group.len() <= COVER_ALONE {
+            boxes.extend(spaces.map(|space| SearchSpace::new(&space)));
+        } else {
+            let union = spaces.reduce(|a, b| std::array::from_fn(|i| a[i].union(b[i])));
+            boxes.extend(union.map(|space| SearchSpace::new(&space)));
+        }
+    }
+    if boxes.len() > COVER_LIMIT {
+        return Vec::new();
+    }
+    boxes
+}
+
 /// The index is immutable and can be shared; each searcher owns its cache.
 /// Entry count and branching are explicit limits of this bounded Rust API.
 #[derive(Debug)]
@@ -282,6 +335,8 @@ pub struct ClimateIndex<T> {
     bounded: bool,
     /// Per node: its first child and child count, or its entry and 0 for a leaf.
     links: Vec<(u32, u32)>,
+    /// Boxes that hold every entry ([`cover`]), or none.
+    cover: Vec<SearchSpace>,
 }
 impl<T> ClimateIndex<T> {
     pub fn new(entries: Vec<(ParameterPoint, T)>) -> Result<Self, IndexError> {
@@ -329,6 +384,7 @@ impl<T> ClimateIndex<T> {
                 .all(|parameter| bounded(parameter.min) && bounded(parameter.max))
         });
         Ok(Self {
+            cover: cover(&entries, branching),
             entries,
             spaces: order
                 .iter()
@@ -376,6 +432,18 @@ impl<T> ClimateIndex<T> {
         let mut result = Vec::with_capacity(self.entries.len());
         walk(&self.links, 0, &mut result);
         result
+    }
+    /// Whether the cover shows that no entry is nearer than `fitness`, the
+    /// previous result's distance. A search replaces the previous result only
+    /// by a strictly nearer entry, so it would then return it again. For
+    /// bounded trees and targets only, as `distance_until`.
+    #[inline]
+    fn none_nearer(&self, values: &[i64; 6], fitness: i64) -> bool {
+        !self.cover.is_empty()
+            && self
+                .cover
+                .iter()
+                .all(|space| space.distance_until(values, fitness) >= fitness)
     }
     /// Vanilla's `SubTree.search` below `id` for bounded trees and targets:
     /// every box distance is non-negative and cannot overflow `i64`, so early
@@ -453,10 +521,9 @@ impl<'a, T> ClimateSearch<'a, T> {
                 .last
                 .map_or(i64::MAX, |id| self.index.spaces[id].distance(&values));
             if bounded {
-                if fitness == 0 {
-                    self.last.expect("zero fitness comes from a cached leaf")
-                } else {
-                    self.index.search_bounded(0, &values, self.last, fitness)?.0
+                match self.last {
+                    Some(last) if fitness == 0 || self.index.none_nearer(&values, fitness) => last,
+                    last => self.index.search_bounded(0, &values, last, fitness)?.0,
                 }
             } else {
                 self.index
@@ -678,6 +745,85 @@ mod tests {
             let targets = walk(&mut Rng(name.len() as u64), &entries, count, 25_000);
             assert!(compare(entries, 19, &targets));
         }
+    }
+
+    /// Boxes that tile temperature and humidity at two depths, as the
+    /// overworld's surface biomes do, with three entries that span the depths
+    /// between: a list with a cover. Targets drift inside a box, sit on shared
+    /// edges, where two boxes are equally far, and jump.
+    #[test]
+    fn keeping_the_previous_result_by_the_cover_matches_the_reference() {
+        let wide = Parameter::new(-1200, 1200);
+        let cell = |k: i64| Parameter::new(k * 200, (k + 1) * 200);
+        let mut entries = Vec::new();
+        for depth in [0, 1000] {
+            for t in -6..6 {
+                for h in -6..6 {
+                    let point = ParameterPoint {
+                        coordinates: [
+                            cell(t),
+                            cell(h),
+                            wide,
+                            wide,
+                            Parameter::new(depth, depth),
+                            wide,
+                        ],
+                        offset: 0,
+                    };
+                    entries.push((point, entries.len()));
+                }
+            }
+        }
+        for axis in 0..3 {
+            let mut coordinates = [wide; 6];
+            coordinates[axis] = Parameter::new(900, 1200);
+            coordinates[4] = Parameter::new(200, 900);
+            let point = ParameterPoint {
+                coordinates,
+                offset: 30 * axis as i64,
+            };
+            entries.push((point, entries.len()));
+        }
+        for branching in [3, 19] {
+            let index = ClimateIndex::with_branching(entries.clone(), branching).unwrap();
+            assert_eq!(index.cover.len(), 5);
+            let mut reference = Reference::new(&entries, branching);
+            let mut search = index.searcher();
+            let (mut kept, mut searched) = (0, 0);
+            let starts = walk(&mut Rng(branching as u64), &entries, 1500, 1300);
+            // From each start a few quarts down, as a biome fill goes.
+            let targets = starts.iter().flat_map(|start| {
+                (0..4).map(move |step| TargetPoint {
+                    temperature: start.temperature + step,
+                    depth: start.depth + 31 * step,
+                    ..*start
+                })
+            });
+            for target in targets {
+                let parameters = target.parameters();
+                let values = AXES.map(|axis| parameters[axis]);
+                let last = search.last;
+                let covered = last.is_some_and(|last| {
+                    index.none_nearer(&values, index.spaces[last].distance(&values))
+                });
+                let expected = reference.find(target);
+                assert_eq!(search.find(target).copied(), expected, "{target:?}");
+                if covered {
+                    assert_eq!(search.last, last);
+                    kept += 1;
+                } else {
+                    searched += 1;
+                }
+            }
+            assert!(
+                kept > 1000 && searched > 1000,
+                "{kept} kept, {searched} searched"
+            );
+        }
+        // An inverted span is no part of its union's inside: no cover.
+        entries[7].0.coordinates[0] = Parameter::new(200, -200);
+        let index = ClimateIndex::with_branching(entries, 19).unwrap();
+        assert!(index.cover.is_empty());
     }
 
     /// The split's exact layout: the axis cost and the stable sorts decide

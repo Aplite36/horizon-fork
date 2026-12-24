@@ -1108,6 +1108,70 @@ fn palette_ids_match_first_occurrence_order() {
     }
     DENSE_IDS.with(|t| assert!(t.borrow().iter().all(|&slot| slot == 0)));
 }
+/// Runs of every length around a row of 16, over few and many distinct values, in slices that do
+/// not end on a whole row: a run may start, end or meet the 17th value anywhere in a row.
+#[test]
+fn palette_ids_match_for_runs_across_rows() {
+    let mut state = 0x5DEE_CE66_D1CE_4E5Bu64;
+    for distinct in [1, 2, 5, 16, 17, 18, 40] {
+        for len in [0, 1, 15, 16, 17, 64, 100, 4095, 4096] {
+            for longest in [1, 3, 20, 70] {
+                let mut values = Vec::with_capacity(len);
+                while values.len() < len {
+                    let r = rng(&mut state);
+                    let run = 1 + (r % longest) as usize;
+                    let value = ((r >> 32) % distinct) as u32 * 7;
+                    values.extend(std::iter::repeat_n(value, run.min(len - values.len())));
+                }
+                assert_eq!(
+                    palette_ids(&values),
+                    baseline_palette_ids(&values),
+                    "{distinct} values, {len} long, runs up to {longest}"
+                );
+            }
+        }
+    }
+}
+/// A container from 4-bit indices is the one `from_values` makes of the unpacked values:
+/// width, palette order and capacity, and words. Over every palette size, with unused slots,
+/// slots sharing a value, long runs and a slot first used by the last entry.
+#[test]
+fn from_u4_stores_what_from_values_stores() {
+    let check = |strategy: Strategy, slots: &[u32], palette: &[u32], what: &str| {
+        let words = raw_words(4, slots);
+        let values: Vec<u32> = slots.iter().map(|&slot| palette[slot as usize]).collect();
+        let expected = PalettedContainer::from_values(strategy, &values);
+        let got = PalettedContainer::from_u4(strategy, &words, palette);
+        assert_eq!(got.bits, expected.bits, "{what}");
+        assert_eq!(got.palette, expected.palette, "{what}");
+        assert_eq!(got.words, expected.words, "{what}");
+        if let Palette::List(list) = &got.palette {
+            assert_eq!(list.capacity(), list.len(), "{what}");
+        }
+    };
+    let mut state = 0x0123_4567_89AB_CDEFu64;
+    for strategy in [BLOCKS, Strategy::block_biomes(16), Strategy::biomes(16)] {
+        let entries = strategy.entries();
+        for len in 1..=16usize {
+            for (run, values) in [(1, 40_000), (1, 5), (40, 40_000), (300, 3), (5000, 2)] {
+                let palette: Vec<u32> = (0..len)
+                    .map(|_| (rng(&mut state) % values) as u32)
+                    .collect();
+                let used = 1 + rng(&mut state) as usize % len;
+                let mut slots = Vec::with_capacity(entries);
+                while slots.len() < entries {
+                    let slot = (len - 1 - rng(&mut state) as usize % used) as u32;
+                    let run = (1 + rng(&mut state) as usize % run).min(entries - slots.len());
+                    slots.extend(std::iter::repeat_n(slot, run));
+                }
+                let what = format!("{strategy:?}, {len} slots, {used} used, runs to {run}");
+                check(strategy, &slots, &palette, &what);
+                slots[entries - 1] = 0;
+                check(strategy, &slots, &palette, &what);
+            }
+        }
+    }
+}
 /// `palette_ids` against the pre-optimization implementation over the
 /// cases above. 25 measured rounds alternate order and report the median
 /// microseconds per call.

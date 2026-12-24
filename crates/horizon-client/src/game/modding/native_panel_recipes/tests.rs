@@ -199,7 +199,7 @@ fn narrow_results_stagger_their_chances() {
         note: String::new(),
         action: Some(true),
     };
-    assert_eq!(shown.result_step(100.0), (SLOT, 2.0));
+    assert_eq!(shown.result_step(100.0, 50.0), (SLOT, 2.0));
     let slots = shown.slot_layout(100.0);
     assert_eq!(
         slots.slot_pos(2).unwrap().0 - slots.slot_pos(1).unwrap().0,
@@ -207,7 +207,7 @@ fn narrow_results_stagger_their_chances() {
     );
     assert!(slots.action.1 >= slots.slot_pos(3).unwrap().1 + SLOT + 2.0 * CHANCE_TEXT);
     assert!(slots.block_height >= slots.slot_pos(3).unwrap().1 + SLOT + 2.0 * CHANCE_TEXT);
-    assert_eq!(shown.result_step(200.0), (CHANCE_STEP, 1.0));
+    assert_eq!(shown.result_step(200.0, 50.0), (CHANCE_STEP, 1.0));
 }
 
 #[test]
@@ -445,6 +445,7 @@ fn hover_indexing_and_tall_recipe_slicing() {
         title: "Test".into(),
         tabs: Vec::new(),
         tab: 0,
+        tab_anchor: 0,
         recipes: vec![shown],
         page: 0,
         since: Instant::now(),
@@ -593,6 +594,7 @@ fn a_nine_by_nine_grid_fits_and_hits_its_cells() {
         title: "Grid".into(),
         tabs: Vec::new(),
         tab: 0,
+        tab_anchor: 0,
         recipes: vec![Shown {
             layout: BrowserLayout::Grid,
             width: 9,
@@ -625,4 +627,160 @@ fn a_nine_by_nine_grid_fits_and_hits_its_cells() {
             );
         }
     }
+}
+
+fn dummy_stack() -> BrowserStack {
+    BrowserStack {
+        item: mod_api::__private::item_key("minecraft:stone").unwrap(),
+        count: 1,
+        components: String::new(),
+    }
+}
+
+fn dummy_view(results: usize) -> BrowserRecipe {
+    BrowserRecipe {
+        layout: BrowserLayout::Single,
+        width: 1,
+        height: 1,
+        slots: vec![Vec::new()],
+        results: (0..results)
+            .map(|_| BrowserResult {
+                stacks: Vec::new(),
+                chance: None,
+            })
+            .collect(),
+        fluid_inputs: Vec::new(),
+        fluid_outputs: Vec::new(),
+        extra_inputs: Vec::new(),
+        extra_outputs: Vec::new(),
+        note: String::new(),
+        action: None,
+    }
+}
+
+fn shown_results(n: usize, chance: Option<&str>, action: Option<bool>) -> Shown {
+    Shown {
+        layout: BrowserLayout::Single,
+        width: 1,
+        height: 1,
+        slots: vec![Vec::new(); 1 + n],
+        chances: vec![chance.map(str::to_owned); n],
+        fluid_inputs: Vec::new(),
+        fluid_outputs: Vec::new(),
+        extra_inputs: Vec::new(),
+        extra_outputs: Vec::new(),
+        note: String::new(),
+        action,
+    }
+}
+
+/// RecipePage keeps 64 tabs and 12 results, cutting the 65th tab and 13th result.
+#[test]
+fn a_recipe_page_keeps_sixty_four_tabs_and_twelve_results() {
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    mod_api::__private::resolve_items(["minecraft:stone"]).unwrap();
+    let tabs = vec![dummy_stack(); 65];
+    let page = RecipePage::new("Cats", tabs, 40, vec![dummy_view(13)]).unwrap();
+    assert_eq!(page.tabs.len(), 64);
+    assert_eq!(page.tab, 40);
+    assert_eq!(page.recipes[0].results.len(), 12);
+}
+
+/// Twenty tabs wrap onto a second row, and recipes start below the last tab row.
+#[test]
+fn twenty_tabs_wrap_and_recipes_start_below_them() {
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    mod_api::__private::resolve_items(["minecraft:stone"]).unwrap();
+    let stack = dummy_stack();
+    let pages = Pages {
+        title: "Tabs".into(),
+        tabs: vec![(stack, None); 20],
+        tab: 0,
+        tab_anchor: 0,
+        recipes: vec![shown_results(1, None, None)],
+        page: 0,
+        since: Instant::now(),
+        cache: RefCell::new(None),
+    };
+    let layout = test_layout(9, 400.0);
+    let places = tab_page(&pages, &layout).places;
+    assert_eq!(places.len(), 20);
+    let per_row = ((layout.width() / TAB).floor() as usize).max(1);
+    assert!(per_row < 20, "nine columns must wrap twenty tabs");
+    assert_eq!(places[0].1, places[per_row - 1].1);
+    assert!(places[per_row].1 > places[0].1);
+    let last = places.last().unwrap();
+    assert_eq!(recipes_top(&pages, &layout), last.1 + TAB + 3.0);
+
+    let mut pages = pages;
+    pages.tabs.resize(64, (dummy_stack(), None));
+    pages.recipes[0].slots[1].push((dummy_stack(), ItemStack::new("minecraft:stone", 1)));
+    let layout = test_layout(5, 214.0);
+    for _ in 0..64 {
+        let view = tab_page(&pages, &layout);
+        if view.first + view.places.len() == 64 {
+            break;
+        }
+        pages.tab_anchor = view.next.unwrap().1;
+    }
+    let view = tab_page(&pages, &layout);
+    assert_eq!(view.first + view.places.len(), 64);
+    assert_eq!(view.next.unwrap().1, 0);
+    assert!(matches!(
+        pages.hover_at(&layout, (59.0, view.bottom + 9.0)),
+        Some(RecipeHover::Slot { slot: 1, .. })
+    ));
+}
+
+/// Results past the panel width wrap onto a second row under the first result,
+/// slot indices continue, and the block holds every row so wells and the note
+/// start below the last row.
+#[test]
+fn results_wrap_under_the_first_result_and_grow_the_block() {
+    let mut shown = shown_results(8, None, None);
+    shown.note = "n".into();
+    shown.fluid_inputs = vec![fluid(1000)];
+    let room = 90.0;
+    let slots = shown.slot_layout(room);
+    let first = slots.slot_pos(1).unwrap();
+    assert_eq!(first, (50.0, 0.0));
+    for j in 0..8 {
+        assert_eq!(
+            slots.slot_pos(1 + j),
+            Some((50.0 + (j % 2) as f32 * 18.0, (j / 2) as f32 * 18.0))
+        );
+    }
+    let last = slots.slot_pos(8).unwrap();
+    assert!(slots.block_height >= last.1 + SLOT);
+    let wells = shown.well_layout(room);
+    assert!(wells.fluid_input_pos(0).1 >= slots.block_height);
+    assert!(shown.height(room) >= slots.block_height + wells.used_height + 11.0);
+}
+
+/// On a narrow panel, wrapped chance text staggers and the action sits under
+/// the last row without overlapping a result.
+#[test]
+fn narrow_wrapped_chances_stagger_and_the_action_sits_under_the_last_row() {
+    let shown = shown_results(12, Some("25%"), Some(true));
+    let room = 90.0;
+    let slots = shown.slot_layout(room);
+    assert!(slots.chance_lines >= 1.0);
+    let first = slots.slot_pos(1).unwrap();
+    let last = slots.slot_pos(12).unwrap();
+    assert!(last.1 > first.1, "twelve results wrap on a 90 px panel");
+    assert_eq!(slots.slot_pos(1 + slots.result_columns).unwrap().0, first.0);
+    if slots.chance_lines > 1.0 {
+        assert!(slots.block_height >= last.1 + SLOT + 2.0 * CHANCE_TEXT);
+    }
+    assert!(slots.action.1 >= last.1 + SLOT);
+    for k in 1..=12 {
+        let (x, y) = slots.slot_pos(k).unwrap();
+        let overlap = slots.action.0 < x + SLOT
+            && slots.action.0 + 12.0 > x
+            && slots.action.1 < y + SLOT
+            && slots.action.1 + 12.0 > y;
+        assert!(!overlap, "action overlaps result {k}");
+    }
+    assert!(slots.action.0 + 12.0 <= room);
+    assert!(slots.block_height >= slots.action.1 + 12.0);
 }

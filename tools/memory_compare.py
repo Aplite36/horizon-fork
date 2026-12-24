@@ -28,7 +28,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("results", type=Path,
-                    help="results dir containing runs/*.json (or a parent holding it)")
+                    help="results dir containing run records or Callgrind files (or its parent)")
     ap.add_argument("--higher-better", action="append", default=[],
                     help="metric-key substring that is higher-is-better (repeatable)")
     ap.add_argument("--require-win", action="store_true",
@@ -38,10 +38,15 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     results = args.results
-    if not (results / "runs").is_dir() and (results / "results" / "runs").is_dir():
-        results = results / "results"
+    nested = results / "results"
     if args.callgrind_only:
+        names = ("callgrind-base.txt", "callgrind-branch.txt")
+        if (not any((results / name).is_file() for name in names)
+                and any((nested / name).is_file() for name in names)):
+            results = nested
         return compare_callgrind(results)
+    if not (results / "runs").is_dir() and (nested / "runs").is_dir():
+        results = nested
     code, any_win = compare(results, args.higher_better)
     if (results / "callgrind-base.txt").exists():
         compare_callgrind(results)

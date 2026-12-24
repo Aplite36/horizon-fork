@@ -47,6 +47,25 @@ pub(crate) const DEFAULT_GROUP_MEMORY_MIB: u32 = 1024;
 /// rest is dropped, so a guest cannot make the host copy and log its whole memory.
 const MAX_LOG_INPUT: usize = 5 + 4096;
 
+/// The guest's reason for a refusal, from its reply at the start of `reply` (a length and the
+/// text). Cut like a log line: the length is the guest's, so it could name its whole memory. A
+/// cut reason ends at a whole character and says so with `…`.
+fn refusal_reason(reply: &[u8]) -> String {
+    const MOST: usize = MAX_LOG_INPUT - 5;
+    let Some((length, text)) = reply.split_first_chunk::<4>() else {
+        return "refused".into();
+    };
+    let length = u32::from_le_bytes(*length) as usize;
+    let length = length.min(text.len());
+    // Malformed bytes grow into longer replacement characters: the limit is on the text they make.
+    let mut said = String::from_utf8_lossy(&text[..length.min(MOST + 1)]).into_owned();
+    if said.len() > MOST {
+        said.truncate(said.floor_char_boundary(MOST - '…'.len_utf8()));
+        said.push('…');
+    }
+    said
+}
+
 /// Decodes a `HOST_LOG` payload into its level and text: a leading level byte (1..=5) marks
 /// this game's guests'; a bare string is what they sent before it, logged at error. A length
 /// field matching the payload confirms the level byte, so a legacy string whose length low
@@ -1036,8 +1055,9 @@ fn calls_of(
     let len = answer as u32;
     let data = memory.data(&*store);
     if len == mod_api::wire::REFUSED {
-        let reason: String = Reader::new(data.get(ptr..).unwrap_or_default()).take()?;
-        return Err(wasmtime::Error::msg(reason));
+        return Err(wasmtime::Error::msg(refusal_reason(
+            data.get(ptr..).unwrap_or_default(),
+        )));
     }
     let bytes = ptr
         .checked_add(len as usize)
@@ -1879,8 +1899,9 @@ impl WasmMod {
             let bytes = memory.data(&*store).get(ptr..).ok_or_else(|| {
                 CallError::Refused(wasmtime::Error::msg("error reply outside memory"))
             })?;
-            let message: String = Reader::new(bytes).take()?;
-            return Err(CallError::Refused(wasmtime::Error::msg(message)));
+            return Err(CallError::Refused(wasmtime::Error::msg(refusal_reason(
+                bytes,
+            ))));
         }
         let end = ptr
             .checked_add(len as usize)
@@ -1895,5 +1916,27 @@ impl WasmMod {
         #[cfg(feature = "test-copy-probe")]
         crate::copy_probe::record(false, output.len());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    fn reply(text: &str) -> Vec<u8> {
+        [&(text.len() as u32).to_le_bytes()[..], text.as_bytes()].concat()
+    }
+
+    #[test]
+    fn a_long_refusal_is_cut_at_a_whole_character() {
+        assert_eq!(refusal_reason(&reply("no room")), "no room");
+        let most = "a".repeat(4096);
+        assert_eq!(refusal_reason(&reply(&most)), most);
+        // Three-byte characters across the limit.
+        let long = "€".repeat(1400);
+        assert_eq!(
+            refusal_reason(&reply(&long)),
+            format!("{}…", "€".repeat(1364))
+        );
     }
 }

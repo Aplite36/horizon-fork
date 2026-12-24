@@ -17,6 +17,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+mod packed;
 mod warm;
 pub use warm::{WarmStats, stats as warm_stats};
 
@@ -181,30 +182,45 @@ thread_local! {
     static DENSE_IDS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 /// The distinct `values` in first-occurrence order and each value's index in
-/// them. A run of one value (most of a section) is matched once, a scan finds
-/// up to 16 distinct values faster than any lookup, and past that a table
-/// indexed by value finds them without hashing.
+/// them. A run of one value (most of a section) is matched once and its whole
+/// rows are compared and written 16 at a time, a scan finds up to 16 distinct
+/// values faster than any lookup, and past that a table indexed by value finds
+/// them without hashing.
 fn palette_ids(values: &[u32]) -> (Vec<u32>, Vec<u32>) {
-    let mut palette: Vec<u32> = Vec::new();
-    let mut ids = Vec::with_capacity(values.len());
-    let mut last: Option<(u32, u32)> = None;
-    let mut rest = values;
-    while let Some((&value, tail)) = rest.split_first() {
-        let id = match last {
-            Some((v, id)) if v == value => id,
-            _ if palette.len() > 16 => break,
-            _ => match palette.iter().position(|&v| v == value) {
-                Some(id) => id as u32,
-                None => {
-                    palette.push(value);
-                    palette.len() as u32 - 1
+    /// A row of a section along x.
+    const ROW: usize = 16;
+    let Some(&first) = values.first() else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut palette = Vec::with_capacity(ROW);
+    palette.push(first);
+    let mut ids: Vec<u32> = Vec::with_capacity(values.len());
+    let (mut last, mut last_id) = (first, 0);
+    'rows: for row in values.chunks(ROW) {
+        if let Ok(row) = <&[u32; ROW]>::try_from(row)
+            && row.iter().fold(0, |differ, &v| differ | (v ^ last)) == 0
+        {
+            ids.extend_from_slice(&[last_id; ROW]);
+            continue;
+        }
+        for &value in row {
+            if value != last {
+                if palette.len() > 16 {
+                    break 'rows;
                 }
-            },
-        };
-        last = Some((value, id));
-        ids.push(id);
-        rest = tail;
+                last_id = match palette.iter().position(|&v| v == value) {
+                    Some(id) => id as u32,
+                    None => {
+                        palette.push(value);
+                        palette.len() as u32 - 1
+                    }
+                };
+                last = value;
+            }
+            ids.push(last_id);
+        }
     }
+    let rest = &values[ids.len()..];
     if rest.is_empty() {
         return (palette, ids);
     }
@@ -1186,6 +1202,60 @@ impl PalettedContainer {
         }
         let (palette, ids) = palette_ids(values);
         Self::build(strategy, palette, &ids)
+    }
+    /// [`Self::from_values`] of the values that the 4-bit indices in `words` pick from
+    /// `palette`, stored the same way to the last bit, without unpacking them. Slots may go
+    /// unused, and several may hold one value.
+    pub fn from_u4(strategy: Strategy, words: &[u64], palette: &[u32]) -> Self {
+        assert_eq!(words.len() * 16, strategy.entries());
+        assert!(palette.len() <= 16);
+        let all_slots = (1u32 << palette.len()) - 1;
+        let mut seen = 0u32;
+        let mut remap = [0u8; 16];
+        let mut values = [0u32; 16];
+        let mut distinct = 0;
+        let mut previous = None;
+        for &word in words {
+            if previous.replace(word) == Some(word) {
+                continue;
+            }
+            for entry in 0..16u32 {
+                let slot = (word >> (entry * 4) & 15) as usize;
+                if seen >> slot & 1 != 0 {
+                    continue;
+                }
+                seen |= 1 << slot;
+                let value = palette[slot];
+                let known = values[..distinct].iter().position(|&v| v == value);
+                remap[slot] = known.unwrap_or(distinct) as u8;
+                if known.is_none() {
+                    values[distinct] = value;
+                    distinct += 1;
+                }
+            }
+            if seen == all_slots {
+                break;
+            }
+        }
+        if distinct == 1 {
+            return Self::new(strategy, values[0]);
+        }
+        if strategy.config(ceil_log2(distinct)) != Config::List(4) {
+            let unpacked: Vec<u32> = words
+                .iter()
+                .flat_map(|&word| (0..16u32).map(move |entry| (word >> (entry * 4) & 15) as usize))
+                .map(|slot| palette[slot])
+                .collect();
+            return Self::from_values(strategy, &unpacked);
+        }
+        let mut remapped = vec![0u64; words.len()];
+        horizon_simd::pack::remap_u4_words(words, &remap, &mut remapped);
+        Self {
+            bits: 4,
+            palette: Palette::List(values[..distinct].to_vec()),
+            words: remapped,
+            ..Self::new(strategy, values[0])
+        }
     }
     /// A container over a distinct-value `palette` and an id per entry.
     fn build(strategy: Strategy, palette: Vec<u32>, ids: &[u32]) -> Self {

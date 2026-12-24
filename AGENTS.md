@@ -22,6 +22,8 @@ Crates, file map, `Game` layout, and server-thread details: [docs/architecture.m
 
 ## Workflow
 
+- **Worth a PR?** Every PR costs a review and a CI run. Bundle small cleanups that change no behaviour into one PR per area, with one issue, and skip those that only change spelling. Small bug fixes, removing real duplication and splitting big files are always welcome.
+- **Look for what it breaks:** before opening a PR, check every caller, existing saves, and the write path if you changed a read.
 - **Check for duplicate work first:** inspect linked PRs, run `gh pr list --state open --search "<issue number, function or file name>"`, then `/claim`.
 - **Locate before reading:** use [docs/architecture.md](docs/architecture.md) and `python3 tools/port_ledger.py where Class.method`; read only changed functions and callers.
 - **Compile cheaply:** run `cargo check -p <crate>` while editing; run clippy, fmt, and tests once at the end via `tools/pr_ready.py`. Never run `cargo clippy -p horizon-client` or `cargo build -p horizon-client` after every edit; build the game only when running it.

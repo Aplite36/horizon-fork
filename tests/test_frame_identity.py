@@ -268,6 +268,10 @@ class SessionCheckTests(unittest.TestCase):
         self.assertEqual(identity.session_checks(self.dir, ['vanilla', 'oit']),
                          [f'vanilla.{missing}: screenshot missing'])
 
+    def test_every_yaw_is_wrapped(self):
+        # 🤖 Agent: 180 or 210 draws one of two pictures by chance (SCENES).
+        self.assertEqual({name: yaw for name, (_, _, _, yaw, _) in identity.SCENES.items() if not -180 <= yaw < 180}, {})
+
     def test_a_crack_or_a_border_that_is_not_in_its_picture_is_reported(self):
         for shade, (scene, plain) in enumerate(identity.FEATURES.items()):
             for shown in (scene, plain):

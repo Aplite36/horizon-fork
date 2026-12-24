@@ -92,7 +92,7 @@ LevelRenderer.prepareChunkRendersIndirect	port	crates/horizon-client-render/src/
 LevelRenderer.compileSections	port	crates/horizon-client-render/src/streaming.rs::Streaming::update	section meshing jobs queued for dirty sections nearest the camera
 LevelRenderer.submitEntities	port	crates/horizon-client/src/game/interface/entity_draw.rs::Game::joined_geometry	submit bodies in ClientLevel insertion order before block entities; the GPU batches are separate
 LevelRenderer.submitBlockEntities	port	crates/horizon-client-render/src/gfx/section_store.rs::Renderer::block_entities	block entity list submitted for drawing
-LevelRenderer.submitBlockDestroyAnimation	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	crumbling overlay drawn on the block being broken
+LevelRenderer.submitBlockDestroyAnimation	port	crates/horizon-client-render/src/gfx/world_features.rs::Renderer::draw_features	crumbling overlay drawn on the block being broken; a translucent block's in draw_features_after_terrain, or in draw_frame with Improved Transparency and no hdr_gain
 LevelRenderer.submitTransientBlocks	port	crates/horizon-client/src/game/blocks/transient_blocks.rs::Game::transient_block_geometry	the packet is handled and the block is drawn
 LevelRenderer.submitHitOutline	port	crates/horizon-client/src/game.rs::Game::outline_boxes	outline of the block under the crosshair
 LevelRenderer.close	skip:other		GPU resource teardown
@@ -125,7 +125,7 @@ Octree.Branch.visitNodes	port	crates/horizon-client-render/src/gfx/resident.rs::
 Octree.Branch.getAABB	skip:java		no callers in vanilla 26.3
 Octree.Leaf.visitNodes	port	crates/horizon-client-render/src/gfx/resident.rs::Resident::visible	leaf sections visited in the same frustum and distance walk
 OrderedSubmitNodeCollector.submitModel	skip:other		submit queue of vanilla's render thread; Horizon draws each model in place
-OrderedSubmitNodeCollector.submitCrumblingOverlay	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	crumbling overlay drawn on the block being broken
+OrderedSubmitNodeCollector.submitCrumblingOverlay	port	crates/horizon-client-render/src/gfx/world_features.rs::Renderer::draw_features	crumbling overlay drawn on the block being broken; a translucent block's in draw_features_after_terrain, or in draw_frame with Improved Transparency and no hdr_gain
 OrderedSubmitNodeCollector.submitModelPart	skip:other		submit queue of vanilla's render thread; Horizon draws each model part in place
 Panorama.extractRenderState	port	crates/horizon-client-render/src/gfx/panorama.rs::Rotation::update	spin accumulated from the panorama speed option; overlay blit is drawn by the title screen
 PlayerSkinRenderCache.createLookup	port	crates/horizon-client-render/src/skins.rs::lookup	skin texture chosen from the profile, falling back to the default skin

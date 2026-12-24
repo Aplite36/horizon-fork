@@ -1211,6 +1211,7 @@ one of these moments has to move that logic into a client native mod.
 | `item_tooltip.rs` | `item_tooltip` |
 | `key_mapping_pre.rs` | `key_mapping_pre` |
 | `left_click_empty.rs` | `left_click_empty` |
+| `minimap_markers.rs` | `minimap_markers` |
 | `movement_input.rs` | `movement_input` |
 | `player_heart_type.rs` | `player_heart_type` |
 | `register_block_tint_sources.rs` | `register_block_tint_sources` |

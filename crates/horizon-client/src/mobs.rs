@@ -3417,8 +3417,14 @@ impl Mob {
             variant: m.extra.variant,
             size: m.extra.size,
             color: m.extra.color,
-            job: villager.then_some(m.extra.home).flatten(),
-            bed: villager.then_some(m.extra.bed).flatten(),
+            job: villager
+                .then_some(m.extra.home)
+                .flatten()
+                .filter(|&p| villager_brain::ticket_current(m, p)),
+            bed: villager
+                .then_some(m.extra.bed)
+                .flatten()
+                .filter(|&p| villager_brain::ticket_current(m, p)),
             yaw: m.yaw,
             velocity: m.velocity,
             known_speed: m.position.subtract(m.previous),
@@ -3440,8 +3446,12 @@ impl Mob {
                 || (m.species() == Species::Fox && fox::flag(m, fox::SLEEPING)),
             cold_strider: strider::suffocating(m),
             category: m.category(),
-            potential_job: villager_brain::potential_job_site(m),
-            meeting: villager.then_some(m.extra.meeting).flatten(),
+            potential_job: villager_brain::potential_job_site(m)
+                .filter(|&p| villager_brain::ticket_current(m, p)),
+            meeting: villager
+                .then_some(m.extra.meeting)
+                .flatten()
+                .filter(|&p| villager_brain::ticket_current(m, p)),
             profession: villager.then(|| m.extra.profession.index()).flatten(),
             custom_profession: villager::seen_profession_name(m, villager),
             secondary_variant: m.extra.variant2,

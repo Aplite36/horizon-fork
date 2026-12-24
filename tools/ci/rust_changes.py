@@ -94,6 +94,21 @@ def needs_windows_wasm_cache(paths):
                for path in paths)
 
 
+# The native and wasm mod pair (tools/ci/extension_pair.sh): the mod API with its macros and generator, both mod runtimes,
+# the package format, `cargo horizon-mod`, what the core hash of a wasm mod reads, and the block entity types the test
+# makes. Every push to main runs it, for the crates below these.
+EXTENSION_PAIR_PREFIXES = ("crates/horizon-mod-", "crates/cargo-horizon-mod/", "crates/horizon-guest-stack/", ".cargo/")
+EXTENSION_PAIR_FILES = {".github/workflows/ci.yml", "tools/ci/rust_changes.py", "tools/ci/extension_pair.sh",
+                        "tools/ci/rust-version", "crates/horizon-core/src/nbt.rs",
+                        "crates/horizon-client-core/src/block_entity_types.rs", *ROOT_RUST}
+
+
+def needs_extension_pair(paths):
+    return any(path in EXTENSION_PAIR_FILES
+               or path.startswith(EXTENSION_PAIR_PREFIXES) and needs_rust_alone([path])
+               for path in with_embedders(paths))
+
+
 ANDROID_CHECK = {".github/workflows/android-arm64.yml", ".github/workflows/ci.yml",
                  "tools/ci/rust_changes.py", "tools/ci/rust-version"}
 ANDROID_CHECK_PREFIXES = ("crates/horizon-threads/", "crates/horizon-system/", "crates/horizon-client-input/",
@@ -281,5 +296,6 @@ if __name__ == "__main__":
             mod_api = needs_mod_api(paths, lambda files: mentions_replaceable(args.base, args.head, files),
                                     declared_internals(args.base, args.head))
             print(f"mod_api={str(mod_api).lower()}")
+            print(f"extension_pair={str(needs_extension_pair(paths)).lower()}")
             print(f"windows_wasm_cache={str(needs_windows_wasm_cache(paths)).lower()}")
             print(f"android={str(needs_android(paths)).lower()}")

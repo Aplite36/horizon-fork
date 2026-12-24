@@ -615,7 +615,7 @@ fn refresh(m: &mut Mob, list: &mut [Entry], current: usize, cx: &mut Bx) {
 /// Mirrors the remembered positions onto the mob (saved, seen by others),
 /// and the sleep and golem memories onto `villager::Ext`.
 fn sync(m: &mut Mob, now: i64) {
-    let (job, home, meeting, slept, golem, potential_present) = {
+    let (job, home, meeting, slept, golem, potential) = {
         let b = brain_mut(m);
         (
             b.mem.job_site.value(),
@@ -626,13 +626,15 @@ fn sync(m: &mut Mob, now: i64) {
                 .golem_detected_recently
                 .get()
                 .map(|_| now + b.mem.golem_detected_recently.ttl + 1),
-            b.mem.potential_job_site.present(),
+            b.mem.potential_job_site.value(),
         )
     };
     m.extra.home = job;
     m.extra.bed = home;
     m.extra.meeting = meeting;
     let e = super::villager::ext_mut(m);
+    e.released_pois
+        .retain(|p| [job, home, meeting, potential].contains(&Some(*p)));
     e.last_slept = slept;
     e.golem_until = golem.unwrap_or(0);
     // A memory cleared or expired this tick leaves no dimension behind for
@@ -647,7 +649,7 @@ fn sync(m: &mut Mob, now: i64) {
     if meeting.is_none() {
         e.memory_dimensions[2] = None;
     }
-    if !potential_present {
+    if potential.is_none() {
         e.memory_dimensions[3] = None;
     }
 }
@@ -927,9 +929,34 @@ use horizon_world::poi::{PoiIdentity as Poi, PoiType};
 #[path = "villager_jobs.rs"]
 mod profession_jobs;
 
-pub(super) use profession_jobs::poi_of_state;
+pub use profession_jobs::poi_of_state;
 use profession_jobs::*;
 pub use profession_jobs::{apply_yield_job_site, poi_at};
+
+/// A remembered position and an occupied POI are distinct. Removing a
+/// record frees its tickets without erasing any villager's brain memories.
+pub fn ticket_current(m: &Mob, pos: [i32; 3]) -> bool {
+    super::villager::ext(m).is_none_or(|e| !e.released_pois.contains(&pos))
+}
+
+pub fn release_removed_pois(m: &mut Mob, removed: &std::collections::HashSet<[i32; 3]>) {
+    if m.species() != Species::Villager {
+        return;
+    }
+    for p in [
+        m.extra.home,
+        m.extra.bed,
+        m.extra.meeting,
+        potential_job_site(m),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if removed.contains(&p) && ticket_current(m, p) {
+            super::villager::ext_mut(m).released_pois.push(p);
+        }
+    }
+}
 
 /// Tickets taken on a POI: by this villager's memories and by others'
 /// (the map from [`others_tickets`], or empty when the others were counted
@@ -943,7 +970,7 @@ fn tickets(m: &Mob, others: &crate::fast_hash::FxHashMap<[i32; 3], usize>, p: [i
             &mm.home,
             &mm.meeting_point,
         ] {
-            if s.get() == Some(&p) {
+            if s.get() == Some(&p) && ticket_current(m, p) {
                 n += 1;
             }
         }
@@ -1000,7 +1027,9 @@ pub fn taken_poi_tickets(mobs: &[Mob]) -> std::collections::HashMap<[i32; 3], i3
         .into_iter()
         .flatten()
         {
-            *taken.entry(p).or_insert(0) += 1;
+            if ticket_current(m, p) {
+                *taken.entry(p).or_insert(0) += 1;
+            }
         }
     }
     taken
@@ -2121,6 +2150,9 @@ impl B {
                             PoiFilter::Meeting => mm.meeting_point.set(target),
                             PoiFilter::Held => unreachable!(),
                         }
+                        super::villager::ext_mut(m)
+                            .released_pois
+                            .retain(|p| *p != target);
                         super::villager::clear_memory_dimension(m, key);
                         if *event {
                             happy_particles(m, cx);
@@ -4720,7 +4752,9 @@ mod wanted_item_target_tests {
 }
 /// What other villagers see of this one's brain.
 pub fn potential_job_site(m: &Mob) -> Option<[i32; 3]> {
-    mem_ref(m).and_then(|mm| mm.potential_job_site.value())
+    mem_ref(m)
+        .or_else(|| super::villager::ext(m)?.saved_memories.as_deref())
+        .and_then(|mm| mm.potential_job_site.value())
 }
 /// Whether the villager holds `POTENTIAL_JOB_SITE` in its live or saved brain memories.
 pub(super) fn has_potential_job_site(m: &Mob) -> bool {

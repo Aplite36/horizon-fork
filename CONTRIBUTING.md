@@ -170,6 +170,8 @@ it (edited on every push, never repeated): talk to its author in the thread befo
   pr_ready counts it the same way and warns when a pull request is over.
 - **Small fixes of one kind are one change.** The same defect in several tools, or several small fixes to one tool
   or harness, go in one pull request that lists each issue it fixes (`Fixes #1, Fixes #2`).
+  Cleanups that change no behaviour go in one pull request per area, with one issue for all of them; skip those that
+  only change how the code is spelled.
 - **Fill in the template**: what and why, the vanilla reference, the pr_ready block, screenshots for anything you
   can see.
 - **Prove an in-game change before you open the pull request.** If players would see or feel the change in the

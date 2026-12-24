@@ -70,10 +70,7 @@ impl std::fmt::Display for Refusal {
             ),
             Self::Section { mod_id, section } => trf(
                 "{mod}: {error}",
-                &[
-                    ("mod", mod_id),
-                    ("error", &section_reason(section)),
-                ],
+                &[("mod", mod_id), ("error", &section_reason(section))],
             ),
             Self::Sdk(refusal) => refusal.to_string(),
         };
@@ -300,21 +297,23 @@ fn offers_feature(project: &api::Project<'_>, feature: &str) -> bool {
     optional && !feature_entries(project).any(|entry| entry.strip_prefix("dep:") == Some(feature))
 }
 
+/// Whether the crate in `dir` with the manifest `cargo` would run a build script.
+pub(super) fn has_build_script(dir: &std::path::Path, cargo: &toml::Table) -> bool {
+    let build = cargo.get("package").and_then(|p| p.get("build"));
+    build.is_some_and(|value| value.as_bool() != Some(false))
+        || (build.and_then(toml::Value::as_bool) != Some(false) && dir.join("build.rs").is_file())
+        || cargo
+            .get("build-dependencies")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|t| !t.is_empty())
+}
+
 /// Why `project` alone can't build against the prebuilt game, or `None` when it can.
 pub(super) fn project_refusal(project: &api::Project<'_>) -> Option<Refusal> {
     {
         let mod_id = || project.bundle.manifest.id.clone();
         let cargo = &project.cargo;
-        let package = cargo.get("package");
-        let build = package.and_then(|p| p.get("build"));
-        let has_script = build.is_some_and(|value| value.as_bool() != Some(false))
-            || (build.and_then(toml::Value::as_bool) != Some(false)
-                && project.bundle.dir.join("build.rs").is_file())
-            || cargo
-                .get("build-dependencies")
-                .and_then(toml::Value::as_table)
-                .is_some_and(|t| !t.is_empty());
-        if has_script {
+        if has_build_script(&project.bundle.dir, cargo) {
             return Some(Refusal::BuildScript { mod_id: mod_id() });
         }
         if changes_game(project).is_some()

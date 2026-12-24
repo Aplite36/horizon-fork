@@ -73,6 +73,66 @@ pub(crate) struct NativeProject {
     pub(crate) route: NativeRoute,
 }
 
+/// The first crate of the mod, reached by path from the one in `dir` with the manifest `cargo`,
+/// that would run a build script: it runs on the builder's computer like the root's.
+fn local_build_script(dir: &Path, cargo: &toml::Table) -> Option<PathBuf> {
+    // The SDK's crates: the only folder the staged copy of the mod leaves to the SDK.
+    let sdk = dir.join(".horizon").canonicalize().ok();
+    // `dependency = { workspace = true }` takes its path from here, relative to the root.
+    let inherited = cargo
+        .get("workspace")
+        .and_then(|workspace| workspace.get("dependencies"))
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(|deps| deps.values())
+        .filter_map(|dependency| Some(dir.join(dependency.get("path")?.as_str()?)));
+    let mut inherited: Vec<PathBuf> = inherited.collect();
+    let mut todo = vec![(dir.to_owned(), cargo.clone())];
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some((from, manifest)) = todo.pop() {
+        let mut paths = std::mem::take(&mut inherited);
+        let targets = manifest
+            .get("target")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flat_map(|targets| targets.values())
+            .filter_map(toml::Value::as_table);
+        for table in std::iter::once(&manifest).chain(targets) {
+            let deps = ["dependencies", "dev-dependencies", "build-dependencies"]
+                .iter()
+                .filter_map(|kind| table.get(*kind).and_then(toml::Value::as_table));
+            paths.extend(
+                deps.flat_map(|deps| deps.values())
+                    .filter_map(|dependency| Some(from.join(dependency.get("path")?.as_str()?))),
+            );
+        }
+        for local in paths {
+            // A folder outside the mod is refused where the dependencies are staged.
+            let Ok(real) = local.canonicalize() else {
+                continue;
+            };
+            if sdk.as_ref().is_some_and(|sdk| real.starts_with(sdk)) || !seen.insert(real) {
+                continue;
+            }
+            let Some(manifest) = fs::read_to_string(local.join("Cargo.toml"))
+                .ok()
+                .and_then(|text| text.parse::<toml::Table>().ok())
+            else {
+                continue;
+            };
+            let build = manifest.get("package").and_then(|p| p.get("build"));
+            if build.is_some_and(|v| v.as_bool() != Some(false))
+                || (build.and_then(toml::Value::as_bool) != Some(false)
+                    && local.join("build.rs").is_file())
+            {
+                return Some(local);
+            }
+            todo.push((local, manifest));
+        }
+    }
+    None
+}
+
 impl NativeProject {
     pub(crate) fn read(dir: &Path) -> Result<Self, String> {
         let package = Package::read(dir)?;
@@ -117,6 +177,13 @@ impl NativeProject {
         if has_script {
             return Err(format!(
                 "E_NATIVE_BUILD_SCRIPT: {mod_id} has a build script; remove it and ship generated source in the mod"
+            ));
+        }
+
+        if let Some(local) = local_build_script(dir, &cargo) {
+            return Err(format!(
+                "E_NATIVE_BUILD_SCRIPT: {mod_id}'s crate {} has a build script; remove it and ship generated source in the mod",
+                local.display()
             ));
         }
 

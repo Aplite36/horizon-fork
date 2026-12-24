@@ -177,7 +177,7 @@ pub trait RecipesClientHost {
     /// with a row of `tabs` between them (each an icon; `tab` is the
     /// selected one). The game lays each one out (`RecipeView`) with its own
     /// slots, arrow, flame, fluid wells and action button, and pages them to
-    /// the panel's height. At most 256 recipes and 16 tabs; no recipes shows
+    /// the panel's height. At most 256 recipes and 64 tabs; no recipes shows
     /// the items again. The same title and tab again keep the page the player
     /// turned to. The player's clicks on a slot, an action button, the back
     /// button, a tab and the page arrows come back as `panel_event`

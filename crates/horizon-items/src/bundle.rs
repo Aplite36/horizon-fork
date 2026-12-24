@@ -121,6 +121,18 @@ fn contents_of<'a>(items: &Items, stack: &'a ItemStack) -> Option<&'a [ItemStack
         .then_some(inside)
 }
 
+/// `BundleItem.getNumberOfItemsToShow` reads the component even on other item types.
+pub fn number_of_items_to_show(items: &Items, stack: &ItemStack) -> usize {
+    contents_of(items, stack).map_or(0, |inside| shown_count(inside.len()))
+}
+
+fn shown_count(count: usize) -> usize {
+    let available: usize = if count > 12 { 11 } else { 12 };
+    let on_last_row = count % 4;
+    let empty = if on_last_row == 0 { 0 } else { 4 - on_last_row };
+    count.min(available.saturating_sub(empty))
+}
+
 /// Effective value of a custom component on `stack`, including item prototype defaults
 /// and `!component` removals.
 fn custom_component_tag<'a>(items: &'a Items, stack: &'a ItemStack, id: &str) -> Option<&'a Tag> {
@@ -535,11 +547,7 @@ impl CustomBundleContents {
     /// `getNumberOfItemsToShow`: a full grid shows 11 and a `+N`, so the last
     /// row keeps its fourth cell for the count.
     pub fn shown_count(&self) -> usize {
-        let count = self.items.len();
-        let available: usize = if count > 12 { 11 } else { 12 };
-        let on_last_row = count % 4;
-        let empty = if on_last_row == 0 { 0 } else { 4 - on_last_row };
-        count.min(available.saturating_sub(empty))
+        shown_count(self.items.len())
     }
 
     /// The items the tooltip shows, and how many sit beyond them.
