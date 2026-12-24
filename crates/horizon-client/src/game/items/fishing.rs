@@ -904,7 +904,6 @@ impl Game<'_> {
             );
             let mut caught: Vec<ItemStack> = items
                 .into_iter()
-                .filter(|stack| !stack.is_empty())
                 .map(|stack| horizon_client::structure_blocks::loot_item_with_components(&stack))
                 .collect();
             // ItemFishedEvent may change the catch, rod damage, or cancel rewards.
@@ -943,7 +942,7 @@ impl Game<'_> {
                 let actor = self.provenance_player_actor(self.lan_acting_uuid);
                 let at = bobber.position.map(|v| v.floor() as i32);
                 self.provenance_minted(
-                    &mut caught,
+                    caught.iter_mut().filter(|stack| stack.count > 0),
                     horizon_core::provenance::MintSource::Fishing,
                     actor,
                     at,
@@ -966,12 +965,15 @@ impl Game<'_> {
                     dy * 0.1 + (dx * dx + dy * dy + dz * dz).sqrt().sqrt() * 0.08,
                     dz * 0.1,
                 ];
-                self.spawn_item(
-                    item,
-                    [hook.position.x, hook.position.y, hook.position.z],
-                    v,
-                    0,
-                );
+                // An empty stack is no item but still gives its orb.
+                if item.count > 0 {
+                    self.spawn_item(
+                        item,
+                        [hook.position.x, hook.position.y, hook.position.z],
+                        v,
+                        0,
+                    );
+                }
                 let xp = hook.random.next_int_bound(6).unwrap_or(0) as u32 + 1;
                 // Vanilla constructs a single orb directly; ExperienceOrb.award
                 // would split it and draw a merge id from the level random.

@@ -76,6 +76,10 @@ impl LootStack {
             "minecraft:potion_contents" => self.potion = None,
             "minecraft:ominous_bottle_amplifier" => self.ominous_amplifier = None,
             "minecraft:suspicious_stew_effects" => self.stew_effects.clear(),
+            "minecraft:map_id" => {
+                self.map = false;
+                self.exploration = None;
+            }
             id if id == self.enchantments_id() => self.enchantments.clear(),
             _ => {}
         }
@@ -128,25 +132,6 @@ impl LootStack {
         }
         true
     }
-    /// `ItemStack.transmuteCopy`: another item with the same components, so a sword's
-    /// enchantments don't become a book's stored ones.
-    pub(super) fn transmute(&mut self, item: &str) {
-        if self.is_empty() {
-            *self = Self::empty();
-            return;
-        }
-        let before = self.enchantments_id();
-        self.item = item.to_owned();
-        if self.enchantments_id() == before {
-            return;
-        }
-        let kept = std::mem::take(&mut self.enchantments);
-        if !kept.is_empty() && self.patched(before).is_none() {
-            let entry = (before.to_owned(), Some(levels_tag(&kept)));
-            self.components.push(entry);
-        }
-        self.own_enchantments();
-    }
 }
 
 impl LootData {
@@ -183,6 +168,68 @@ impl LootData {
                 _ => stack.ominous_amplifier = Some(value),
             }
         }
+    }
+    /// `ItemStack.transmuteCopy`: another item with the same patch, so a sword's enchantments
+    /// don't become a book's stored ones. `PatchedDataComponentMap.fromPatch` drops what the
+    /// new item's defaults make redundant.
+    pub(super) fn transmute(&self, stack: &mut LootStack, item: &str) {
+        if stack.is_empty() {
+            *stack = LootStack::empty();
+            return;
+        }
+        let before = stack.enchantments_id();
+        stack.item = item.to_owned();
+        if stack.enchantments_id() != before {
+            let kept = std::mem::take(&mut stack.enchantments);
+            if !kept.is_empty() && stack.patched(before).is_none() {
+                let entry = (before.to_owned(), Some(levels_tag(&kept)));
+                stack.components.push(entry);
+            }
+            stack.own_enchantments();
+        }
+        let patches = stack.components.iter().map(|(id, _)| id);
+        let ids: Vec<String> = patches
+            .chain(stack.names.iter().map(|(id, _)| id))
+            .map(|id| id.trim_start_matches('!').to_owned())
+            .collect();
+        for id in ids {
+            let redundant = match self.component(stack, &id) {
+                Some(value) => self.is_default(item, &id, &value),
+                None => self.default_component(item, &id).is_none(),
+            };
+            if redundant {
+                stack.unpatch(&id);
+            }
+        }
+    }
+    /// Two saved stacks, their slots or lists of them, alike in every component.
+    fn stacks_equal(&self, a: &Tag, b: &Tag) -> bool {
+        match (a, b) {
+            (Tag::List(a), Tag::List(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| self.stacks_equal(a, b))
+            }
+            (Tag::Compound(x), Tag::Compound(y)) => {
+                let alike = |(key, a): (&horizon_core::nbt::JavaString, &Tag)| {
+                    y.get(key).is_some_and(|b| match &*key.to_string_lossy() {
+                        "item" => self.stacks_equal(a, b),
+                        "components" => self.patches_equal(a, b),
+                        _ => same_value(a, b, false),
+                    })
+                };
+                x.len() == y.len() && x.iter().all(alike)
+            }
+            _ => a == b,
+        }
+    }
+    fn patches_equal(&self, a: &Tag, b: &Tag) -> bool {
+        let (Tag::Compound(x), Tag::Compound(y)) = (a, b) else {
+            return a == b;
+        };
+        let alike = |(id, a): (&horizon_core::nbt::JavaString, &Tag)| {
+            let b = y.get(id);
+            b.is_some_and(|b| self.component_equals(&id.to_string_lossy(), a, b, 0))
+        };
+        x.len() == y.len() && x.iter().all(alike)
     }
     /// The compound component `id`, empty when the stack has none.
     pub(super) fn compound(&self, stack: &LootStack, id: &str) -> Compound {
@@ -244,7 +291,7 @@ impl ItemLookup for LootData {
         modelled.or_else(|| self.default_component(&stack.item, id))
     }
     fn stack(&self, template: &Tag) -> Option<LootStack> {
-        super::loot_stack_from_template(template)
+        self.stack_from_template(template)
     }
     fn in_tag(&self, registry: &str, tag: &str, id: &str) -> bool {
         self.in_tag(registry, &canonical_id(tag), id)
@@ -253,20 +300,40 @@ impl ItemLookup for LootData {
         nbt_predicate_tag(&Value::String(text.to_owned()))
     }
     fn component_equals(&self, id: &str, have: &Tag, want: &Tag, _depth: usize) -> bool {
+        let (saved, wanted) = (decoded(id, have), decoded(id, want));
         match (id, want) {
             ("minecraft:custom_data" | "minecraft:bucket_entity_data", Tag::String(text)) => {
                 self.snbt(&text.to_string_lossy()).as_ref() == Some(have)
             }
-            ("minecraft:custom_data" | "minecraft:bucket_entity_data", _) => have == want,
+            (
+                "minecraft:custom_data"
+                | "minecraft:bucket_entity_data"
+                | "minecraft:entity_data"
+                | "minecraft:block_entity_data",
+                _,
+            ) => saved == wanted,
+            (
+                "minecraft:container"
+                | "minecraft:bundle_contents"
+                | "minecraft:charged_projectiles"
+                | "minecraft:use_remainder",
+                _,
+            ) => self.stacks_equal(&saved, &wanted),
+            // Codecs with plain strings: `decoded` names the ids beside them.
             (
                 "minecraft:custom_name"
                 | "minecraft:item_name"
                 | "minecraft:lore"
                 | "minecraft:written_book_content"
-                | "minecraft:writable_book_content",
+                | "minecraft:writable_book_content"
+                | "minecraft:custom_model_data"
+                | "minecraft:block_state"
+                | "minecraft:profile"
+                | "minecraft:potion_contents"
+                | "minecraft:bees",
                 _,
-            ) => same_value(have, want, false),
-            _ => same_value(&decoded(id, have), &decoded(id, want), true),
+            ) => same_value(&saved, &wanted, false),
+            _ => same_value(&saved, &wanted, true),
         }
     }
     fn text_equals(&self, a: &Tag, b: &Tag) -> bool {
@@ -293,6 +360,31 @@ fn with(tag: &Tag, fields: &[(&str, fn(&Tag) -> Tag)]) -> Tag {
     tag
 }
 
+/// A saved compound, or each of a list, with its `id` named.
+fn with_ids(tag: &Tag) -> Tag {
+    match tag {
+        Tag::List(values) => Tag::List(values.iter().map(with_ids).collect()),
+        _ => with(tag, &[("id", named)]),
+    }
+}
+
+/// A saved set of ids, whose order doesn't count.
+fn set(tag: &Tag) -> Tag {
+    let Tag::List(ids) = tag else {
+        return tag.clone();
+    };
+    let ids: std::collections::BTreeSet<String> = ids
+        .iter()
+        .map(named)
+        .filter_map(|id| tag_str(&id))
+        .collect();
+    Tag::List(
+        ids.iter()
+            .map(|id| Tag::String(id.as_str().into()))
+            .collect(),
+    )
+}
+
 /// A saved `ItemStackTemplate`: a count of 1 is the default.
 fn template(tag: &Tag) -> Tag {
     let mut tag = with(tag, &[("id", named), ("components", patch)]);
@@ -304,23 +396,18 @@ fn template(tag: &Tag) -> Tag {
     tag
 }
 
-/// A saved `DataComponentPatch`.
+/// A saved `DataComponentPatch` with its ids named.
 fn patch(tag: &Tag) -> Tag {
     let Tag::Compound(entries) = tag else {
         return tag.clone();
     };
     let entry = |(id, value): (&horizon_core::nbt::JavaString, &Tag)| {
         let id = id.to_string_lossy();
-        match id.strip_prefix('!') {
-            Some(id) => (
-                format!("!{}", canonical_id(id)).as_str().into(),
-                value.clone(),
-            ),
-            None => {
-                let id = canonical_id(&id);
-                (id.as_str().into(), decoded(&id, value))
-            }
-        }
+        let id = match id.strip_prefix('!') {
+            Some(id) => format!("!{}", canonical_id(id)),
+            None => canonical_id(&id),
+        };
+        (id.as_str().into(), value.clone())
     };
     Tag::Compound(entries.iter().map(entry).collect())
 }
@@ -329,7 +416,21 @@ fn patch(tag: &Tag) -> Tag {
 fn decoded(id: &str, tag: &Tag) -> Tag {
     match (id, tag) {
         (ENCHANTMENTS | STORED_ENCHANTMENTS, _) => levels_tag(&levels(tag)),
-        ("minecraft:potion_contents", Tag::String(_)) => Tag::compound([("potion", tag.clone())]),
+        ("minecraft:potion_contents", Tag::String(_)) => Tag::compound([("potion", named(tag))]),
+        ("minecraft:potion_contents", _) => {
+            with(tag, &[("potion", named), ("custom_effects", with_ids)])
+        }
+        ("minecraft:entity_data" | "minecraft:block_entity_data", _) => with_ids(tag),
+        ("minecraft:bees", Tag::List(bees)) => {
+            let bee = |bee: &Tag| with(bee, &[("entity_data", with_ids)]);
+            Tag::List(bees.iter().map(bee).collect())
+        }
+        ("minecraft:profile", _) => with(
+            tag,
+            &[("texture", named), ("cape", named), ("elytra", named)],
+        ),
+        ("minecraft:use_remainder", _) => template(tag),
+        ("minecraft:tooltip_display", _) => with(tag, &[("hidden_components", set)]),
         ("minecraft:bundle_contents" | "minecraft:charged_projectiles", Tag::List(items)) => {
             Tag::List(items.iter().map(template).collect())
         }
@@ -355,7 +456,7 @@ fn decoded(id: &str, tag: &Tag) -> Tag {
 
 /// Two saved values that decode alike: numbers by value whatever their width, a text
 /// component with only a `text` as its plain string, and with `ids` a string without a
-/// namespace as the `minecraft` id (no other string a codec reads holds a colon).
+/// namespace as the `minecraft` id.
 fn same_value(a: &Tag, b: &Tag, ids: bool) -> bool {
     let plain = |tag: &Tag| match tag {
         Tag::Compound(map) if map.len() == 1 + usize::from(tag.get("type").is_some()) => {
@@ -375,6 +476,7 @@ fn same_value(a: &Tag, b: &Tag, ids: bool) -> bool {
         (Tag::Compound(_), Tag::String(_)) => plain(a).as_ref() == Some(b),
         (Tag::String(_), Tag::Compound(_)) => plain(b).as_ref() == Some(a),
         (Tag::String(_), Tag::String(_)) if ids => named(a) == named(b),
+        (Tag::Long(a), Tag::Long(b)) => a == b,
         _ => match (double_of(a), double_of(b)) {
             (Some(a), Some(b)) => a == b,
             _ => a == b,

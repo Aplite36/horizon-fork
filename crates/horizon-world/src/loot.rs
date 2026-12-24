@@ -1465,70 +1465,38 @@ fn loot_stack_template(stack: &LootStack) -> Tag {
     Tag::compound(fields)
 }
 
-/// An `ItemStackTemplate` tag back as a generated stack, for
-/// `modify_contents`: the modelled components come back as the stack's
-/// fields, a `potion_contents`' custom fields ride along in its patch
-/// entry (the template writer lays the patch back over the modelled
-/// potion), `!`-prefixed removals come back as patch removals, and the
-/// rest stay as its patch.
-fn loot_stack_from_template(tag: &Tag) -> Option<LootStack> {
-    let item = match tag.get("id") {
-        Some(Tag::String(id)) => loot_id(&id.to_string_lossy()),
-        _ => return None,
-    };
-    let int_of = |t: Option<&Tag>| match t {
-        Some(Tag::Int(v)) => Some(*v),
-        Some(Tag::Short(v)) => Some(i32::from(*v)),
-        Some(Tag::Byte(v)) => Some(i32::from(*v)),
-        Some(Tag::Long(v)) => Some(*v as i32),
-        _ => None,
-    };
-    let mut stack = LootStack::new(&item);
-    stack.count = int_of(tag.get("count")).unwrap_or(1);
-    let Some(Tag::Compound(components)) = tag.get("components") else {
-        return Some(stack);
-    };
-    for (id, value) in components {
-        let id = id.to_string_lossy();
-        if let Some(removed) = id.strip_prefix('!') {
-            stack.components.push((loot_id(removed), None));
-            continue;
-        }
-        let id = loot_id(&id);
-        match id.as_str() {
-            id if id == stack.enchantments_id() => {
-                stack.enchantments = stack_components::levels(value);
+impl LootData {
+    /// A stack from its saved template, as `PatchedDataComponentMap.fromPatch` reads it:
+    /// what the item's defaults make redundant is dropped.
+    fn stack_from_template(&self, tag: &Tag) -> Option<LootStack> {
+        let Some(Tag::String(item)) = tag.get("id") else {
+            return None;
+        };
+        let mut stack = LootStack::new(&loot_id(&item.to_string_lossy()));
+        let int = |t: &Tag| crate::item_predicate::int_of(t).map(|v| v as i32);
+        stack.count = tag.get("count").and_then(int).unwrap_or(1);
+        let Some(Tag::Compound(components)) = tag.get("components") else {
+            return Some(stack);
+        };
+        for (id, value) in components {
+            let id = id.to_string_lossy();
+            if let Some(removed) = id.strip_prefix('!') {
+                self.remove_component(&mut stack, &loot_id(removed));
+                continue;
             }
-            "minecraft:potion_contents" => {
-                if let Some(Tag::String(potion)) = value.get("potion") {
-                    stack.potion = Some(potion.to_string_lossy());
+            let id = loot_id(&id);
+            match id.as_str() {
+                id if id == stack.enchantments_id() => {
+                    stack.enchantments = stack_components::levels(value);
                 }
-                // The full component (custom effects, colour, ...) rides
-                // along as a patch entry, so a count-only edit through
-                // `modify_contents` round-trips it intact; the writer
-                // lays patch entries back over the modelled potion.
-                stack
-                    .components
-                    .push(("minecraft:potion_contents".to_owned(), Some(value.clone())));
-            }
-            "minecraft:damage" => stack.damage = int_of(Some(value)).unwrap_or(0),
-            "minecraft:ominous_bottle_amplifier" => stack.ominous_amplifier = int_of(Some(value)),
-            "minecraft:suspicious_stew_effects" => {
-                if let Tag::List(effects) = value {
-                    for effect in effects {
-                        if let Some(Tag::String(effect_id)) = effect.get("id") {
-                            stack.stew_effects.push((
-                                effect_id.to_string_lossy(),
-                                int_of(effect.get("duration")).unwrap_or(160),
-                            ));
-                        }
-                    }
+                "minecraft:damage" | "minecraft:ominous_bottle_amplifier" => {
+                    self.set_number(&mut stack, &id, int(value).unwrap_or(0));
                 }
+                _ => self.set_component(&mut stack, &id, value.clone()),
             }
-            _ => stack.components.push((id, Some(value.clone()))),
         }
+        Some(stack)
     }
-    Some(stack)
 }
 
 /// An id as written in a table, with the `minecraft` namespace its codecs
@@ -2904,6 +2872,9 @@ impl<R: RandomSource> Context<'_, R> {
             }
             "minecraft:set_enchantments" => {
                 // Without the field the codec's map is empty, but a book still turns.
+                if stack.is("minecraft:book") {
+                    data.transmute(&mut stack, "minecraft:enchanted_book");
+                }
                 let none = serde_json::Map::new();
                 set_enchantments(
                     &mut stack,
@@ -2978,7 +2949,7 @@ impl<R: RandomSource> Context<'_, R> {
             }
             "minecraft:set_item" => {
                 if let Some(item) = f["item"].as_str() {
-                    stack.transmute(&loot_id(item));
+                    data.transmute(&mut stack, &loot_id(item));
                 }
             }
             // ExplorationMapFunction needs an origin; with one, the map is
@@ -3074,7 +3045,10 @@ impl<R: RandomSource> Context<'_, R> {
                 let target = f["target"].as_str().unwrap_or("custom_name");
                 let id = format!("minecraft:{target}");
                 stack.unpatch(&id);
-                stack.names.push((id, f["name"].clone()));
+                let name = json_tag(&f["name"]);
+                if !name.is_some_and(|name| data.is_default(&stack.item, &id, &name)) {
+                    stack.names.push((id, f["name"].clone()));
+                }
             }
             // SetCustomModelDataFunction: the model data's four lists, each
             // by a `ListOperation` over the component the stack already has.
@@ -3383,7 +3357,8 @@ impl<R: RandomSource> Context<'_, R> {
                             } else {
                                 (None, Some(entry))
                             };
-                            if let Some(inner) = template.and_then(loot_stack_from_template) {
+                            if let Some(inner) = template.and_then(|t| data.stack_from_template(t))
+                            {
                                 slots.push((slot, inner));
                             }
                         }
@@ -3997,16 +3972,13 @@ struct Choice<'v> {
 }
 /// `SetEnchantmentsFunction.run`: set each enchantment in `map` to its level
 /// clamped to 0..=255 (`add` adds it to the level already there first) and
-/// keep the others (a book transmutes to an enchanted book first).
+/// keep the others.
 fn set_enchantments(
     stack: &mut LootStack,
     map: &serde_json::Map<String, serde_json::Value>,
     add: bool,
     mut level: impl FnMut(&serde_json::Value) -> i32,
 ) {
-    if stack.is("minecraft:book") {
-        stack.transmute("minecraft:enchanted_book");
-    }
     // `updateEnchantments` returns before it asks for a level.
     if !stack.own_enchantments() {
         return;
@@ -4148,7 +4120,7 @@ mod namespace_tests {
 
     #[test]
     fn set_enchantments_replaces_the_levels() {
-        let mut stack = LootStack::new("minecraft:book");
+        let mut stack = LootStack::new("minecraft:enchanted_book");
         let stored = Tag::compound([
             ("minecraft:sharpness", Tag::Int(1)),
             ("minecraft:thorns", Tag::Int(1)),
@@ -4160,7 +4132,6 @@ mod namespace_tests {
         set_enchantments(&mut stack, map.as_object().unwrap(), false, |value| {
             value.as_i64().unwrap_or(0) as i32
         });
-        assert_eq!(&*stack.item, "minecraft:enchanted_book");
         assert_eq!(
             stack.enchantments,
             [

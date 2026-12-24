@@ -88,6 +88,12 @@ def holds_sticks(n):
     return has(bundle_contents={'items': {'contains': [{'items': 'minecraft:stick', 'count': n}]}})
 
 
+def exact(label, **component):
+    [(key, (have, want))] = component.items()
+    return (f'exact {label}', 'diamond',
+            [patch(**{key: have}), when(components={f'minecraft:{key}': want}, **BRANCH), without(key)])
+
+
 CASES = [
     # Filters.
     ('damage filter, on_fail discard', 'diamond_sword',
@@ -317,6 +323,38 @@ CASES = [
     ('functions as a tag', 'diamond', [fn('sequence', functions='#parity:lf_all')]),
     ('modifier as a tag', 'diamond', '#parity:lf_all'),
     ('list holding a reference', 'diamond', ['parity:lf_four']),
+    # Exact filters: an id has the default namespace, other text is as written.
+    exact('model strings', custom_model_data=[{'strings': ['a']}, {'strings': ['minecraft:a']}]),
+    exact('entity tags', entity_data=[{'id': 'pig', 'Tags': ['a']}, {'id': 'pig', 'Tags': ['minecraft:a']}]),
+    exact('bare entity id', entity_data=[{'id': 'pig', 'Tags': ['a']}, {'id': 'minecraft:pig', 'Tags': ['a']}]),
+    exact('potion name', potion_contents=[{'custom_name': 'a'}, {'custom_name': 'minecraft:a'}]),
+    exact('bare potion', potion_contents=[{'potion': 'healing'}, {'potion': 'minecraft:healing'}]),
+    exact('inner name', bundle_contents=[[{'id': 'stick', 'components': {'custom_name': 'a'}}],
+                                         [{'id': 'stick', 'components': {'custom_name': 'minecraft:a'}}]]),
+    exact('inner data', bundle_contents=[[{'id': 'stick', 'components': {'custom_data': {'k': 'a'}}}],
+                                         [{'id': 'stick', 'components': {'custom_data': {'k': 'minecraft:a'}}}]]),
+    exact('inner bare ids', bundle_contents=[[{'id': 'stick', 'components': {'item_model': 'a'}}],
+                                             [{'id': 'minecraft:stick', 'components': {'item_model': 'minecraft:a'}}]]),
+    exact('hidden components', tooltip_display=[{'hidden_components': ['lore', 'trim']},
+                                                {'hidden_components': ['minecraft:trim', 'lore']}]),
+    exact('long seeds', container_loot=[{'loot_table': 'a', 'seed': 9007199254740993},
+                                        {'loot_table': 'a', 'seed': 9007199254740992}]),
+    # `PatchedDataComponentMap.fromPatch`: another item, or a saved one, drops redundant patches.
+    ('stack size a new item has', 'diamond', [patch(max_stack_size=16), item('ender_pearl')]),
+    ('rarity a new item has', 'diamond', [patch(rarity='rare'), item('beacon')]),
+    ('removal a new item lacks', 'diamond_sword', [without('max_damage'), item('diamond')]),
+    ('default item name', 'diamond', [fn('set_name', name={'translate': 'item.minecraft.diamond'}, target='item_name')]),
+    ('inner redundant patches', 'shulker_box',
+     [patch(container=[{'slot': 0, 'item': {'id': 'diamond', 'components': {'max_stack_size': 64, '!damage': {}}}}]),
+      fn('modify_contents', component='container', modifier=ench('unbreaking', 1))]),
+    ('inner damage to 0 and back', 'shulker_box',
+     [patch(container=[{'slot': 0, 'item': {'id': 'stick', 'components': {
+         'max_damage': 100000, 'damage': 50000}}}]),
+      fn('modify_contents', component='container', modifier=[fn('set_damage', damage=1.0)]),
+      fn('modify_contents', component='container', modifier=DAMAGED)]),
+    ('inner empty stew effects', 'shulker_box',
+     [patch(container=[{'slot': 0, 'item': {'id': 'diamond', 'components': {'suspicious_stew_effects': []}}}]),
+      fn('modify_contents', component='container', modifier=ench('unbreaking', 1))]),
 ]
 
 PACK_FILES = {

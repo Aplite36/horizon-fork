@@ -34,7 +34,7 @@ fn rolled(name: &str, item: &str, modifier: Value) -> Option<(LootData, LootStac
         ),
         (
             "items.json",
-            json!({"minecraft:diamond_sword": sword, "minecraft:diamond": {"minecraft:lore": []},
+            json!({"minecraft:diamond_sword": sword, "minecraft:diamond": {"minecraft:lore": [], "minecraft:item_name": {"translate": "d"}},
                 "minecraft:firework_rocket": {"minecraft:fireworks": {"flight_duration": 1}},
                 "minecraft:shulker_box": {"minecraft:container": []},
                 "minecraft:goat_horn": {"minecraft:instrument": "minecraft:ponder_goat_horn"}}),
@@ -99,6 +99,14 @@ fn a_filter_tests_every_part_of_its_item_predicate() {
             [{"items": "minecraft:stick", "count": n}]}}}})
     };
     let damage = |bounds: Value| json!({"predicates": {"minecraft:damage": bounds}});
+    let exact = |id: &str, [have, want]: [Value; 2], passes: bool| {
+        let set = components(json!({id: have}));
+        let want = json!({"components": {format!("minecraft:{id}"): want}});
+        ("diamond", vec![set], want, passes)
+    };
+    let inner = |id: &str, a: &str, b: &str| {
+        [a, b].map(|value| json!([{"id": "stick", "components": {id: value}}]))
+    };
     let cases = [
         (
             "diamond_sword",
@@ -243,6 +251,73 @@ fn a_filter_tests_every_part_of_its_item_predicate() {
             "diamond",
             vec![count(3)],
             json!({"count": {"min": 4.0}}),
+            false,
+        ),
+        // `Codec.STRING` and raw NBT keep a bare name; an id has the default namespace.
+        exact(
+            "custom_model_data",
+            [
+                json!({"strings": ["a"]}),
+                json!({"strings": ["minecraft:a"]}),
+            ],
+            false,
+        ),
+        exact(
+            "entity_data",
+            [
+                json!({"id": "pig", "Tags": ["a"]}),
+                json!({"id": "minecraft:pig", "Tags": ["minecraft:a"]}),
+            ],
+            false,
+        ),
+        exact(
+            "entity_data",
+            [
+                json!({"id": "pig", "Tags": ["a"]}),
+                json!({"id": "minecraft:pig", "Tags": ["a"]}),
+            ],
+            true,
+        ),
+        exact(
+            "potion_contents",
+            [
+                json!({"potion": "healing", "custom_name": "a"}),
+                json!({"potion": "minecraft:healing", "custom_name": "a"}),
+            ],
+            true,
+        ),
+        exact(
+            "potion_contents",
+            [
+                json!({"custom_name": "a"}),
+                json!({"custom_name": "minecraft:a"}),
+            ],
+            false,
+        ),
+        exact(
+            "bundle_contents",
+            inner("custom_name", "a", "minecraft:a"),
+            false,
+        ),
+        exact(
+            "bundle_contents",
+            inner("item_model", "a", "minecraft:a"),
+            true,
+        ),
+        exact(
+            "tooltip_display",
+            [
+                json!({"hidden_components": ["lore", "trim"]}),
+                json!({"hidden_components": ["minecraft:trim", "lore"]}),
+            ],
+            true,
+        ),
+        exact(
+            "container_loot",
+            [
+                json!({"loot_table": "a", "seed": 9007199254740993_i64}),
+                json!({"loot_table": "a", "seed": 9007199254740992_i64}),
+            ],
             false,
         ),
         // An empty stack is air and has no count.
@@ -505,6 +580,106 @@ fn an_items_default_instrument_is_no_patch() {
         horn(count(1), "sing_goat_horn"),
         [("minecraft:instrument".to_owned(), sing)]
     );
+}
+
+/// `PatchedDataComponentMap.remove` on a map still waiting for its search.
+#[test]
+fn a_removed_map_id_ends_the_map_search() {
+    let (data, _) = rolled("map", "diamond", json!([])).unwrap();
+    let mut stack = LootStack::new("minecraft:map");
+    stack.map = true;
+    stack.exploration = Some(Box::new(crate::loot::ExplorationMap::from_json(&json!({}))));
+    data.remove_component(&mut stack, "minecraft:map_id");
+    assert!(data.component(&stack, "minecraft:map_id").is_none() && stack.exploration.is_none());
+}
+
+/// `PatchedDataComponentMap.fromPatch`, which reads a saved stack and gives another item its
+/// patch: what the item's defaults make redundant is dropped.
+#[test]
+fn a_new_item_drops_the_patches_it_makes_redundant() {
+    let modify = |modifier: Value| json!({"type": "minecraft:modify_contents", "component": "minecraft:container", "modifier": modifier});
+    let held = |components: Value| json!({"container": [{"slot": 0, "item": {"id": "diamond_sword", "components": components}}]});
+    let name = json!({"type": "minecraft:set_name", "name": "hi"});
+    let damage = |damage: f32| json!({"type": "minecraft:set_damage", "damage": damage});
+    let stick = json!({"container": [{"slot": 0, "item": {"id": "stick",
+        "components": {"max_damage": 100, "damage": 50}}}]});
+    let slot = |item: &str, components: &str| {
+        format!("[{{slot:0,item:{{id:\"minecraft:{item}\",components:{{{components}}}}}}}]")
+    };
+    // (item, modifier, component, its value: "" for no patch)
+    let cases = [
+        (
+            "diamond",
+            json!([
+                components(json!({"max_stack_size": 1})),
+                set_item("minecraft:diamond_sword")
+            ]),
+            "max_stack_size",
+            String::new(),
+        ),
+        (
+            "diamond_sword",
+            json!([
+                components(json!({"!max_damage": {}})),
+                set_item("minecraft:diamond")
+            ]),
+            "max_damage",
+            String::new(),
+        ),
+        (
+            "diamond",
+            json!({"type": "minecraft:set_name", "target": "item_name", "name": {"translate": "d"}}),
+            "item_name",
+            String::new(),
+        ),
+        (
+            "shulker_box",
+            json!([
+                components(held(json!({"max_stack_size": 1, "!lore": {}}))),
+                modify(name.clone())
+            ]),
+            "container",
+            slot("diamond_sword", "\"minecraft:custom_name\":\"hi\""),
+        ),
+        // A damage of 0 the item has no default for stays, so it can be damaged again.
+        (
+            "shulker_box",
+            json!([components(stick), modify(damage(1.0)), modify(damage(0.5))]),
+            "container",
+            slot(
+                "stick",
+                "\"minecraft:max_damage\":100,\"minecraft:damage\":50",
+            ),
+        ),
+        (
+            "shulker_box",
+            json!([
+                components(held(
+                    json!({"ominous_bottle_amplifier": 0, "suspicious_stew_effects": []})
+                )),
+                modify(name)
+            ]),
+            "container",
+            slot(
+                "diamond_sword",
+                "\"minecraft:ominous_bottle_amplifier\":0,\"minecraft:suspicious_stew_effects\":[],\"minecraft:custom_name\":\"hi\"",
+            ),
+        ),
+    ];
+    for (i, (item, modifier, id, want)) in cases.into_iter().enumerate() {
+        let text = modifier.to_string();
+        let (data, stack) = rolled(&format!("redundant-{i}"), item, modifier).unwrap();
+        if want.is_empty() {
+            assert!(
+                stack.components.is_empty() && stack.names.is_empty(),
+                "{stack:?} {text}"
+            );
+        } else {
+            let have = data.component(&stack, &format!("minecraft:{id}")).unwrap();
+            let want = parse_snbt(&want).unwrap().0;
+            assert!(same_value(&have, &want, false), "{have:?} {text}");
+        }
+    }
 }
 
 /// `PatchedDataComponentMap.set`: a function's value replaces an earlier patch or removal, and

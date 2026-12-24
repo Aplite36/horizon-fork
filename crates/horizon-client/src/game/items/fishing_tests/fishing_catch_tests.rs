@@ -164,7 +164,7 @@ fn run_with(
     result.unwrap()
 }
 /// `FishingHook.retrieve` spawns the rolled stacks as they are: a name, data and the own
-/// enchantments of a sword turned book stay, and an emptied stack is no item.
+/// enchantments of a sword turned book stay. An emptied stack is no item but gives its orb.
 #[test]
 #[ignore = "daily"]
 fn a_catch_keeps_every_component_of_its_loot() {
@@ -180,7 +180,8 @@ fn a_catch_keeps_every_component_of_its_loot() {
         "loot_table/minecraft:gameplay/fishing".to_owned(),
         vec![table.as_bytes().to_vec()],
     )];
-    let caught = run_with(None, &horizon_world::loot::PackOverlay::new(&files)).0;
+    let (caught, orbs, ..) = run_with(None, &horizon_world::loot::PackOverlay::new(&files));
+    assert_eq!(orbs, 2);
     let [book] = &caught[..] else {
         panic!("{caught:?}");
     };
