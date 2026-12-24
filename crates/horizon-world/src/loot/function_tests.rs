@@ -1,0 +1,514 @@
+//! Chest loot's functions against what vanilla 26.4.1 left in the same chest
+//! (tools/test_loot_functions_parity.py runs both games).
+use super::*;
+use horizon_core::nbt::parse_snbt;
+use serde_json::json;
+
+const LORE: &str = "minecraft:lore";
+const DATA: &str = "minecraft:custom_data";
+
+/// What `item` becomes under `modifier`, or `None` when nothing is left.
+fn rolled(name: &str, item: &str, modifier: Value) -> Option<(LootData, LootStack)> {
+    let root = std::env::temp_dir().join(format!("loot-fn-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let table = json!({"type": "minecraft:chest", "pools": [{"rolls": 1, "entries": [
+        {"type": "minecraft:item", "name": format!("minecraft:{item}"), "modifier": modifier}]}]});
+    let sword =
+        json!({"minecraft:max_damage": 1561, "minecraft:damage": 0, "minecraft:max_stack_size": 1});
+    for (path, value) in [
+        ("data/minecraft/loot_table/test.json", table),
+        ("data/example/item_modifier/four.json", count(4)),
+        (
+            "data/example/tags/item_modifier/all.json",
+            json!({"values": ["example:four"]}),
+        ),
+        (
+            "data/example/tags/item_modifier/loop.json",
+            json!({"values": ["example:loop"]}),
+        ),
+        (
+            "data/example/item_modifier/loop.json",
+            json!([count(5), "#example:loop"]),
+        ),
+        (
+            "data/example/tags/trim_material/metal.json",
+            json!({"values": ["minecraft:gold"]}),
+        ),
+        ("data/minecraft/trim_material/gold.json", json!({})),
+        (
+            "data/minecraft/enchantment/sharpness.json",
+            json!({"supported_items": "minecraft:diamond_sword", "max_level": 1}),
+        ),
+        (
+            "items.json",
+            json!({"minecraft:diamond_sword": sword, "minecraft:diamond": {"minecraft:lore": []},
+                "minecraft:goat_horn": {"minecraft:instrument": "minecraft:ponder_goat_horn"}}),
+        ),
+    ] {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, value.to_string()).unwrap();
+    }
+    let defaults = crate::item_defaults::read(&root).unwrap();
+    let data = LootData::load(&root, &super::super::PackOverlay::NONE, &defaults).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    let mut random = horizon_core::random::LegacyRandom::new(1);
+    let drops = data.roll("minecraft:test", &mut random, 0.0, None, None);
+    // The splitter has already cut the stack to its item's size.
+    let total = drops.iter().map(LootStack::get_count).sum();
+    let mut stack = drops.into_iter().find(|s| !s.is_empty())?;
+    stack.count = total;
+    Some((data, stack))
+}
+
+fn count(n: i32) -> Value {
+    json!({"type": "minecraft:set_count", "count": n})
+}
+fn discard() -> Value {
+    json!({"type": "minecraft:discard"})
+}
+fn set_item(item: &str) -> Value {
+    json!({"type": "minecraft:set_item", "item": item})
+}
+fn data(tag: &str) -> Value {
+    json!({"type": "minecraft:set_custom_data", "tag": tag})
+}
+fn lore(mode: &str, lines: Vec<&str>) -> Value {
+    json!({"type": "minecraft:set_lore", "mode": mode, "lore": lines})
+}
+fn trim() -> Value {
+    components(
+        json!({"minecraft:trim": {"material": "minecraft:gold", "pattern": "minecraft:coast"}}),
+    )
+}
+fn randomly() -> Value {
+    json!({"type": "minecraft:enchant_randomly", "options": "minecraft:sharpness"})
+}
+fn stew(seconds: i32) -> Value {
+    json!({"type": "minecraft:set_stew_effect", "effects": [{"type": "minecraft:night_vision", "duration": seconds}]})
+}
+fn enchant(levels: Value) -> Value {
+    json!({"type": "minecraft:set_enchantments", "enchantments": levels})
+}
+fn components(components: Value) -> Value {
+    json!({"type": "minecraft:set_components", "components": components})
+}
+
+#[test]
+fn a_filter_tests_every_part_of_its_item_predicate() {
+    let sharp = json!({"minecraft:sharpness": 3});
+    let bundle =
+        components(json!({"minecraft:bundle_contents": [{"id": "minecraft:stick", "count": 2}]}));
+    let holds = |n: i32| {
+        json!({"predicates": {"minecraft:bundle_contents": {"items": {"contains":
+            [{"items": "minecraft:stick", "count": n}]}}}})
+    };
+    let damage = |bounds: Value| json!({"predicates": {"minecraft:damage": bounds}});
+    let cases = [
+        (
+            "diamond_sword",
+            vec![],
+            damage(json!({"damage": {"min": 1}})),
+            false,
+        ),
+        (
+            "diamond_sword",
+            vec![json!({"type": "minecraft:set_damage", "damage": 0.5})],
+            damage(json!({"durability": {"max": 800}})),
+            true,
+        ),
+        ("stick", vec![], damage(json!({})), false),
+        (
+            "diamond",
+            vec![],
+            json!({"components": {"minecraft:max_stack_size": 5}}),
+            false,
+        ),
+        (
+            "diamond_sword",
+            vec![],
+            json!({"components": {"minecraft:max_stack_size": 1}}),
+            true,
+        ),
+        (
+            "diamond_sword",
+            vec![],
+            json!({"predicates": {"minecraft:max_damage": {}}}),
+            true,
+        ),
+        (
+            "stick",
+            vec![],
+            json!({"predicates": {"minecraft:max_damage": {}}}),
+            false,
+        ),
+        ("diamond", vec![], json!({"items": "diamond"}), true),
+        (
+            "diamond",
+            vec![lore("replace_all", vec!["a"])],
+            json!({"components": {"minecraft:lore": [{"text": "a"}]}}),
+            true,
+        ),
+        ("bundle", vec![bundle.clone()], holds(2), true),
+        ("bundle", vec![bundle], holds(3), false),
+        (
+            "potion",
+            vec![json!({"type": "minecraft:set_potion", "id": "minecraft:swiftness"})],
+            json!({"predicates": {"minecraft:potion_contents":
+                {"effects": {"contains": [{"minecraft:speed": {}}]}}}}),
+            true,
+        ),
+        // A book's enchantments are stored ones.
+        (
+            "book",
+            vec![enchant(sharp.clone())],
+            json!({"predicates": {"minecraft:enchantments": [{"enchantments": "minecraft:sharpness"}]}}),
+            false,
+        ),
+        (
+            "book",
+            vec![enchant(sharp)],
+            json!({"predicates": {"minecraft:stored_enchantments": [{"enchantments": "minecraft:sharpness"}]}}),
+            true,
+        ),
+        // Exact custom data compares number types: the JSON 1 is a byte.
+        (
+            "stick",
+            vec![data("{a:1}")],
+            json!({"components": {"minecraft:custom_data": "{a:1}"}}),
+            true,
+        ),
+        (
+            "stick",
+            vec![data("{a:1}")],
+            json!({"components": {"minecraft:custom_data": {"a": 1}}}),
+            false,
+        ),
+        (
+            "iron_helmet",
+            vec![trim()],
+            json!({"predicates": {"minecraft:trim": {"material": "#example:metal"}}}),
+            true,
+        ),
+        (
+            "iron_helmet",
+            vec![trim()],
+            json!({"predicates": {"minecraft:trim": {"material": "#example:none"}}}),
+            false,
+        ),
+        // What the codecs fill in.
+        (
+            "iron_helmet",
+            vec![trim()],
+            json!({"components": {"minecraft:trim": {"material": "gold", "pattern": "coast"}}}),
+            true,
+        ),
+        (
+            "goat_horn",
+            vec![
+                json!({"type": "minecraft:set_instrument", "options": "minecraft:sing_goat_horn"}),
+            ],
+            json!({"components": {"minecraft:instrument": "sing_goat_horn"}}),
+            true,
+        ),
+        (
+            "bundle",
+            vec![components(
+                json!({"minecraft:bundle_contents": [{"id": "minecraft:stick", "count": 1}]}),
+            )],
+            json!({"components": {"minecraft:bundle_contents": [{"id": "stick"}]}}),
+            true,
+        ),
+        (
+            "diamond_sword",
+            vec![enchant(json!({"minecraft:sharpness": 3}))],
+            json!({"components": {"minecraft:enchantments": {"sharpness": 3}}}),
+            true,
+        ),
+        (
+            "potion",
+            vec![json!({"type": "minecraft:set_potion", "id": "minecraft:swiftness"})],
+            json!({"components": {"minecraft:potion_contents": "swiftness"}}),
+            true,
+        ),
+        (
+            "suspicious_stew",
+            vec![stew(8)],
+            json!({"components": {"minecraft:suspicious_stew_effects": [{"id": "night_vision"}]}}),
+            true,
+        ),
+        (
+            "suspicious_stew",
+            vec![stew(9)],
+            json!({"components": {"minecraft:suspicious_stew_effects": [{"id": "night_vision"}]}}),
+            false,
+        ),
+        ("diamond", vec![count(3)], json!({"count": 3.0}), true),
+        (
+            "diamond",
+            vec![count(3)],
+            json!({"count": {"min": 4.0}}),
+            false,
+        ),
+        // An empty stack is air and has no count.
+        (
+            "diamond",
+            vec![count(0)],
+            json!({"items": "minecraft:diamond"}),
+            false,
+        ),
+        (
+            "diamond",
+            vec![count(-3)],
+            json!({"items": "minecraft:air", "count": 0}),
+            true,
+        ),
+    ];
+    for (i, (item, mut modifier, filter, passes)) in cases.into_iter().enumerate() {
+        modifier.push(json!({"type": "minecraft:filtered", "item_filter": filter,
+            "on_pass": count(6), "on_fail": count(7)}));
+        let (_, stack) = rolled(&format!("filter-{i}"), item, json!(modifier)).unwrap();
+        assert_eq!(stack.count, if passes { 6 } else { 7 }, "{item} {filter}");
+    }
+}
+
+#[test]
+fn functions_leave_the_stack_vanilla_leaves() {
+    let sharp = |n: i32| json!({"minecraft:sharpness": n});
+    let mending = || enchant(json!({"minecraft:mending": 1}));
+    let stored = "minecraft:stored_enchantments";
+    let own = "minecraft:enchantments";
+    let full: Vec<&str> = vec!["a"; 256];
+    let full_snbt = format!("[{}]", vec!["\"a\""; 256].join(","));
+    // (item, modifier, item left, count, its components: "" for none)
+    type Case<'a> = (&'a str, Value, &'a str, i32, Vec<(&'a str, &'a str)>);
+    let left: Vec<Case> = vec![
+        (
+            "diamond",
+            json!([data("{a:1,b:1L,c:[I;1]}")]),
+            "diamond",
+            1,
+            vec![(DATA, "{a:1,b:1L,c:[I;1]}")],
+        ),
+        (
+            "diamond",
+            json!([data("{n:{a:1}}"), data("{n:{b:2s}}")]),
+            "diamond",
+            1,
+            vec![(DATA, "{n:{a:1,b:2s}}")],
+        ),
+        (
+            "diamond",
+            json!([data("{}")]),
+            "diamond",
+            1,
+            vec![(DATA, "")],
+        ),
+        (
+            "diamond",
+            json!([lore("replace_all", full), lore("append", vec!["b"])]),
+            "diamond",
+            1,
+            vec![(LORE, &full_snbt)],
+        ),
+        (
+            "diamond",
+            json!([set_item("emerald")]),
+            "emerald",
+            1,
+            vec![],
+        ),
+        (
+            "diamond",
+            json!({"type": "minecraft:sequence", "functions": "#example:all"}),
+            "diamond",
+            4,
+            vec![],
+        ),
+        (
+            "diamond",
+            json!({"type": "minecraft:sequence", "functions": "example:four"}),
+            "diamond",
+            4,
+            vec![],
+        ),
+        (
+            "diamond",
+            json!({"type": "minecraft:sequence", "functions": count(6)}),
+            "diamond",
+            6,
+            vec![],
+        ),
+        ("diamond", json!("#example:all"), "diamond", 4, vec![]),
+        (
+            "book",
+            json!({"type": "minecraft:set_enchantments"}),
+            "enchanted_book",
+            1,
+            vec![(stored, "")],
+        ),
+        ("diamond", json!("example:loop"), "diamond", 5, vec![]),
+        // Enchanting never lowers a level, and makes a new stack of a book.
+        (
+            "diamond_sword",
+            json!([enchant(sharp(200)), randomly()]),
+            "diamond_sword",
+            1,
+            vec![(own, "{\"minecraft:sharpness\":200}")],
+        ),
+        (
+            "book",
+            json!([count(3), lore("replace_all", vec!["a"]), randomly()]),
+            "enchanted_book",
+            1,
+            vec![(stored, "{\"minecraft:sharpness\":1}"), (LORE, "")],
+        ),
+        // A later write replaces a removal.
+        (
+            "diamond_sword",
+            json!([
+                components(json!({"!enchantments": {}})),
+                components(json!({"enchantments": sharp(1)})),
+                mending(),
+                enchant(json!({"minecraft:unbreaking": 1}))
+            ]),
+            "diamond_sword",
+            1,
+            vec![(
+                own,
+                "{\"minecraft:sharpness\":1,\"minecraft:mending\":1,\"minecraft:unbreaking\":1}",
+            )],
+        ),
+        // Each enchantment component keeps its own levels when the item changes.
+        (
+            "diamond_sword",
+            json!([
+                enchant(json!({"sharpness": 3})),
+                set_item("enchanted_book"),
+                mending()
+            ]),
+            "enchanted_book",
+            1,
+            vec![
+                (own, "{\"minecraft:sharpness\":3}"),
+                (stored, "{\"minecraft:mending\":1}"),
+            ],
+        ),
+        (
+            "book",
+            json!([enchant(sharp(3)), set_item("diamond_sword"), mending()]),
+            "diamond_sword",
+            1,
+            vec![
+                (stored, "{\"minecraft:sharpness\":3}"),
+                (own, "{\"minecraft:mending\":1}"),
+            ],
+        ),
+        (
+            "diamond_sword",
+            json!([components(json!({own: sharp(1)})), mending()]),
+            "diamond_sword",
+            1,
+            vec![(own, "{\"minecraft:sharpness\":1,\"minecraft:mending\":1}")],
+        ),
+        (
+            "diamond_sword",
+            json!([
+                components(json!({"!minecraft:enchantments": {}})),
+                mending()
+            ]),
+            "diamond_sword",
+            1,
+            vec![(own, "")],
+        ),
+        // A write to an empty stack stays; an earlier value isn't read, nor an enchantment set.
+        (
+            "diamond",
+            json!([
+                lore("replace_all", vec!["a"]),
+                count(0),
+                lore("append", vec!["b"]),
+                count(1)
+            ]),
+            "diamond",
+            1,
+            vec![(LORE, "[\"b\"]")],
+        ),
+        (
+            "diamond",
+            json!([data("{a:1}"), count(0), data("{b:1}"), count(1)]),
+            "diamond",
+            1,
+            vec![(DATA, "{b:1}")],
+        ),
+        (
+            "book",
+            json!([count(0), enchant(sharp(3)), count(1)]),
+            "book",
+            1,
+            vec![(own, ""), (stored, "")],
+        ),
+        (
+            "diamond_sword",
+            json!([count(0), {"type": "minecraft:set_damage", "damage": 0.5}, count(1)]),
+            "diamond_sword",
+            1,
+            vec![("minecraft:damage", "0b")],
+        ),
+        (
+            "suspicious_stew",
+            json!([{"type": "minecraft:set_stew_effect", "effects": [{"type": "saturation", "duration": 5}]}]),
+            "suspicious_stew",
+            1,
+            vec![(
+                "minecraft:suspicious_stew_effects",
+                "[{id:\"minecraft:saturation\",duration:5}]",
+            )],
+        ),
+    ];
+    for (i, (item, modifier, left, count, components)) in left.into_iter().enumerate() {
+        let text = modifier.to_string();
+        let (data, stack) = rolled(&format!("left-{i}"), item, modifier).unwrap();
+        assert_eq!(
+            (&*stack.item, stack.count),
+            (&*format!("minecraft:{left}"), count),
+            "{text}"
+        );
+        for (id, want) in components {
+            let want = (!want.is_empty()).then(|| parse_snbt(want).unwrap().0);
+            assert_eq!(data.component(&stack, id), want, "{id} {text}");
+        }
+    }
+    for (i, modifier) in [
+        json!([discard(), count(3)]),
+        json!([discard(), set_item("minecraft:stick"), count(3)]),
+        json!([count(0), set_item("minecraft:stick"), count(3)]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(rolled(&format!("gone-{i}"), "diamond", modifier).is_none());
+    }
+}
+
+#[test]
+fn an_items_default_instrument_is_no_patch() {
+    let horn = |before: Value, options: &str| {
+        let set = json!({"type": "minecraft:set_instrument", "options": options});
+        let (_, stack) = rolled(
+            &format!("horn-{options}"),
+            "goat_horn",
+            json!([before, set]),
+        )
+        .unwrap();
+        stack.components
+    };
+    let removed = components(json!({"!minecraft:instrument": {}}));
+    assert_eq!(horn(count(1), "ponder_goat_horn"), []);
+    assert_eq!(horn(removed, "ponder_goat_horn"), []);
+    let sing = Some(Tag::String("minecraft:sing_goat_horn".into()));
+    assert_eq!(
+        horn(count(1), "sing_goat_horn"),
+        [("minecraft:instrument".to_owned(), sing)]
+    );
+}

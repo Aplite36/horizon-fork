@@ -1,0 +1,343 @@
+//! A generated stack's components as vanilla's functions read them.
+use super::{LootData, LootStack, Tag, Value, json_tag, nbt_predicate_tag};
+use crate::item_predicate::{ItemLookup, canonical_id, eval_sub_predicate, int_of};
+use horizon_core::nbt::Compound;
+
+const ENCHANTMENTS: &str = "minecraft:enchantments";
+const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
+
+fn levels_tag(levels: &[(String, i32)]) -> Tag {
+    Tag::Compound(
+        levels
+            .iter()
+            .map(|(id, level)| (id.as_str().into(), Tag::Int(*level)))
+            .collect(),
+    )
+}
+
+/// The entries of a saved `ItemEnchantments`.
+pub(super) fn levels(tag: &Tag) -> Vec<(String, i32)> {
+    let Tag::Compound(entries) = tag.get("levels").unwrap_or(tag) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|(id, level)| {
+            let level = int_of(level).filter(|l| *l > 0)?;
+            Some((canonical_id(&id.to_string_lossy()), level.min(255) as i32))
+        })
+        .collect()
+}
+
+impl LootStack {
+    /// `ItemStack.EMPTY`: a later count doesn't bring it back.
+    pub(super) fn empty() -> Self {
+        Self {
+            count: 0,
+            ..Self::new("minecraft:air")
+        }
+    }
+    /// `ItemStack.typeHolder`: air for an empty stack.
+    pub(super) fn item(&self) -> &str {
+        if self.is_empty() {
+            "minecraft:air"
+        } else {
+            &self.item
+        }
+    }
+    pub(super) fn is(&self, item: &str) -> bool {
+        self.item() == item
+    }
+    /// `EnchantmentHelper.getComponentType`: the component `enchantments` holds.
+    pub(super) fn enchantments_id(&self) -> &'static str {
+        if self.item == "minecraft:enchanted_book" {
+            STORED_ENCHANTMENTS
+        } else {
+            ENCHANTMENTS
+        }
+    }
+    /// The last patch of `id`. `Some(None)` removes the component, as a `!id` entry does.
+    fn patched(&self, id: &str) -> Option<Option<&Tag>> {
+        self.components
+            .iter()
+            .rev()
+            .find_map(|(k, value)| match k.strip_prefix('!') {
+                Some(removed) => (removed == id).then_some(None),
+                None => (k == id).then_some(value.as_ref()),
+            })
+    }
+    /// Drop every patch of `id`, a removal included.
+    pub(super) fn unpatch(&mut self, id: &str) {
+        self.components
+            .retain(|(k, _)| k.strip_prefix('!').unwrap_or(k) != id);
+    }
+    /// The compound patched in for `id`. `ItemStack.getComponents` is empty for an empty
+    /// stack, so an earlier value reads as absent there, though a write is kept.
+    pub(super) fn compound(&self, id: &str) -> Compound {
+        match self.patched(id) {
+            Some(Some(Tag::Compound(map))) if !self.is_empty() => map.clone(),
+            _ => Compound::default(),
+        }
+    }
+    /// [`Self::compound`] for a list component.
+    pub(super) fn list(&self, id: &str) -> Vec<Tag> {
+        match self.patched(id) {
+            Some(Some(Tag::List(values))) if !self.is_empty() => values.clone(),
+            _ => Vec::new(),
+        }
+    }
+    /// Take a patched enchantment component into `enchantments`. False when the stack has
+    /// none to write to (`EnchantmentHelper.updateEnchantments` returns there).
+    pub(super) fn own_enchantments(&mut self) -> bool {
+        let id = self.enchantments_id();
+        if self.is_empty() || matches!(self.patched(id), Some(None)) {
+            return false;
+        }
+        if let Some(Some(tag)) = self.patched(id) {
+            self.enchantments = levels(tag);
+            self.unpatch(id);
+        }
+        true
+    }
+    /// `ItemStack.transmuteCopy`: another item with the same components, so a sword's
+    /// enchantments don't become a book's stored ones.
+    pub(super) fn transmute(&mut self, item: &str) {
+        if self.is_empty() {
+            *self = Self::empty();
+            return;
+        }
+        let before = self.enchantments_id();
+        self.item = item.to_owned();
+        if self.enchantments_id() == before {
+            return;
+        }
+        let kept = std::mem::take(&mut self.enchantments);
+        if !kept.is_empty() && self.patched(before).is_none() {
+            let entry = (before.to_owned(), Some(levels_tag(&kept)));
+            self.components.push(entry);
+        }
+        self.own_enchantments();
+    }
+}
+
+impl LootData {
+    fn default_component(&self, item: &str, id: &str) -> Option<Tag> {
+        self.defaults.get(item)?.get(id).and_then(json_tag)
+    }
+    /// `PatchedDataComponentMap.set`: a value equal to the item's default is no patch.
+    pub(super) fn set_component(&self, stack: &mut LootStack, id: &str, value: Tag) {
+        stack.unpatch(id);
+        if self.default_component(&stack.item, id).as_ref() != Some(&value) {
+            stack.components.push((id.to_owned(), Some(value)));
+        }
+    }
+    /// `DataComponentMatchers.test`: the exact `components`, then the `predicates`.
+    pub(super) fn components_match(&self, p: &Value, stack: &LootStack) -> bool {
+        ["components", "predicates"].into_iter().all(|field| {
+            p[field]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .all(|(id, want)| {
+                    let id = canonical_id(id);
+                    let Some(want) = json_tag(want) else {
+                        return false;
+                    };
+                    if field == "predicates" {
+                        return eval_sub_predicate(self, stack, &id, &want, 0);
+                    }
+                    self.component(stack, &id)
+                        .is_some_and(|have| self.component_equals(&id, &have, &want, 0))
+                })
+        })
+    }
+}
+
+impl ItemLookup for LootData {
+    type Stack = LootStack;
+    fn item<'a>(&self, stack: &'a LootStack) -> &'a str {
+        stack.item()
+    }
+    fn count(&self, stack: &LootStack) -> i64 {
+        i64::from(stack.get_count())
+    }
+    fn component(&self, stack: &LootStack, id: &str) -> Option<Tag> {
+        if stack.is_empty() {
+            return None;
+        }
+        if let Some(patch) = stack.patched(id) {
+            return patch.cloned();
+        }
+        let text = |s: &String| Tag::String(s.as_str().into());
+        let modelled = match id {
+            "minecraft:damage" if stack.damage != 0 => Some(Tag::Int(stack.damage)),
+            "minecraft:potion_contents" => {
+                let potion = stack.potion.as_ref();
+                potion.map(|p| Tag::compound([("potion", text(p))]))
+            }
+            "minecraft:map_id" if stack.map => Some(Tag::Int(0)),
+            "minecraft:ominous_bottle_amplifier" => {
+                stack.ominous_amplifier.map(|a| Tag::Int(a.clamp(0, 4)))
+            }
+            "minecraft:suspicious_stew_effects" if !stack.stew_effects.is_empty() => {
+                let effect = |(id, duration): &(String, i32)| {
+                    Tag::compound([("id", text(id)), ("duration", Tag::Int(*duration))])
+                };
+                Some(Tag::List(stack.stew_effects.iter().map(effect).collect()))
+            }
+            id if id == stack.enchantments_id() && !stack.enchantments.is_empty() => {
+                Some(levels_tag(&stack.enchantments))
+            }
+            id => {
+                let name = stack.names.iter().rev().find(|(k, _)| k == id);
+                name.and_then(|(_, text)| json_tag(text))
+            }
+        };
+        modelled.or_else(|| self.default_component(&stack.item, id))
+    }
+    fn stack(&self, template: &Tag) -> Option<LootStack> {
+        super::loot_stack_from_template(template)
+    }
+    fn in_tag(&self, registry: &str, tag: &str, id: &str) -> bool {
+        self.in_tag(registry, &canonical_id(tag), id)
+    }
+    fn snbt(&self, text: &str) -> Option<Tag> {
+        nbt_predicate_tag(&Value::String(text.to_owned()))
+    }
+    fn component_equals(&self, id: &str, have: &Tag, want: &Tag, _depth: usize) -> bool {
+        if !matches!(id, "minecraft:custom_data" | "minecraft:bucket_entity_data") {
+            return same_value(&decoded(id, have), &decoded(id, want));
+        }
+        match want {
+            Tag::String(text) => self.snbt(&text.to_string_lossy()).as_ref() == Some(have),
+            _ => have == want,
+        }
+    }
+    fn text_equals(&self, a: &Tag, b: &Tag) -> bool {
+        same_value(a, b)
+    }
+}
+
+/// A saved id with its default namespace.
+fn named(tag: &Tag) -> Tag {
+    match tag {
+        Tag::String(id) => Tag::String(canonical_id(&id.to_string_lossy()).as_str().into()),
+        _ => tag.clone(),
+    }
+}
+
+/// A saved compound with the named fields that are there replaced.
+fn with(tag: &Tag, fields: &[(&str, fn(&Tag) -> Tag)]) -> Tag {
+    let mut tag = tag.clone();
+    for (key, decode) in fields {
+        if let Some(value) = tag.get_mut(key) {
+            *value = decode(value);
+        }
+    }
+    tag
+}
+
+/// A saved `ItemStackTemplate`: a count of 1 is the default.
+fn template(tag: &Tag) -> Tag {
+    let mut tag = with(tag, &[("id", named), ("components", patch)]);
+    if tag.get("count").and_then(int_of) == Some(1)
+        && let Tag::Compound(fields) = &mut tag
+    {
+        fields.remove(&"count".into());
+    }
+    tag
+}
+
+/// A saved `DataComponentPatch`.
+fn patch(tag: &Tag) -> Tag {
+    let Tag::Compound(entries) = tag else {
+        return tag.clone();
+    };
+    let entry = |(id, value): (&horizon_core::nbt::JavaString, &Tag)| {
+        let id = id.to_string_lossy();
+        match id.strip_prefix('!') {
+            Some(id) => (
+                format!("!{}", canonical_id(id)).as_str().into(),
+                value.clone(),
+            ),
+            None => {
+                let id = canonical_id(&id);
+                (id.as_str().into(), decoded(&id, value))
+            }
+        }
+    };
+    Tag::Compound(entries.iter().map(entry).collect())
+}
+
+/// A saved value with what its codec fills in: default namespaces and omitted fields.
+fn decoded(id: &str, tag: &Tag) -> Tag {
+    match (id, tag) {
+        (ENCHANTMENTS | STORED_ENCHANTMENTS, _) => levels_tag(&levels(tag)),
+        ("minecraft:potion_contents", Tag::String(_)) => Tag::compound([("potion", named(tag))]),
+        ("minecraft:potion_contents", _) => with(tag, &[("potion", named)]),
+        ("minecraft:instrument" | "minecraft:jukebox_playable" | "minecraft:item_model", _) => {
+            named(tag)
+        }
+        ("minecraft:trim", _) => with(tag, &[("material", named), ("pattern", named)]),
+        ("minecraft:bundle_contents" | "minecraft:charged_projectiles", Tag::List(items)) => {
+            Tag::List(items.iter().map(template).collect())
+        }
+        ("minecraft:container", Tag::List(slots)) => {
+            let slot = |slot: &Tag| with(slot, &[("item", template)]);
+            Tag::List(slots.iter().map(slot).collect())
+        }
+        ("minecraft:suspicious_stew_effects", Tag::List(effects)) => {
+            let effect = |effect: &Tag| {
+                Tag::compound([
+                    ("id", effect.get("id").map_or(Tag::End, named)),
+                    (
+                        "duration",
+                        effect.get("duration").cloned().unwrap_or(Tag::Int(160)),
+                    ),
+                ])
+            };
+            Tag::List(effects.iter().map(effect).collect())
+        }
+        _ => tag.clone(),
+    }
+}
+
+/// Two saved values that decode alike: numbers by value whatever their width, and a text
+/// component with only a `text` as its plain string.
+fn same_value(a: &Tag, b: &Tag) -> bool {
+    let number = |tag: &Tag| match tag {
+        Tag::Byte(v) => Some(f64::from(*v)),
+        Tag::Short(v) => Some(f64::from(*v)),
+        Tag::Int(v) => Some(f64::from(*v)),
+        Tag::Long(v) => Some(*v as f64),
+        Tag::Float(bits) => Some(f64::from(f32::from_bits(*bits))),
+        Tag::Double(bits) => Some(f64::from_bits(*bits)),
+        _ => None,
+    };
+    let plain = |tag: &Tag| match tag {
+        Tag::Compound(map) if map.len() == 1 + usize::from(tag.get("type").is_some()) => {
+            tag.get("text").cloned()
+        }
+        _ => None,
+    };
+    match (a, b) {
+        (Tag::List(a), Tag::List(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
+        }
+        (Tag::Compound(x), Tag::Compound(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(key, a)| y.get(key).is_some_and(|b| same_value(a, b)))
+        }
+        (Tag::Compound(_), Tag::String(_)) => plain(a).as_ref() == Some(b),
+        (Tag::String(_), Tag::Compound(_)) => plain(b).as_ref() == Some(a),
+        _ => match (number(a), number(b)) {
+            (Some(a), Some(b)) => a == b,
+            _ => a == b,
+        },
+    }
+}
+
+#[cfg(test)]
+#[path = "function_tests.rs"]
+mod function_tests;

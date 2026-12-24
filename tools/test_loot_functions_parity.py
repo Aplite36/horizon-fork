@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""The world loot engine's item functions against vanilla 26.4.1 (#27686).
+
+Each case is one chest loot table with one entry and a list of functions.
+`setblock` places a chest holding that table with a fixed `LootTableSeed`,
+`execute if items` reads its slots, which unpacks the table, and `data get`
+reports the whole block entity. `/loot` and block drops use the items engine, so
+they would not reach `horizon-world`'s. Functions that draw random numbers are
+followed by a random `set_count`, so a wrong number of draws shows. Every record
+is compared whole, with no masks, and each chest must have dropped its
+`LootTable` on both sides.
+"""
+import hashlib
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+try:
+    from . import test_command_exec_parity as driver
+except ImportError:
+    import test_command_exec_parity as driver
+
+
+def fn(kind, **fields):
+    return {'type': f'minecraft:{kind}', **fields}
+
+
+def count(value):
+    return fn('set_count', count=value)
+
+
+def ench(name, level):
+    return fn('set_enchantments', enchantments={f'minecraft:{name}': level})
+
+
+def lore(mode, *lines, **fields):
+    return fn('set_lore', lore=list(lines), mode=mode, **fields)
+
+
+def data(tag):
+    return fn('set_custom_data', tag=tag)
+
+
+def item(name):
+    return fn('set_item', item=f'minecraft:{name}')
+
+
+def when(on_pass=None, on_fail=None, **item_filter):
+    branches = {key: value for key, value in (('on_pass', on_pass), ('on_fail', on_fail)) if value}
+    return fn('filtered', item_filter=item_filter, **branches)
+
+
+def has(**predicates):
+    return {f'minecraft:{key}': value for key, value in predicates.items()}
+
+
+DISCARD = fn('discard')
+EMPTY = count(0)
+ONE = count(1)
+# After a function that draws: the count moves with the number of draws before it.
+DRAWS = count({'type': 'minecraft:uniform', 'min': 2, 'max': 20})
+TWICE = count(2)
+STEW = fn('set_stew_effect', effects=[{'type': 'minecraft:speed', 'duration': 5}])
+HORN = fn('set_instrument', options='minecraft:sing_goat_horn')
+DAMAGED = fn('set_damage', damage=0.5)
+BRANCH = dict(on_pass=count(2), on_fail=count(7))
+
+TRIM = fn('set_components',
+          components={'minecraft:trim': {'material': 'minecraft:gold', 'pattern': 'minecraft:coast'}})
+BUNDLE = fn('set_components',
+            components={'minecraft:bundle_contents': [{'id': 'minecraft:stick', 'count': 2}]})
+
+
+def holds_sticks(n):
+    return has(bundle_contents={'items': {'contains': [{'items': 'minecraft:stick', 'count': n}]}})
+
+
+CASES = [
+    # Filters.
+    ('damage filter, on_fail discard', 'diamond_sword',
+     [when(on_fail=DISCARD, predicates=has(damage={'damage': {'min': 1}}))]),
+    ('damage filter, on_pass discard', 'diamond_sword',
+     [when(on_pass=DISCARD, predicates=has(damage={'damage': {'min': 1}}))]),
+    ('component filter, on_fail discard', 'diamond',
+     [when(on_fail=DISCARD, components={'minecraft:max_stack_size': 5})]),
+    ('bare filter item', 'diamond', [when(on_pass=count(5), items='diamond')]),
+    ('filter item on empty', 'diamond', [EMPTY, when(items='minecraft:diamond', **BRANCH)]),
+    ('filter air on empty', 'diamond', [EMPTY, when(items='minecraft:air', **BRANCH)]),
+    ('filter count on empty', 'diamond', [count(-3), when(count=0, **BRANCH)]),
+    ('durability filter', 'diamond_sword',
+     [DAMAGED, when(on_pass=TWICE, predicates=has(damage={'durability': {'max': 800}}))]),
+    ('damage filter on a stick', 'stick', [when(on_pass=TWICE, predicates=has(damage={}))]),
+    ('default component filter', 'diamond',
+     [when(on_pass=TWICE, components={'minecraft:max_stack_size': 64})]),
+    ('lore component filter', 'diamond',
+     [lore('replace_all', 'a'), when(on_pass=TWICE, components={'minecraft:lore': [{'text': 'a'}]})]),
+    ('presence filter', 'diamond_sword', [when(on_pass=TWICE, predicates=has(max_damage={}))]),
+    ('absence filter', 'stick', [when(on_pass=TWICE, predicates=has(max_damage={}))]),
+    ('potion filter', 'potion',
+     [fn('set_potion', id='minecraft:swiftness'),
+      when(on_pass=TWICE, predicates=has(potion_contents={'potions': 'minecraft:swiftness'}))]),
+    ('stored enchantment filter', 'book',
+     [ench('mending', 1),
+      when(on_pass=TWICE, predicates=has(stored_enchantments=[{'enchantments': 'minecraft:mending'}]))]),
+    ('enchantment filter on a book', 'book',
+     [ench('mending', 1),
+      when(on_pass=TWICE, predicates=has(enchantments=[{'enchantments': 'minecraft:mending'}]))]),
+    ('bundle filter that passes', 'bundle', [BUNDLE, when(on_fail=DISCARD, predicates=holds_sticks(2))]),
+    ('bundle filter that fails', 'bundle', [BUNDLE, when(on_fail=DISCARD, predicates=holds_sticks(3))]),
+    ('potion effect filter', 'potion',
+     [fn('set_potion', id='minecraft:swiftness'),
+      when(on_fail=DISCARD, predicates=has(potion_contents={'effects': {'contains': [{'minecraft:speed': {}}]}}))]),
+    ('exact enchantments, bare id', 'diamond_sword',
+     [ench('sharpness', 3), when(on_fail=DISCARD, components={'minecraft:enchantments': {'sharpness': 3}})]),
+    ('exact potion, short form', 'potion',
+     [fn('set_potion', id='minecraft:swiftness'),
+      when(on_fail=DISCARD, components={'minecraft:potion_contents': 'swiftness'})]),
+    ('exact stew, default duration', 'suspicious_stew',
+     [fn('set_stew_effect', effects=[{'type': 'minecraft:night_vision', 'duration': 8}]),
+      when(on_fail=DISCARD, components={'minecraft:suspicious_stew_effects': [{'id': 'night_vision'}]})]),
+    ('exact instrument, bare id', 'goat_horn',
+     [HORN, when(on_fail=DISCARD, components={'minecraft:instrument': 'sing_goat_horn'})]),
+    ('exact bundle, short template', 'bundle',
+     [fn('set_components', components={'minecraft:bundle_contents': [{'id': 'minecraft:stick', 'count': 1}]}),
+      when(on_fail=DISCARD, components={'minecraft:bundle_contents': [{'id': 'stick'}]})]),
+    ('exact trim, bare ids', 'iron_helmet',
+     [TRIM, when(on_fail=DISCARD, components={'minecraft:trim': {'material': 'gold', 'pattern': 'coast'}})]),
+    ('trim filter by tag', 'iron_helmet',
+     [TRIM, when(on_fail=DISCARD, predicates=has(trim={'material': '#parity:lf_metal'}))]),
+    ('filter count as a decimal', 'diamond', [count(3), when(on_fail=DISCARD, count=3.0)]),
+    ('filter minimum as a decimal', 'diamond', [count(3), when(on_fail=DISCARD, count={'min': 4.0})]),
+    ('exact custom data', 'stick',
+     [data('{a:1}'), when(on_fail=DISCARD, components={'minecraft:custom_data': '{a:1}'})]),
+    ('exact custom data, other type', 'stick',
+     [data('{a:1}'), when(on_fail=DISCARD, components={'minecraft:custom_data': {'a': 1}})]),
+    # Custom data.
+    ('custom data types', 'diamond', [data('{a:1,b:1L,c:[I;1]}')]),
+    ('custom data empty tag', 'diamond', [data('{}')]),
+    ('data removed by empty merge', 'diamond',
+     [fn('set_components', components={'minecraft:custom_data': {}}), data('{}')]),
+    # Empty stacks.
+    ('discard, set_item, set_count', 'diamond', [DISCARD, item('stick'), count(3)]),
+    ('set_count 0, set_item, set_count', 'diamond', [EMPTY, item('stick'), count(3)]),
+    ('discard, set_count', 'diamond', [DISCARD, count(3)]),
+    ('enchantments on empty book', 'book', [EMPTY, ench('sharpness', 3), ONE]),
+    ('enchantments on empty sword', 'diamond_sword', [EMPTY, ench('sharpness', 3), ONE]),
+    ('lore on empty', 'diamond', [EMPTY, lore('append', 'x'), ONE]),
+    ('custom data on empty', 'diamond', [EMPTY, data('{a:1}'), ONE]),
+    ('name on empty', 'diamond', [EMPTY, fn('set_name', name='x'), ONE]),
+    ('lore, empty, append', 'diamond', [lore('replace_all', 'a'), EMPTY, lore('append', 'b'), ONE]),
+    ('data, empty, more data', 'diamond', [data('{a:1}'), EMPTY, data('{b:1}'), ONE]),
+    ('damage on empty sword', 'diamond_sword', [EMPTY, DAMAGED, ONE]),
+    ('smelt on empty', 'iron_ore', [EMPTY, fn('furnace_smelt'), ONE]),
+    ('stew on empty', 'suspicious_stew', [EMPTY, STEW, DRAWS]),
+    ('instrument on empty', 'goat_horn', [EMPTY, HORN, DRAWS]),
+    ('levels on empty book', 'book', [EMPTY, fn('enchant_with_levels', levels=30), DRAWS]),
+    ('randomly on empty book', 'book', [EMPTY, fn('enchant_randomly', options='minecraft:sharpness'), DRAWS]),
+    ('randomly on empty sword', 'diamond_sword',
+     [EMPTY, fn('enchant_randomly', options='minecraft:mending'), DRAWS]),
+    # Lore limit.
+    ('lore 256 then append', 'diamond', [lore('replace_all', *['a'] * 256), lore('append', 'ZZ')]),
+    ('lore insert past 256', 'diamond',
+     [lore('replace_all', *['a'] * 200), lore('insert', *['ZZ'] * 100, offset=0)]),
+    # Identifiers without a namespace.
+    ('bare set_item', 'diamond', [fn('set_item', item='emerald')]),
+    ('bare stew effect', 'suspicious_stew',
+     [fn('set_stew_effect', effects=[{'type': 'saturation', 'duration': 5}]), DRAWS]),
+    ('bare enchantment', 'diamond_sword', [fn('set_enchantments', enchantments={'sharpness': 3})]),
+    ('bare instrument', 'goat_horn', [fn('set_instrument', options='ponder_goat_horn'), DRAWS]),
+    # The enchantment component follows the item.
+    ('lore then set_item', 'diamond', [lore('replace_all', 'a'), item('stick')]),
+    ('enchantments, book, enchantments', 'diamond_sword',
+     [ench('sharpness', 3), item('enchanted_book'), ench('mending', 1)]),
+    ('enchantments, sword, enchantments', 'book',
+     [ench('sharpness', 3), item('diamond_sword'), ench('mending', 1)]),
+    ('components then enchantments', 'diamond_sword',
+     [fn('set_components', components={'minecraft:enchantments': {'minecraft:sharpness': 1}}),
+      ench('mending', 1)]),
+    ('enchantments removed then set', 'diamond_sword',
+     [fn('set_components', components={'!minecraft:enchantments': {}}), ench('mending', 1)]),
+    ('enchantments on enchanted book', 'enchanted_book',
+     [fn('set_components', components={'minecraft:stored_enchantments': {'minecraft:mending': 1}}),
+      ench('sharpness', 2)]),
+    ('enchantments removed, given, set twice', 'diamond_sword',
+     [fn('set_components', components={'!enchantments': {}}),
+      fn('set_components', components={'enchantments': {'sharpness': 1}}), ench('mending', 1), ench('unbreaking', 1)]),
+    ('enchantments left out', 'book', [fn('set_enchantments')]),
+    ('randomly over a higher level', 'diamond_sword',
+     [ench('sharpness', 200), fn('enchant_randomly', options='minecraft:sharpness'), DRAWS]),
+    ('levels over a higher level', 'diamond_sword',
+     [ench('sharpness', 200), fn('enchant_with_levels', levels=30, options='minecraft:sharpness'), DRAWS]),
+    # A book enchanted by either is a new stack; `set_enchantments` transmutes it.
+    ('randomly on three books', 'book',
+     [count(3), lore('replace_all', 'a'), fn('enchant_randomly', options='minecraft:sharpness')]),
+    ('levels on three books', 'book',
+     [count(3), lore('replace_all', 'a'), fn('enchant_with_levels', levels=30, options='minecraft:sharpness')]),
+    ('enchantments on three books', 'book', [count(3), lore('replace_all', 'a'), ench('sharpness', 2)]),
+    # A value equal to the item's default is no patch.
+    ('empty lore', 'diamond', [lore('replace_all')]),
+    ('removed default instrument', 'goat_horn',
+     [fn('set_components', components={'!minecraft:instrument': {}}),
+      fn('set_instrument', options='minecraft:ponder_goat_horn')]),
+    # Function references.
+    ('single function object', 'diamond', [fn('sequence', functions=count(6))]),
+    ('single function name', 'diamond', [fn('sequence', functions='parity:lf_four')]),
+    ('functions as a tag', 'diamond', [fn('sequence', functions='#parity:lf_all')]),
+    ('modifier as a tag', 'diamond', '#parity:lf_all'),
+    ('list holding a reference', 'diamond', ['parity:lf_four']),
+]
+
+PACK_FILES = {
+    'item_modifier/lf_four.json': count(4),
+    'tags/item_modifier/lf_all.json': {'values': ['parity:lf_four']},
+    'tags/trim_material/lf_metal.json': {'values': ['minecraft:gold']},
+}
+
+
+def loot_tables():
+    return {f'parity:lf_{i}': {'type': 'minecraft:chest', 'pools': [{'rolls': 1, 'entries': [
+        {'type': 'minecraft:item', 'name': f'minecraft:{name}', 'modifier': functions}]}]}
+        for i, (_, name, functions) in enumerate(CASES)}
+
+
+def program():
+    ops = []
+
+    def cmd(text, label, result=None, admission=True):
+        op = dict(op='cmd', cmd=text, label=label, admission=admission)
+        if result is not None:
+            op['expect_result'] = result
+        ops.append(op)
+
+    cmd('/tick freeze', 'freeze')
+    cmd('/gamerule spawn_mobs false', 'no-spawns')
+    cmd('/gamerule random_tick_speed 0', 'no-random-ticks')
+    cmd('/forceload add 0 0 15 31', 'forceload', 2)
+    ops.append(dict(op='settle', required_chunks=[[0, 0], [0, 1]]))
+    cmd('/fill 0 199 0 15 199 31 stone', 'floor', 512)
+    cmd('/tp @s 15.5 200 15.5 0 0', 'owner-position', 1)
+    for i, (label, _, _) in enumerate(CASES):
+        # A gap on every side, so no two chests join.
+        at = f'{2 * (i % 8)} 200 {2 * (i // 8)}'
+        cmd(f'/setblock {at} chest{{LootTable:"parity:lf_{i}",LootTableSeed:1L}}', f'{label}: place', 1)
+        cmd(f'/execute if items block {at} container.* *', f'{label}: unpack', admission=False)
+        cmd(f'/data get block {at}', f'{label}: chest', admission=False)
+    cmd('/forceload remove 0 0 15 31', 'cleanup-force', 2)
+    return ops
+
+
+def main():
+    if '--work-dir' not in sys.argv:
+        driver.lab.LOCAL.mkdir(exist_ok=True)
+        parent = Path(tempfile.mkdtemp(prefix='loot-functions-', dir=driver.lab.LOCAL))
+        sys.argv += ['--work-dir', str(parent / 'run')]
+    build = Path(sys.argv[sys.argv.index('--work-dir') + 1]).resolve()
+    ops = program()
+    recorded = [op for op in ops if op['op'] == 'cmd' and op.get('record', True)]
+    tables = loot_tables()
+    driver.corpus_module.groups = lambda: [('World loot item functions', ops)]
+    driver.corpus_module.advancement_loot_fixtures = lambda groups: ({}, dict(tables))
+    install = driver.install_datapack_fixtures
+
+    def with_modifiers(world, *args, **kwargs):
+        # The driver writes no item modifiers or their tags.
+        install(world, *args, **kwargs)
+        for relative, value in PACK_FILES.items():
+            target = world / 'datapacks/command-selector-fixture/data/parity' / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(value), encoding='utf-8')
+    driver.install_datapack_fixtures = with_modifiers
+    sys.argv.append('--allow-gaps')
+    driver.main()
+    java = [json.loads(s) for s in (build / 'vanilla.jsonl').read_bytes().splitlines()]
+    sides = [('Java', java)]
+    if '--reference-only' not in sys.argv:
+        native = [json.loads(s) for s in (build / 'rust.jsonl').read_bytes().splitlines()]
+        sides.append(('Horizon', native))
+    for side, rows in sides:
+        assert len(recorded) == len(rows), side
+        for op, row in zip(recorded, rows):
+            if op['label'].endswith(': chest'):
+                text = json.dumps(row['messages'])
+                assert 'Items' in text and 'LootTable' not in text, (side, 'chest not unpacked', op['label'], text)
+    for op, row in zip(recorded, java):
+        if 'expect_result' in op:
+            assert row.get('results') == [[True, op['expect_result']]], ('Java fixture', op, row)
+    if '--reference-only' in sys.argv:
+        return
+    residuals = [dict(label=op['label'], expected=a, actual=b)
+                 for op, a, b in zip(recorded, java, native) if a != b]
+    report = dict(records=len(recorded), passed=len(recorded) - len(residuals), residuals=residuals,
+                  reference_sha256=hashlib.sha256((build / 'vanilla.jsonl').read_bytes()).hexdigest())
+    (build / 'strict-report.json').write_text(json.dumps(report, indent=2) + '\n')
+    for residual in residuals[:20]:
+        print(json.dumps(residual)[:600])
+    print(f'Strict records: {report["passed"]}/{report["records"]}')
+    if residuals:
+        raise SystemExit(1)
+
+
+if __name__ == '__main__':
+    main()

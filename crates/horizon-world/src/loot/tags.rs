@@ -93,8 +93,15 @@ pub(super) fn bind(
             "potion",
         ],
     );
-    // These two data-driven registries are not among the holder-set universes.
-    for kind in ["damage_type", "worldgen/structure"] {
+    // These data-driven registries are not among the holder-set universes.
+    for kind in [
+        "damage_type",
+        "worldgen/structure",
+        "item_modifier",
+        "trim_material",
+        "trim_pattern",
+        "jukebox_song",
+    ] {
         if let Some(known) = ids.get_mut(kind) {
             known.retain(|name| !overlay.hides_id(kind, name));
         }
@@ -128,6 +135,11 @@ pub(super) fn bind(
         "worldgen/biome",
         "worldgen/structure",
         "loot_table",
+        "item_modifier",
+        "trim_material",
+        "trim_pattern",
+        "jukebox_song",
+        "attribute",
         "potion",
     ] {
         // Item and enchantment lists are sorted by identifier. Instrument and
