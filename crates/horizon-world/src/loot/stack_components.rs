@@ -1,12 +1,12 @@
 //! A generated stack's components as vanilla's functions read them.
 use super::{LootData, LootStack, Tag, Value, json_tag, nbt_predicate_tag};
-use crate::item_predicate::{ItemLookup, canonical_id, eval_sub_predicate, int_of};
+use crate::item_predicate::{ItemLookup, canonical_id, double_of, eval_sub_predicate, int_of};
 use horizon_core::nbt::Compound;
 
 const ENCHANTMENTS: &str = "minecraft:enchantments";
 const STORED_ENCHANTMENTS: &str = "minecraft:stored_enchantments";
 
-fn levels_tag(levels: &[(String, i32)]) -> Tag {
+pub(super) fn levels_tag(levels: &[(String, i32)]) -> Tag {
     Tag::Compound(
         levels
             .iter()
@@ -305,15 +305,6 @@ fn decoded(id: &str, tag: &Tag) -> Tag {
 /// Two saved values that decode alike: numbers by value whatever their width, and a text
 /// component with only a `text` as its plain string.
 fn same_value(a: &Tag, b: &Tag) -> bool {
-    let number = |tag: &Tag| match tag {
-        Tag::Byte(v) => Some(f64::from(*v)),
-        Tag::Short(v) => Some(f64::from(*v)),
-        Tag::Int(v) => Some(f64::from(*v)),
-        Tag::Long(v) => Some(*v as f64),
-        Tag::Float(bits) => Some(f64::from(f32::from_bits(*bits))),
-        Tag::Double(bits) => Some(f64::from_bits(*bits)),
-        _ => None,
-    };
     let plain = |tag: &Tag| match tag {
         Tag::Compound(map) if map.len() == 1 + usize::from(tag.get("type").is_some()) => {
             tag.get("text").cloned()
@@ -331,7 +322,7 @@ fn same_value(a: &Tag, b: &Tag) -> bool {
         }
         (Tag::Compound(_), Tag::String(_)) => plain(a).as_ref() == Some(b),
         (Tag::String(_), Tag::Compound(_)) => plain(b).as_ref() == Some(a),
-        _ => match (number(a), number(b)) {
+        _ => match (double_of(a), double_of(b)) {
             (Some(a), Some(b)) => a == b,
             _ => a == b,
         },

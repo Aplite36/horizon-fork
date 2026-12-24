@@ -1406,19 +1406,8 @@ fn loot_stack_template(stack: &LootStack) -> Tag {
         put(&mut components, "minecraft:damage", Tag::Int(stack.damage));
     }
     if !stack.enchantments.is_empty() {
-        let levels = Tag::Compound(
-            stack
-                .enchantments
-                .iter()
-                .map(|(id, level)| (id.as_str().into(), Tag::Int(*level)))
-                .collect(),
-        );
-        let id = if stack.item == "minecraft:enchanted_book" {
-            "minecraft:stored_enchantments"
-        } else {
-            "minecraft:enchantments"
-        };
-        put(&mut components, id, Tag::compound([("levels", levels)]));
+        let levels = Tag::compound([("levels", levels_tag(&stack.enchantments))]);
+        put(&mut components, stack.enchantments_id(), levels);
     }
     if let Some(potion) = &stack.potion {
         put(
@@ -1721,6 +1710,7 @@ mod load_resources;
 mod stack_components;
 use crate::item_predicate::matches_int_bounds;
 use load_resources::{hash_files, load_kind};
+use stack_components::levels_tag;
 
 fn cost(v: &Value) -> (i32, i32) {
     (
@@ -2034,7 +2024,7 @@ impl LootData {
         match set {
             Value::Array(entries) => entries.iter().any(|entry| self.item_in(item, entry)),
             Value::String(s) if !s.starts_with('#') => {
-                s == item || !s.contains(':') && item.strip_prefix("minecraft:") == Some(s)
+                s == item || crate::datafix::dynamic::namespaced_eq(s, item)
             }
             _ => self.holder_set("item", set).iter().any(|i| i == item),
         }
@@ -2849,16 +2839,11 @@ impl<R: RandomSource> Context<'_, R> {
             Value::Null => stack,
             Value::Array(list) => list.iter().fold(stack, |s, f| self.modify(f, s)),
             // `HolderSet`: a tag, one function or a list.
-            Value::String(id) => match id.strip_prefix('#') {
-                Some(tag) => data
-                    .tag("item_modifier", &loot_id(tag))
-                    .into_iter()
-                    .fold(stack, |s, id| self.modify(&Value::String(id), s)),
-                None => match data.modifiers.get(&loot_id(id)) {
-                    Some(f) => self.modify(f, stack),
-                    None => stack,
-                },
-            },
+            Value::String(_) => {
+                let ids = data.holder_set("item_modifier", m);
+                let named = ids.iter().filter_map(|id| data.modifiers.get(id));
+                named.fold(stack, |s, f| self.modify(f, s))
+            }
             Value::Object(_) => {
                 if !m["condition"].is_null() && !self.condition(&m["condition"]) {
                     return stack;
@@ -4175,8 +4160,7 @@ fn set_enchantments(
 /// `ItemStack.enchant` (`ItemEnchantments.Mutable.upgrade`): the higher of the
 /// new level and the one already there.
 fn upgrade(stack: &mut LootStack, name: &str, level: i32) {
-    let old = stack.enchantments.iter().find(|(n, _)| n == name);
-    if old.is_none_or(|(_, old)| *old < level) {
+    if item_level(stack, name) < level {
         enchant(stack, name, level);
     }
 }
