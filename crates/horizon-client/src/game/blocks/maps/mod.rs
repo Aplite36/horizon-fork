@@ -1333,12 +1333,30 @@ impl Game<'_> {
         origin: Option<[f64; 3]>,
         keep_empty: bool,
     ) {
+        // The last stack searched: as it was, and as it is unless it was discarded.
+        let mut searched: Option<(ItemStack, Option<ItemStack>)> = None;
         drops.retain_mut(|drop| {
-            if self.search_loot_maps(drop, origin) {
-                return true;
-            }
-            *drop = ItemStack::new("minecraft:air", 0);
-            keep_empty
+            let shared = horizon_client::items::take_shared_map(drop);
+            let count = drop.count;
+            let piece = |whole: &ItemStack| ItemStack {
+                count,
+                ..whole.clone()
+            };
+            // `LootTable.createStackSplitter` splits a stack that already is one map.
+            let found = match &searched {
+                Some((before, after)) if shared && piece(before) == *drop => {
+                    after.as_ref().map(piece)
+                }
+                _ => {
+                    let before = drop.clone();
+                    let after = self.search_loot_maps(drop, origin).then(|| drop.clone());
+                    searched = Some((before, after.clone()));
+                    after
+                }
+            };
+            let kept = found.is_some();
+            *drop = found.unwrap_or_else(|| ItemStack::new("minecraft:air", 0));
+            kept || keep_empty
         });
     }
     /// The unsearched exploration maps of a container being opened

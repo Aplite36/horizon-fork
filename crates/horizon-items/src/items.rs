@@ -15,7 +15,9 @@ use horizon_world::{
     loot::{MAX_LOOT_LEVEL, PackOverlay},
     worldgen::tags::TagDefinitions,
 };
-pub use loot_functions::{has_pending_map, holds_pending_map, put_pending_map, take_pending_map};
+pub use loot_functions::{
+    has_pending_map, holds_pending_map, put_pending_map, take_pending_map, take_shared_map,
+};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -2493,6 +2495,9 @@ fn split_stack(items: &Items, stack: ItemStack, out: &mut Vec<ItemStack>) {
     while count > 0 {
         let mut copy = stack.clone();
         copy.count = max.min(count);
+        if count < stack.count {
+            loot_functions::share_pending_map(&mut copy);
+        }
         count -= copy.count;
         out.push(copy);
     }

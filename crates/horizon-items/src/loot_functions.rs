@@ -9,6 +9,8 @@ use std::sync::{RwLock, Weak};
 /// (vanilla runs `ExplorationMapFunction` during the roll; the search needs the level).
 const PENDING_MAP: &str = "horizon:exploration_map";
 const CUSTOM_DATA: &str = "minecraft:custom_data";
+/// Marks a search that the piece of the stack split off before this one does for both.
+const SHARED: &str = "shared";
 
 /// Keeps `search` in the item's `minecraft:custom_data` (which vanilla loads as is).
 pub fn put_pending_map(item: &mut ItemStack, search: &ExplorationMap) {
@@ -68,6 +70,30 @@ pub fn take_pending_map(item: &mut ItemStack) -> Option<ExplorationMap> {
         // A world saved before this was kept discards what it doesn't find.
         required: int("required").unwrap_or(1) != 0,
     })
+}
+
+fn pending_map(item: &mut ItemStack) -> Option<&mut Compound> {
+    if !has_pending_map(item) {
+        return None;
+    }
+    let mut other = item.data_mut().other.iter_mut();
+    let (_, custom) = other.find(|(k, _)| k == CUSTOM_DATA)?;
+    match custom.get_mut(PENDING_MAP) {
+        Some(Tag::Compound(search)) => Some(search),
+        _ => None,
+    }
+}
+
+/// Leaves the item's search to the piece split off before it.
+pub(super) fn share_pending_map(item: &mut ItemStack) {
+    if let Some(search) = pending_map(item) {
+        search.insert(SHARED.into(), Tag::Byte(1));
+    }
+}
+
+/// Whether the piece split off before this one does its search, which it no longer says after.
+pub fn take_shared_map(item: &mut ItemStack) -> bool {
+    pending_map(item).is_some_and(|search| search.remove(&SHARED.into()).is_some())
 }
 
 /// Whether an item still waits for its exploration map search.
