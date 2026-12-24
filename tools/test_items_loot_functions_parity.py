@@ -70,8 +70,10 @@ CASES = [case for case in shared.CASES if kinds(case[2]) <= SHARED] + [
     ('banner', 'white_banner', [fn('set_banner_pattern', patterns=LAYERS, append=False)]),
     ('book cover', 'written_book', [fn('set_book_cover', title='T', author='A', generation=1), WRITTEN]),
     ('book pages', 'writable_book', [PAGES, PAGES]),
-    ('map found', 'map', [VILLAGE, fn('set_name', name={'text': 'M'}, target='item_name'), MAP_ONLY]),
-    ('map found, data after', 'map', [VILLAGE, data('{a:1b}'), lore('append', 'a')]),
+    # `data get` lists components in hash order: `lore` would share `map_id`'s slot, and
+    # `item_name` `map_decorations`'s, in an order that changes between Java runs.
+    ('map found', 'map', [VILLAGE, fn('set_name', name='M'), MAP_ONLY]),
+    ('map found, data after', 'map', [VILLAGE, data('{a:1b}'), fn('set_name', name='M')]),
     ('map not found', 'map', [NOWHERE, lore('append', 'a')]),
     ('map not found, filtered', 'map', [NOWHERE, MAP_ONLY]),
     ('map, then another item', 'map', [VILLAGE, item('stick')]),
@@ -155,11 +157,14 @@ def program():
         cmd(f'/loot replace block {at} container.0 loot parity:lf_{i}', f'{label}: roll', admission=False)
         cmd(f'/data get block {at}', f'{label}: chest', admission=False)
     for i, (color, _, _) in enumerate(BLOCKS):
-        at = f'{1 + 2 * (i % 7)} 207 {1 + 2 * (i // 7)}'
+        x, z = 1 + 2 * (i % 7), 1 + 2 * (i // 7)
+        at = f'{x} 207 {z}'
+        # Not what a wild animal dropped nearby.
+        drops = f'@e[type=item,x={x},y=207,z={z},distance=..3,limit=1]'
         cmd(f'/setblock {at} {color}_wool', f'{color}: place', 1)
         cmd(f'/setblock {at} air destroy', f'{color}: break', 1)
-        cmd('/data get entity @e[type=item,limit=1] Item', f'{color}: drop', admission=False)
-        cmd('/kill @e[type=item]', f'{color}: clear', admission=False)
+        cmd(f'/data get entity {drops} Item', f'{color}: drop', admission=False)
+        cmd(f'/kill {drops}', f'{color}: clear', admission=False)
     cmd('/forceload remove 0 0 15 31', 'cleanup-force', 2)
     return ops
 
