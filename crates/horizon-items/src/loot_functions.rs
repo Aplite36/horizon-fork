@@ -2,7 +2,7 @@
 //! (`horizon_world::loot`), and the map search an `exploration_map` leaves to the game.
 use super::*;
 use horizon_core::nbt::{Compound, JavaString, Tag};
-use horizon_world::loot::{ExplorationMap, LootData, LootStack};
+use horizon_world::loot::{ExplorationMap, LootData, LootStack, nesting};
 use std::sync::{RwLock, Weak};
 
 /// The `custom_data` key holding an exploration map's search until the game runs it
@@ -147,9 +147,10 @@ impl<R: RandomSource> LootContext<'_, R> {
         random: &mut R,
     ) -> bool {
         self.items.loot_data().is_some_and(|data| {
-            data.named_modifiers(name)
-                .into_iter()
-                .any(|f| self.modifiers(f, stack, map, random))
+            data.named_modifiers(name).into_iter().any(|(id, f)| {
+                nesting::follow("modifier", &id)
+                    .is_some_and(|_active| self.modifiers(f, stack, map, random))
+            })
         })
     }
 

@@ -208,10 +208,11 @@ fn a_stop_keeps_the_arrivals_and_runs_the_tasks_still_queued() {
         let ran = Arc::new(AtomicU32::new(0));
         for game in [REGION, SERVER] {
             let ran = Arc::clone(&ran);
-            server.regions.tasks.region(game, move |w| {
+            let run = move |w: &mut Game<'_>| {
                 assert_eq!(w.queue_id(), game);
                 ran.fetch_add(1, Ordering::Relaxed);
-            });
+            };
+            server.regions.tasks.region(game, run, None);
         }
         let set = ResidentSet {
             games: vec![Slot::new(region, REGION)],
@@ -557,12 +558,12 @@ fn an_unreadable_entity_record_keeps_no_arrival_from_another_chunk() {
     let chunk = (40, 40);
     for in_region in [false, true] {
         with_region(move |server, mut region, shared| {
-            // A record at sector 2 whose zlib stream is none.
+            // A record at sector 2 of a compression type no version has: it may be fine for another program.
             let mut unreadable = vec![0u8; 3 * 4096];
             let entry = ((chunk.1 & 31) * 32 + (chunk.0 & 31)) as usize * 4;
             unreadable[entry..entry + 4].copy_from_slice(&[0, 0, 2, 1]);
             unreadable[2 * 4096..2 * 4096 + 20].fill(0xFF);
-            unreadable[2 * 4096..2 * 4096 + 5].copy_from_slice(&[0, 0, 0, 16, 2]);
+            unreadable[2 * 4096..2 * 4096 + 5].copy_from_slice(&[0, 0, 0, 16, 127]);
             let path = server.save.root.join("entities/r.1.1.mca");
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &unreadable).unwrap();

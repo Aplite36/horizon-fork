@@ -431,6 +431,53 @@ class ParityRunnerTests(unittest.TestCase):
             os.kill(pid, signal.SIGKILL)
         self.assertTrue(gone, "the child outlived the cleanup")
 
+    @unittest.skipUnless(os.name == "posix", "process groups and signals")
+    def test_a_cancelled_prebuild_ends_while_its_cargo_runs_are_quiet(self):
+        # Two lanes with a Cargo that prints nothing, a third that waits for its turn, and an armed limit.
+        from tests.test_compile_lock import process_gone
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        cargo = (f"import os, pathlib, sys, time; file = pathlib.Path({str(folder)!r}, sys.argv[1]); "
+                 "part = file.with_suffix('.part'); part.write_text(str(os.getpid())); part.rename(file); "
+                 "time.sleep(120)")
+        script = textwrap.dedent(f"""
+            import sys
+            from pathlib import Path
+            from unittest import mock
+            sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
+            from tools import parity
+            parity.exit_on_termination()
+            commands = [[sys.executable, "-c", {cargo!r}, name] for name in ("one", "two")]
+            commands += [[sys.executable, "-c", ""]] * 2
+            lanes = [[(1, commands[0])], [(2, commands[1])], [(3, commands[2]), (4, commands[3])]]
+
+            def wait_for_the_turn(turn):
+                Path({str(folder / "waits")!r}).touch()
+                while True:
+                    turn.sleep(1)
+            with mock.patch.object(parity, "target_packages", return_value={{}}), \\
+                    mock.patch.object(parity, "prebuild_commands", return_value=commands), \\
+                    mock.patch.object(parity, "prebuild_lanes", return_value=lanes), \\
+                    mock.patch.object(parity.compile_lock.Turn, "yield_if_ahead", wait_for_the_turn), \\
+                    mock.patch.object(parity, "sccache_stats", return_value=None), \\
+                    mock.patch.object(parity.compile_lock, "active", return_value=False):
+                parity.prebuild([], 2)
+        """)
+        process = subprocess.Popen([sys.executable, "-c", script], env=dict(os.environ, HORIZON_COMPILE_LOCK_ROLE="main"),
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (process.poll() is None and process.kill(), process.wait()))
+        runs, waits = [folder / "one", folder / "two"], folder / "waits"
+        deadline = time.monotonic() + 60
+        while not all(file.exists() for file in [*runs, waits]) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        started = [int(run.read_text()) for run in runs]
+        for pid in started:
+            self.addCleanup(lambda pid=pid: process_gone(pid, 0) or os.kill(pid, signal.SIGKILL))
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(process.wait(timeout=60), 128 + signal.SIGTERM)
+        for pid in started:
+            self.assertTrue(process_gone(pid), "a Cargo run outlived the cleanup")
+
     def test_the_prebuild_machine_and_cache_lines(self):
         self.assertEqual(parity.describe_machine(12, (3.14, 2.0, 1.0), (9.0, 6.5, 2.25)),
                          "machine: 12 CPUs, load (1/5/15 min) at start 3.1 2.0 1.0, end 9.0 6.5 2.2")
@@ -568,7 +615,7 @@ class ParityRunnerTests(unittest.TestCase):
         events = []
 
         class Turn:
-            def __init__(self, role):
+            def __init__(self, role, sleep):
                 pass
 
             def __enter__(self):
@@ -1177,8 +1224,10 @@ class ParityRunnerTests(unittest.TestCase):
                          (["crafter", "mace"], ["datafix#1"]))
         self.assertEqual(parity.split_known_failing(results, {"datafix#2": "#2: paths"})[2], ["datafix#2"])
         # With no list of a caller's own, the differences registry's known-failing entries are the list.
-        self.assertEqual(set(parity.known_failing({})),
-                         {"dragon_render", "seed_sync"})
+        entry = {"id": "known-failing-sculk", "kind": "known-failing", "name": "sculk", "harness": "sculk",
+                 "reason": "#3: phase", "contributing": None}
+        with mock.patch.object(parity.parity_differences, "load", return_value=[entry]):
+            self.assertEqual(parity.known_failing({}), {"sculk": "#3: phase"})
 
     def test_named_only_harnesses_are_listed_from_the_host_config(self):
         self.assertEqual(parity.named_only({"named_only": {"lan_integration": "slow"}}), {"lan_integration": "slow"})

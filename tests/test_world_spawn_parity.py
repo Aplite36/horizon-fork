@@ -40,5 +40,18 @@ class VanillaCacheTests(unittest.TestCase):
         self.assertEqual(spawn.properties(4242)['level-seed'], '4242')
 
 
+class UsualSpawnTests(unittest.TestCase):
+    def test_the_spawn_vanilla_gives_twice_counts(self):
+        low, high, other = (0, 67, 0), (0, 71, 0), (0, 64, 0)
+        for first, more, usual, left in (
+                (high, [low, low], low, 0),
+                (high, [high, low], high, 1),  # settled by the second world
+                (high, [low, high], high, 0),
+                (high, [low, other], high, 0)):
+            worlds = iter(more)
+            self.assertEqual(spawn.usual_spawn(first, lambda: next(worlds)), usual)
+            self.assertEqual(len(list(worlds)), left)
+
+
 if __name__ == '__main__':
     unittest.main()

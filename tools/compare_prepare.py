@@ -153,15 +153,19 @@ def main():
     manifest_differences = []
 
     def walk(python, candidate, path):
-        if isinstance(python, dict) and isinstance(candidate, dict) and list(python) == list(candidate):
-            for key in python:
-                walk(python[key], candidate[key], path + [key])
+        if isinstance(python, dict) and isinstance(candidate, dict):
+            for key in sorted(python.keys() | candidate.keys()):
+                field = path + [key]
+                if key in python and key in candidate:
+                    walk(python[key], candidate[key], field)
+                else:
+                    manifest_differences.append('.'.join(field))
         elif python != candidate:
-            name = path[-1]
-            expected = hashlib.sha256((folders['rust'] / '.local' / manifest).with_name(name).read_bytes()).hexdigest() \
-                if name in noisy else None
-            if not (name in noisy and candidate == expected):
-                manifest_differences.append('.'.join(path))
+            if path and path[-1] in noisy:
+                file = (folders['rust'] / '.local' / manifest).with_name(path[-1])
+                if candidate == hashlib.sha256(file.read_bytes()).hexdigest():
+                    return
+            manifest_differences.append('.'.join(path) or '<root>')
 
     walk(manifests['python-1'], manifests['rust'], [])
     # The cross-run walk only proves rust's noisy digests; python-2's manifest was never read.

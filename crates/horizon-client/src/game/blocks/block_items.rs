@@ -157,6 +157,7 @@ impl Game<'_> {
         if let (Some(name), Tag::Compound(map)) = (self.world.block_name(key), &mut tag) {
             map.insert("CustomName".into(), name.clone());
         }
+        Self::write_pending_loot(&self.world, key, block, &mut tag);
         if matches!(entity, BlockEntity::Mod(_)) {
             // The mod owns its serializer; the vanilla canonicalizer only knows
             // vanilla entity types and must not discard this instance's data.
@@ -331,6 +332,8 @@ impl Game<'_> {
     /// This direct spawn intentionally does not use the block_drops gamerule.
     pub(super) fn drop_creative_shulker(&mut self, pos: [i32; 3]) {
         let key = (pos[0], pos[1], pos[2]);
+        // `RandomizableContainerBlockEntity.isEmpty` rolls its loot table, for no player.
+        self.unpack_loot(crate::game::container_loot::LootTarget::Block(key), None);
         let filled = matches!(self.world.block_entities.get(&key), Some(BlockEntity::Chest(items))
             if items.iter().flatten().any(|s| s.count > 0));
         if !filled {

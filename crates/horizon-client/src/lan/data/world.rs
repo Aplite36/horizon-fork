@@ -256,7 +256,7 @@ impl Definitions {
 
     /// Entries have already passed through `fill_known_entries`. Tags refer
     /// to the network order, not to the order in a client's own resources.
-    pub fn received(dynamic: &horizon_protocol::registry::Dynamic) -> Result<Self, String> {
+    pub fn received(dynamic: &horizon_protocol::registry::Dynamic) -> crate::Result<Self> {
         let mut files = HashMap::new();
         for &kind in KINDS {
             let entries = dynamic
@@ -279,7 +279,7 @@ impl Definitions {
             timelines: HashMap::new(),
             timeline_tags: HashMap::new(),
         };
-        (result.bind_clocks(true)).map_err(|refused| refused.to_string())?;
+        result.bind_clocks(true)?;
         for (name, ids) in dynamic.tags.get("minecraft:timeline").into_iter().flatten() {
             let mut members = Vec::with_capacity(ids.len());
             for &i in ids {
@@ -287,7 +287,7 @@ impl Definitions {
                     .name("minecraft:timeline", i)
                     .ok_or_else(|| format!("timeline tag #{name}: unknown index {i}"))?;
                 if !result.timelines.contains_key(id) {
-                    return Err(format!("timeline tag #{name}: missing definition {id}"));
+                    return Err(format!("timeline tag #{name}: missing definition {id}").into());
                 }
                 members.push(id.to_owned());
             }
@@ -405,7 +405,7 @@ mod tests {
             .entry("minecraft:timeline".into())
             .or_default()
             .insert("demo:day".into(), vec![0]);
-        let why = Definitions::received(&dynamic).err().unwrap();
+        let why = Definitions::received(&dynamic).err().unwrap().to_string();
         assert!(
             why.contains("#demo:day") && why.contains("demo:lost"),
             "{why}"

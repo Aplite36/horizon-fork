@@ -19,6 +19,10 @@ fn rolled(name: &str, item: &str, modifier: Value) -> (Option<ItemStack>, Legacy
         ),
         ("data/example/item_modifier/four.json", four),
         (
+            "data/example/item_modifier/itself.json",
+            json!(["example:itself", "example:itself", lore("a")]),
+        ),
+        (
             "data/example/tags/item_modifier/all.json",
             json!({"values": ["example:four"]}),
         ),
@@ -130,6 +134,19 @@ fn a_table_runs_the_functions_the_items_engine_lacks() {
     ] {
         assert_eq!(rolled(name, item, modifier).0, want, "{name}");
     }
+}
+
+/// Vanilla refuses a pack with such a modifier.
+#[test]
+fn a_modifier_that_names_itself_runs_once() {
+    let map = json!({"type": "minecraft:exploration_map", "destination": "#minecraft:village"});
+    let filter = json!({"type": "minecraft:filtered",
+        "item_filter": {"predicates": {"minecraft:map_id": {}}}, "on_fail": "example:itself"});
+    let (once, _) = rolled("itself", "diamond", json!("example:itself"));
+    let want = json!({"id": "diamond", "components": {"lore": ["a"]}});
+    assert_eq!(once, stack(want));
+    let (kept, _) = rolled("itself-map", "map", json!([map, filter]));
+    assert!(!take_pending_map(&mut kept.unwrap()).unwrap().required);
 }
 
 /// `SetOminousBottleAmplifierFunction.run` draws from the roll's own random.

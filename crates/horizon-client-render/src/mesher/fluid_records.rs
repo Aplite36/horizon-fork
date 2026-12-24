@@ -103,8 +103,8 @@ fn pack_with(vertices: &[TerrainVertex], out: &mut Vec<[u32; 6]>, scratch: &mut 
     let mut indirect = 0usize;
     for quad in quads {
         let held = record(quad).and_then(|(word, shape)| {
-            let m = materials.index([quad[0].color, u32::from(quad[0].layer)])?;
-            let s = shapes.index(shape)?;
+            let m = materials.index([quad[0].color, u32::from(quad[0].layer)], MATERIALS)?;
+            let s = shapes.index(shape, SHAPES)?;
             Some([word | (m as u32) << 24, s as u32])
         });
         indirect += usize::from(held.is_none());

@@ -2677,6 +2677,9 @@ impl<R: RandomSource> LootContext<'_, R> {
         Self::number(v, random).round() as i32
     }
     fn condition(&self, c: &Value, random: &mut R) -> bool {
+        let Some(_level) = horizon_world::loot::nesting::enter() else {
+            return false;
+        };
         if let Some(holds) = self.stock_condition(c) {
             return holds;
         }
@@ -2883,6 +2886,9 @@ impl<R: RandomSource> LootContext<'_, R> {
         random: &mut R,
         out: &mut Vec<ItemStack>,
     ) -> std::result::Result<bool, ()> {
+        let Some(_level) = horizon_world::loot::nesting::enter() else {
+            return Ok(false);
+        };
         if !self.conditions(e, random) {
             return Ok(false);
         }
@@ -2962,6 +2968,9 @@ impl<R: RandomSource> LootContext<'_, R> {
         random: &mut R,
         out: &mut Vec<(i32, ItemStack, Value, bool)>,
     ) -> bool {
+        let Some(_level) = horizon_world::loot::nesting::enter() else {
+            return false;
+        };
         if !self.conditions(e, random) {
             return false;
         }
@@ -3148,6 +3157,9 @@ impl<R: RandomSource> LootContext<'_, R> {
     /// next stack is created, as vanilla's stream does. A table already
     /// rolling further out adds nothing.
     fn nested(&self, entry: &Value, random: &mut R, sink: &mut LootSink<'_, R>) -> bool {
+        let Some(_level) = horizon_world::loot::nesting::enter() else {
+            return false;
+        };
         let (name, table) = match &entry["value"] {
             Value::String(name) => (name.as_str(), self.items.loot.get(name.as_str())),
             inline @ Value::Object(_) => ("<inline>", Some(inline)),
@@ -3205,6 +3217,9 @@ impl<R: RandomSource> LootContext<'_, R> {
         map: &mut Option<horizon_world::loot::ExplorationMap>,
         random: &mut R,
     ) -> bool {
+        let Some(_level) = horizon_world::loot::nesting::enter() else {
+            return false;
+        };
         let list: Vec<&Value> = match m {
             Value::Array(a) => a.iter().collect(),
             Value::Object(_) | Value::String(_) => vec![m],

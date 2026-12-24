@@ -146,6 +146,25 @@ class PublishedModsTests(unittest.TestCase):
                 self.assertRaisesRegex(SystemExit, "not the file"):
             published_mods.download(mod, self.packages)
 
+    def test_prepared_manifest_keeps_the_tables_around_a_standalone_workspace(self):
+        manifest = self.work / "Cargo.toml"
+        manifest.write_text(
+            '[package]\nname = "standalone"\nversion = "1.0.0"\n'
+            '[dependencies]\n'
+            '[workspace] # This mod originally shipped as its own workspace.\n'
+            'exclude = [\n    "notes",\n]\n'
+            '[workspace.metadata]\nsource = "published"\n'
+            '[features]\ndefault = []\n',
+            encoding="utf-8",
+        )
+
+        published_mods.prepare(manifest, self.work, [])
+
+        prepared = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        self.assertNotIn("workspace", prepared)
+        self.assertEqual(prepared["dependencies"], {})
+        self.assertEqual(prepared["features"], {"default": []})
+
     def test_the_download_step_replaces_a_changed_cached_package_and_compiles_nothing(self):
         self.publish("fine")
         package = self.packages / f"{self.mods[0]['sha256']}.hmod"

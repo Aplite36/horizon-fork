@@ -362,6 +362,38 @@ fn shulker_break_uses_breaking_player() {
     });
 }
 
+/// `ShulkerBoxBlock.playerWillDestroy` asks `isEmpty` of a Creative player's box, which rolls its
+/// loot for no player: the box drops with it. Ctrl + Pick Block copies the table unrolled
+/// (`RandomizableContainerBlockEntity.collectImplicitComponents`).
+fn creative_players_keep_the_loot_of_an_unopened_container() {
+    with_game(|g| {
+        place_shulker(g, POS, TABLE, 37);
+        g.as_guest(12, |g| {
+            g.creative = true;
+            set_luck(g, 2.0);
+            g.break_block([8, 64, 8]).unwrap();
+        })
+        .unwrap();
+        assert_eq!(boxed(g, "minecraft:diamond"), 1);
+
+        place(g, POS, TABLE, 37);
+        let picked = g.picked_stack([8, 64, 8], true).unwrap();
+        pending_seed(g, POS, &[37]);
+        assert!(g.run_command("setblock 8 64 8 minecraft:air"));
+        assert!(g.run_command("setblock 8 64 8 minecraft:chest"));
+        g.apply_placed_item([8, 64, 8], &picked, false);
+        pending_seed(g, POS, &[37]);
+        let placed = &g.world.chunks[&(0, 0)].saved.as_ref().unwrap().pending_loot[&POS];
+        assert_eq!(placed.table_id(), TABLE);
+        let plain = g.picked_stack([8, 64, 8], false).unwrap();
+        assert!(g.run_command("setblock 8 64 8 minecraft:air"));
+        assert!(g.run_command("setblock 8 64 8 minecraft:chest"));
+        g.apply_placed_item([8, 64, 8], &plain, false);
+        consumed(g, POS);
+        assert_eq!(count(g, POS, "minecraft:diamond"), 0);
+    });
+}
+
 fn explosion_unpacks_before_contents_drop() {
     with_game(|g| {
         place(g, POS, TABLE, 37);
@@ -621,12 +653,25 @@ fn containers_keep_their_items_and_the_loot_of_a_missing_table() {
         assert!(g.boat_loot_pending(g.boats[0].id));
         unpack(g);
         assert_eq!(holds(g, "minecraft:apple"), [1; 3]);
-        // A broken shulker box takes both along, as vanilla's loot tables copy both.
-        g.break_block([shell.0, shell.1, shell.2]).unwrap();
-        let mut boxes = g.dropped.iter().filter(|d| &*d.stack.item == "minecraft:shulker_box");
-        let item = boxes.next().expect("a box with something in it drops").stack.clone();
-        assert!(g.run_command("setblock 6 64 8 minecraft:shulker_box"));
-        g.apply_placed_item([shell.0, shell.1, shell.2], &item, false);
+        // A broken shulker box takes both along, as vanilla's loot tables copy both, and so does
+        // a Creative player's.
+        for creative in [false, true] {
+            g.creative = creative;
+            g.dropped.clear();
+            g.break_block([shell.0, shell.1, shell.2]).unwrap();
+            let mut boxes = g
+                .dropped
+                .iter()
+                .filter(|d| &*d.stack.item == "minecraft:shulker_box");
+            let item = boxes
+                .next()
+                .expect("a box with something in it drops")
+                .stack
+                .clone();
+            assert!(g.run_command("setblock 6 64 8 minecraft:shulker_box"));
+            g.apply_placed_item([shell.0, shell.1, shell.2], &item, false);
+        }
+        g.creative = false;
 
         g.server_loot.set(loaded);
         for _ in 0..2 {
@@ -1356,6 +1401,10 @@ fn player_and_world_triggers() {
         (
             "shulker_break_uses_breaking_player",
             shulker_break_uses_breaking_player as fn(),
+        ),
+        (
+            "creative_players_keep_the_loot_of_an_unopened_container",
+            creative_players_keep_the_loot_of_an_unopened_container as fn(),
         ),
         (
             "explosion_unpacks_before_contents_drop",

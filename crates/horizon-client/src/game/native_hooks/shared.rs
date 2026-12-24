@@ -4378,10 +4378,28 @@ impl Game<'_> {
                 native: None,
             }
         }));
-        self.settings
-            .mods
-            .installed
-            .retain(|row| !rows.iter().any(|code| code.id == row.id));
+        let refused: Vec<_> = (native.refused().iter())
+            .map(|package| {
+                let m = &package.manifest;
+                self.settings
+                    .mods
+                    .info
+                    .insert(m.id.clone(), horizon_client::mod_list::ModInfo::of(m, None));
+                Installed {
+                    id: m.id.clone(),
+                    title: [m.name.as_str(), " ", m.version.as_str()].concat(),
+                    description: m.description.clone(),
+                    problem: crate::entry::code_refusal(&m.id)
+                        .map(|why| format!("Not loaded: {why}")),
+                    dev: false,
+                    native: None,
+                }
+            })
+            .collect();
+        self.settings.mods.installed.retain(|row| {
+            !(rows.iter().chain(&refused)).any(|code| code.id == row.id)
+        });
+        self.settings.mods.installed.extend(refused);
         for mut row in rows {
             let settings = self.native_page_settings(&row.id);
             let mappings: Vec<KeyMapping> = registered

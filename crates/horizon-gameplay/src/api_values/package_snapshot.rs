@@ -131,6 +131,27 @@ impl TryIntoApi for horizon_mod_package::packages::AdjacentManifest {
     }
 }
 
+/// The inventory [`install_packages`] records, before the dispatch list it is ordered by is installed: the
+/// code mods in `order`, then the content-only packages.
+pub fn package_inventory(
+    native: &[horizon_mod_package::packages::AdjacentManifest],
+    content: &[horizon_mod_package::selection::SelectedPackage],
+    order: &[&str],
+) -> Vec<mod_api::PackageInfo> {
+    let mut packages: Vec<mod_api::PackageInfo> =
+        native.iter().map(|p| p.try_into_api().unwrap()).collect();
+    for selected in content {
+        if !packages
+            .iter()
+            .any(|p| p.id() == selected.package.manifest.id)
+        {
+            packages.push(selected.package.try_into_api().unwrap());
+        }
+    }
+    packages.sort_by_key(|p| (order.iter().position(|id| *id == p.id())).unwrap_or(usize::MAX));
+    packages
+}
+
 pub fn install_packages(
     native: &[horizon_mod_package::packages::AdjacentManifest],
     content: &[horizon_mod_package::selection::SelectedPackage],

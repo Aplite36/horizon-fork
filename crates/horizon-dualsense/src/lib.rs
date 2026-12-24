@@ -25,12 +25,17 @@ pub mod haptics;
 #[cfg(not(target_os = "ios"))]
 mod retry;
 pub mod trigger;
+#[cfg(not(target_os = "ios"))]
+mod workers;
 /// An Xbox One pad's output: its two handle motors and its two impulse triggers
 /// (docs/controllers.md "Xbox One and DualShock 4 output").
 pub mod xbox;
 
 pub use device::{Link, Transport};
 use std::ffi::OsStr;
+use std::time::Duration;
+#[cfg(not(target_os = "ios"))]
+use std::time::Instant;
 
 /// Sony's vendor ID and the DualSense's product IDs (the plain pad and the Edge).
 pub const SONY: u16 = 0x054c;
@@ -52,6 +57,20 @@ pub const OUTPUT_SWITCH: &str = "HORIZON_CONTROLLER_OUTPUT";
 /// plays vibration through gilrs' force feedback, which the Vibration option turns off (docs/controllers.md "Input layer").
 pub fn output_allowed() -> bool {
     !output_off(std::env::var_os(OUTPUT_SWITCH).as_deref())
+}
+
+/// The game is quitting and has dropped its links: give their threads up to `limit` in all to stop
+/// the motors and free the triggers, which the process's end would leave as they are.
+pub fn finish(limit: Duration) {
+    #[cfg(not(target_os = "ios"))]
+    {
+        let end = Instant::now() + limit;
+        device::WORKERS.finish(end);
+        xbox::device::WORKERS.finish(end);
+        haptics::WORKERS.finish(end);
+    }
+    #[cfg(target_os = "ios")]
+    let _ = limit;
 }
 
 fn output_off(switch: Option<&OsStr>) -> bool {

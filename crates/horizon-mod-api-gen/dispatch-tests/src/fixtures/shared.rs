@@ -51,6 +51,7 @@ mod content {
 struct BlockEntityDraw(Vec<u32>);
 use serde_json::{Map, Value};
 use stubs::*;
+#[derive(Clone)]
 struct Text;
 struct ScreenshotImage;
 struct LogicalSide;

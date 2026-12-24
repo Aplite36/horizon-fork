@@ -156,6 +156,16 @@ class DumpTests(unittest.TestCase):
             "Status": "minecraft:full",
         })
 
+    def test_a_chunk_dump_ignores_an_unrelated_missing_external_stream(self):
+        data = bytearray(region({(0, 0): CHUNK, (1, 0): CHUNK}))
+        # Turn the second chunk's record into an external gzip stub.
+        data[3 * 4096:3 * 4096 + 5] = struct.pack(">iB", 1, 0x81)
+        (self.path / "r.-1.0.mca").write_bytes(data)
+
+        result = run(self.path, "r.-1.0.mca", "-32", "0", "Status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), "minecraft:full")
+
 
 if __name__ == "__main__":
     unittest.main()

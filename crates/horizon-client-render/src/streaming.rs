@@ -2338,6 +2338,12 @@ impl Streaming {
     fn owns(&self, x: i32, z: i32) -> bool {
         self.tenure(x, z).is_some_and(|t| t.open)
     }
+    /// Whether chunk `(x, z)` may come into this streamer's world: always, unless the level is shared
+    /// ([`Streaming::own`]) and the chunk is not this one's.
+    pub fn may_hold(&self, (x, z): (i32, i32)) -> bool {
+        let (x, z) = self.stored(x, z);
+        self.owns(x, z)
+    }
     /// Whether the square of chunks out to `radius` round `center` has ground of this streamer's own
     /// ([`Streaming::own`]): all of it, without one. A ticket of the level asks for its square only then:
     /// otherwise every streamer of the level reads the square, and all but its owner throw it away.

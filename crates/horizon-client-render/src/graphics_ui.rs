@@ -2126,6 +2126,7 @@ impl Screen for GraphicsScreen {
 mod tests {
     use super::*;
     use crate::{
+        bundled_text::bundled,
         graphics_style as style,
         hud::{HudAtlas, HudBatch},
         settings_shell::{Columns, Hosted, Shell, Target},
@@ -3012,33 +3013,14 @@ mod tests {
             assert_eq!(s.horizon.entity_culling_precheck, initial);
         }
 
-        for (code, expected) in [
-            ("en_us", "Only applies to asynchronous entity culling."),
-            ("de_de", "Nur für asynchrones Objekt-Culling."),
-            (
-                "es_es",
-                "Solo se aplica a la oclusión asíncrona de entidades.",
-            ),
-            (
-                "fr_fr",
-                "S'applique uniquement à l'occlusion asynchrone des entités.",
-            ),
-            ("pl_pl", "Dotyczy tylko asynchronicznego pomijania bytów."),
-            (
-                "ru_ru",
-                "Применяется только при асинхронном отсечении сущностей.",
-            ),
-            ("tr_tr", "Yalnızca eşzamansız varlık elemesine uygulanır."),
-            (
-                "uk_ua",
-                "Застосовується лише для асинхронного відсікання сутностей.",
-            ),
-            ("zh_cn", "仅适用于异步实体剔除。"),
+        let reason = "Only applies to asynchronous entity culling.";
+        for code in [
+            "en_us", "de_de", "es_es", "fr_fr", "pl_pl", "ru_ru", "tr_tr", "uk_ua", "zh_cn",
         ] {
             let (shown, missed) = lang::scoped(lang::Language::load(&[], code), || {
                 lang::get(item.blocked(&s, &NONE).unwrap())
             });
-            assert_eq!(shown, expected, "{code}");
+            assert_eq!(shown, bundled(code, reason), "{code}");
             assert!(missed.is_empty(), "{code}: {missed:?}");
         }
 
@@ -3538,22 +3520,28 @@ mod tests {
         s.horizon.resolution_scale = 75;
         for (code, leaf, scale) in [
             ("en_us", "Leaf Culling: Hollow", "Resolution Scale: 75%"),
-            (
-                "fr_fr",
-                "Occlusion feuillage : Creux",
-                "Échelle de résolution : 75 %",
-            ),
-            ("zh_cn", "树叶剔除：镂空", "渲染比例：75%"),
             // Value first.
             ("en_ud", "Hollow :Leaf Culling", "Resolution Scale: 75%"),
-        ] {
+        ]
+        .map(|(code, leaf, scale)| (code, leaf.to_owned(), scale.to_owned()))
+        .into_iter()
+        .chain(
+            [("fr_fr", " : ", " %"), ("zh_cn", "：", "%")].map(|(code, colon, percent)| {
+                let text = |key| bundled(code, key);
+                (
+                    code,
+                    format!("{}{colon}{}", text("Leaf Culling"), text("Hollow")),
+                    format!("{}{colon}75{percent}", text("Resolution Scale")),
+                )
+            }),
+        ) {
             let (shown, _) = lang::scoped(lang::Language::load(&[&Vanilla], code), || {
                 (
                     Item::Horizon(H::LeafCulling).label(&s, &NONE).plain(),
                     Item::Horizon(H::ResolutionScale).label(&s, &NONE).plain(),
                 )
             });
-            assert_eq!(shown, (leaf.into(), scale.into()), "{code}");
+            assert_eq!(shown, (leaf, scale), "{code}");
         }
     }
     /// Leaf Culling, Frame Generation and Shadow Cache came with English captions only (#1927).
@@ -3563,48 +3551,7 @@ mod tests {
         s.horizon.leaf_culling = LeafCullingMode::Hollow;
         s.horizon.entity_culling = EntityCullingMode::Asynchronous;
         s.horizon.particle_culling = ParticleCullingMode::Asynchronous;
-        for (code, leaf, entity, leaf_text, particle, particle_text) in [
-            (
-                "de_de",
-                "Laub-Culling: Hohl",
-                "Objekt-Culling: Asynchron",
-                "Lässt Flächen zwischen Blättern weg: schneller, aber Lücken sind durchsichtig.",
-                "Partikel-Culling: Asynchron",
-                "Überspringt Partikel außerhalb des Bildes, unterhalb eines Pixels oder hinter Terrain und entlastet den Render-Thread.",
-            ),
-            (
-                "pl_pl",
-                "Pomijanie liści: Puste",
-                "Pomijanie bytów: Asynchroniczne",
-                "Pomija ściany między liśćmi: szybciej, ale luki są przezroczyste.",
-                "Pomijanie cząsteczek: Asynchroniczne",
-                "Pomija cząsteczki poza ekranem, mniejsze niż piksel i zasłonięte przez teren, odciążając wątek renderowania.",
-            ),
-            (
-                "uk_ua",
-                "Відсікання листя: Порожнє",
-                "Відсік. сутностей: Асинхронно",
-                "Прибирає грані між листям: швидше, але прогалини прозорі.",
-                "Відсікання частинок: Асинхронно",
-                "Пропускає частинки поза екраном, менші за піксель і закриті місцевістю, зменшуючи роботу потоку рендерингу.",
-            ),
-            (
-                "zh_cn",
-                "树叶剔除: 镂空",
-                "实体剔除: 异步",
-                "省略树叶之间的面：更快，但缝隙会透视。",
-                "粒子剔除: 异步",
-                "跳过屏幕外、小于一个像素和被地形遮挡的粒子，减少渲染线程的工作量。",
-            ),
-            (
-                "fr_fr",
-                "Occlusion feuillage: Creux",
-                "Occlusion des entités: Asynchrone",
-                "Supprime les faces entre feuilles : plus rapide, mais on voit à travers les trous.",
-                "Occlusion des particules: Asynchrone",
-                "Ignore les particules hors écran, trop petites ou masquées par le terrain avec moins de travail sur le thread de rendu.",
-            ),
-        ] {
+        for code in ["de_de", "pl_pl", "uk_ua", "zh_cn", "fr_fr"] {
             let (shown, _) = lang::scoped(lang::Language::load(&[], code), || {
                 let item = |h| Item::Horizon(h);
                 (
@@ -3615,14 +3562,18 @@ mod tests {
                     lang::get(description(item(H::ParticleCulling), &s, &NONE, "")),
                 )
             });
+            let text = |key| bundled(code, key);
+            let label = |name, value| format!("{}: {}", text(name), text(value));
             assert_eq!(
                 shown,
                 (
-                    leaf.into(),
-                    entity.into(),
-                    leaf_text.into(),
-                    particle.into(),
-                    particle_text.into(),
+                    label("Leaf Culling", "Hollow"),
+                    label("Entity Culling", "Asynchronous"),
+                    text("Drops faces between leaves: faster, but gaps look through."),
+                    label("Particle Culling", "Asynchronous"),
+                    text(
+                        "Skips offscreen, subpixel and terrain-hidden particles with less render-thread work."
+                    ),
                 ),
                 "{code}"
             );

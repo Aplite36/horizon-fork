@@ -20,6 +20,7 @@ pub mod biome_regions;
 pub mod block_entity_encode;
 mod block_entity_order;
 mod conversion;
+mod damaged_entities;
 pub use conversion::{decode_rest_strict, decode_saved_full_strict};
 pub mod far_changes;
 mod far_lod;
@@ -3819,6 +3820,8 @@ pub struct SaveDir {
     /// a successful read, and whole when the level closes
     /// ([`Self::clear_failed_entity_reads`]).
     failed_entity_reads: Mutex<HashSet<(i32, i32)>>,
+    /// Chunks whose entity record is damaged and not copied yet ([`damaged_entities`]).
+    damaged_entities: Arc<damaged_entities::Marks>,
     /// Chunks whose entity record this folder knows holds entities. An empty
     /// save writes no record, and a delete of a record that was never written
     /// changes nothing, so [`Self::write_entities`] queues a delete only for a
@@ -4078,6 +4081,7 @@ impl SaveDir {
             section_palettes: section_nbt::new_budget(),
             block_entities: Arc::default(),
             failed_entity_reads: Default::default(),
+            damaged_entities: Default::default(),
             entity_records: Default::default(),
             open: Default::default(),
         }
@@ -4370,7 +4374,7 @@ impl SaveDir {
         )?;
         let placed = match &unreadable {
             Some((bad, why)) => replace_unreadable(bad, why, &path, &temporary),
-            None => put_in_place(&path, &temporary),
+            None => put_in_place(&path, &temporary, || true).map(|_| ()),
         };
         if placed.is_err() {
             let _ = fs::remove_file(&temporary);
@@ -4917,26 +4921,31 @@ impl SaveDir {
     /// record failed (or a native backend returned an invalid entity list), so callers
     /// performing a limbo-chunk merge can distinguish a read failure from a genuinely
     /// absent or empty record. A failed read is remembered in `failed_entity_reads` to
-    /// protect the stored record; a later successful read clears the mark.
+    /// protect the stored record; a later successful read clears the mark. A record that
+    /// is damaged in itself reads as empty ([`damaged_entities`]).
     pub fn try_load_entities(&self, x: i32, z: i32) -> Result<Vec<Tag>> {
-        let Ok(root) = self.try_read_record("entities", x, z) else {
-            self.note_entity_read_failure(x, z);
-            return Err(format!("failed to read saved entities for chunk ({x}, {z})").into());
-        };
-        let entities = match root.as_ref().and_then(|root| root.tag.get("Entities")) {
-            Some(Tag::List(list)) => {
-                self.note_entity_record(x, z, !list.is_empty());
-                list.clone()
-            }
-            _ if root.is_some() && self.backend.is_some() => {
-                self.report_read_failure("entities", x, z, &"invalid saved entity list");
+        let read = self.try_read_record("entities", x, z);
+        let stored = (read.as_ref().ok()).and_then(|root| root.as_ref()?.tag.get("Entities"));
+        let entities = if let Some(Tag::List(list)) = stored {
+            self.note_entity_record(x, z, !list.is_empty());
+            list.clone()
+        } else {
+            let error = match self.entity_record_is_damaged(x, z) {
+                Ok(true) => None,
+                Ok(false) if matches!(read, Ok(None)) => None,
+                Ok(false) => Some("invalid saved entity list".into()),
+                Err(error) => Some(error),
+            };
+            if let Some(error) = error {
+                // A read that failed is reported already.
+                if read.is_ok() {
+                    self.report_read_failure("entities", x, z, &error);
+                }
                 self.note_entity_read_failure(x, z);
-                return Err(format!("invalid saved entity list for chunk ({x}, {z})").into());
+                return Err(format!("failed to read saved entities for chunk ({x}, {z})").into());
             }
-            _ => {
-                self.note_entity_record(x, z, false);
-                Vec::new()
-            }
+            self.note_entity_record(x, z, false);
+            Vec::new()
         };
         self.forget_entity_read_failure(x, z);
         Ok(entities)
@@ -5984,21 +5993,89 @@ pub fn write_dat(path: &Path, tag: Tag) -> Result<()> {
     write_dat_as(path, tag, false)
 }
 
-/// Like [`write_dat`], checking `allow_commit` before staging and again immediately before
-/// renaming the staged file into place. Returns `Ok(false)` without replacing `path` when
-/// `allow_commit` rejects the commit, removing any staged temporary file.
-pub fn write_dat_fenced(path: &Path, tag: Tag, allow_commit: impl Fn() -> bool) -> Result<bool> {
+/// Like [`write_dat`], checking `allow_commit` before staging and again to put the staged file in
+/// place, which one writer of that file does at a time ([`turn_at`]). Returns `Ok(false)` without replacing
+/// `path` when `allow_commit` rejects the commit. The staged file has a name of its own and is
+/// removed when it doesn't get there: a writer that hangs shares nothing with the one that took over.
+/// Synced to the disk when `durable`, as [`write_dat_durable`] is.
+pub fn write_dat_fenced(
+    path: &Path,
+    tag: Tag,
+    durable: bool,
+    allow_commit: impl Fn() -> bool,
+) -> Result<bool> {
     if !allow_commit() {
         return Ok(false);
     }
     let bytes = encode_dat(tag)?;
-    let temporary = stage_dat_bytes(path, &bytes, false)?;
-    if !allow_commit() {
+    let temporary = own_staging(path)?;
+    let placed = stage_dat_bytes_at(&temporary, &bytes, durable)
+        .and_then(|()| put_in_place(path, &temporary, allow_commit));
+    if !matches!(placed, Ok(true)) {
         let _ = fs::remove_file(&temporary);
-        return Ok(false);
+        return placed;
     }
-    put_in_place(path, &temporary)?;
+    if durable {
+        sync_folder(path)?;
+    }
     Ok(true)
+}
+
+/// The lock held to put a staged file in place at `path`, so that nobody else does between the last
+/// look at whether it may be and its rename. Each file has its own: one that is stuck on the disk
+/// holds up no other.
+fn turn_at(path: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    use std::sync::{Arc, Mutex, Weak};
+    static TURNS: Mutex<std::collections::BTreeMap<PathBuf, Weak<Mutex<()>>>> =
+        Mutex::new(std::collections::BTreeMap::new());
+    // Never held during a file call.
+    let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(turn) = turns.get(path).and_then(Weak::upgrade) {
+        return turn;
+    }
+    turns.retain(|_, turn| turn.strong_count() > 0);
+    let turn = Arc::new(Mutex::new(()));
+    turns.insert(path.to_path_buf(), Arc::downgrade(&turn));
+    turn
+}
+
+/// A name beside `path` that no other writer stages at: `<name>_new-<start>-<n>`, with a number of
+/// this start of the program. The first write into a folder since then removes what an earlier one
+/// left at such names.
+fn own_staging(path: &Path) -> std::io::Result<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    static CLEANED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    static START: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos())
+    });
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(dir)?;
+    let first = (CLEANED.lock().unwrap_or_else(|e| e.into_inner())).insert(dir.to_path_buf());
+    if first {
+        for entry in fs::read_dir(dir)?.flatten() {
+            let name = entry.file_name();
+            let left = name.to_str().and_then(|n| n.rsplit_once("_new-"));
+            if left.is_some_and(|(file, number)| {
+                let start = (number.split_once('-'))
+                    .filter(|(_, n)| n.parse::<u64>().is_ok())
+                    .and_then(|(start, _)| start.parse::<u128>().ok());
+                (file.ends_with(".dat") || file.ends_with(".json"))
+                    && start.is_some_and(|start| start != *START)
+            }) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("data");
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    Ok(path.with_file_name(format!("{file}_new-{}-{n}", *START)))
 }
 
 /// Validate the NBT that a reload will see before replacing either file.
@@ -6275,7 +6352,6 @@ pub fn write_durable(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// [`write_durable`], keeping the operating system's error (its kind and code).
 pub fn write_durable_io(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
     let dir = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -6283,14 +6359,50 @@ pub fn write_durable_io(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("data");
     let temporary = path.with_file_name(format!("{file}_new"));
-    let mut file = horizon_core::no_follow::create(&temporary)?;
+    write_durable_at(path, &temporary, bytes, || true).map(|_| ())
+}
+
+/// [`write_durable_io`] for a region's game, whose mark `abandoned` is, with the checks and the
+/// staging name of [`write_dat_fenced`]. None: the server's own game.
+pub fn write_durable_fenced(
+    path: &Path,
+    bytes: &[u8],
+    abandoned: Option<&std::sync::atomic::AtomicBool>,
+) -> std::io::Result<bool> {
+    let Some(abandoned) = abandoned else {
+        return write_durable_io(path, bytes).map(|()| true);
+    };
+    let ours = || !abandoned.load(std::sync::atomic::Ordering::Acquire);
+    if !ours() {
+        return Ok(false);
+    }
+    write_durable_at(path, &own_staging(path)?, bytes, ours)
+}
+
+fn write_durable_at(
+    path: &Path,
+    temporary: &Path,
+    bytes: &[u8],
+    allow_commit: impl Fn() -> bool,
+) -> std::io::Result<bool> {
+    use std::io::Write;
+    let mut file = horizon_core::no_follow::create(temporary)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    if let Err(error) = written.and_then(|()| fs::rename(&temporary, path)) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
+    let placed = written.and_then(|()| {
+        let turn = turn_at(path);
+        let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+        if !allow_commit() {
+            return Ok(false);
+        }
+        fs::rename(temporary, path).map(|()| true)
+    });
+    if !matches!(placed, Ok(true)) {
+        let _ = fs::remove_file(temporary);
+        return placed;
     }
-    sync_folder(path)
+    sync_folder(path)?;
+    Ok(true)
 }
 
 /// The folder of `path` synced, so that a rename into it is on the disk (POSIX; Windows has
@@ -6332,7 +6444,7 @@ fn encode_dat(tag: Tag) -> Result<Vec<u8>> {
 
 fn write_dat_bytes(path: &Path, bytes: &[u8], durable: bool) -> Result<()> {
     let temporary = stage_dat_bytes(path, bytes, durable)?;
-    put_in_place(path, &temporary)?;
+    put_in_place(path, &temporary, || true)?;
     if durable {
         sync_folder(path)?;
     }
@@ -6356,15 +6468,12 @@ fn stage_dat_bytes(path: &Path, bytes: &[u8], durable: bool) -> Result<PathBuf> 
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let compressed = Compression::Gzip.encode(bytes)?;
     let file = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("data.dat");
     let temporary = path.with_file_name(format!("{file}_new"));
-    // A link at `<name>_new` is replaced, never written through. The rename then replaces a
-    // link at `path` itself, as vanilla's `Util.safeReplaceFile` does.
-    horizon_core::no_follow::write(&temporary, &compressed, durable)?;
+    stage_dat_bytes_at(&temporary, bytes, durable)?;
     Ok(temporary)
 }
 
@@ -6388,6 +6497,14 @@ fn unused_corrupt_name(bad: &Path) -> Result<PathBuf> {
         })
         .find(|candidate| fs::symlink_metadata(candidate).is_err())
         .ok_or("no unused name for an unreadable file")?)
+}
+
+fn stage_dat_bytes_at(temporary: &Path, bytes: &[u8], durable: bool) -> Result<()> {
+    let compressed = Compression::Gzip.encode(bytes)?;
+    // A link at `<name>_new` is replaced, never written through. The rename then replaces a
+    // link at the file's own name, as vanilla's `Util.safeReplaceFile` does.
+    horizon_core::no_follow::write(temporary, &compressed, durable)?;
+    Ok(())
 }
 
 /// The staged `temporary` renamed to `path`, the unreadable file `bad` (`path` or its `_old`)
@@ -6421,8 +6538,14 @@ fn replace_unreadable(bad: &Path, why: &str, path: &Path, temporary: &Path) -> R
     Ok(())
 }
 
-/// The staged `temporary` renamed to `path`, the file it replaces kept as `_old`.
-fn put_in_place(path: &Path, temporary: &Path) -> Result<()> {
+/// The staged `temporary` renamed to `path`, the file it replaces kept as `_old`. False, with
+/// nothing renamed, when `allow` says no.
+fn put_in_place(path: &Path, temporary: &Path, allow: impl FnOnce() -> bool) -> Result<bool> {
+    let turn = turn_at(path);
+    let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+    if !allow() {
+        return Ok(false);
+    }
     if path.exists() {
         let file = path
             .file_name()
@@ -6439,10 +6562,10 @@ fn put_in_place(path: &Path, temporary: &Path) -> Result<()> {
             let _ = fs::rename(&old, path);
             return Err(e.into());
         }
-        return Ok(());
+        return Ok(true);
     }
     fs::rename(temporary, path)?;
-    Ok(())
+    Ok(true)
 }
 mod saved_data;
 use saved_data::{read_saved_data, saved_data_path, write_saved_data, write_saved_data_checked};
@@ -8243,6 +8366,8 @@ fn decode_lod_surfaces_with(
             spans: crate::lod::Spans::new(),
         }));
     let mut water = [None; 256];
+    // The height of each column's snow layer, if it has one over its top block.
+    let mut snow = [None; 256];
     let light = lod_light_layers(&sections, layout, sky_light);
     let mut states = BTreeMap::new();
     let mut indices = [0u16; 4096];
@@ -8251,11 +8376,13 @@ fn decode_lod_surfaces_with(
             let Tag::List(palette) = blocks.get("palette")? else {
                 return None;
             };
+            let mut layers = Vec::with_capacity(palette.len());
             // Resolve each state once per palette, rather than parsing NBT for every block.
             let palette: Vec<_> = palette
                 .iter()
                 .map(|entry| {
                     let descriptor = BlockState::from_nbt(entry).ok()?;
+                    layers.push(descriptor.name == "minecraft:snow");
                     let state = *states.entry(descriptor.clone()).or_insert_with(|| {
                         registry
                             .id(&descriptor)
@@ -8269,6 +8396,13 @@ fn decode_lod_surfaces_with(
             let length = lod_palette_indices(blocks, &mut indices, 4)?;
             if indices.iter().any(|&index| usize::from(index) >= length) {
                 return None;
+            }
+            if layers.contains(&true) {
+                for (index, &block) in indices.iter().enumerate().rev() {
+                    if layers[usize::from(block)] {
+                        snow[index % 256].get_or_insert(section_y * 16 + (index / 256) as i32);
+                    }
+                }
             }
             // The air above the ground, mostly: nothing here is far terrain.
             if !palette.iter().flatten().any(|&(_, _, kept)| kept) {
@@ -8354,8 +8488,9 @@ fn decode_lod_surfaces_with(
     // Spans are pushed top down, so the reverse puts the topmost last, as
     // `Column::from_chunk` leaves them. Water keeps the chunk's own light,
     // a level less per block, as the generator's far columns shade it.
-    for column in &mut *columns {
+    for (column, snow) in columns.iter_mut().zip(snow) {
         column.spans.reverse();
+        column.mark_snow(|y| snow == Some(y));
     }
     Some(Arc::from(columns))
 }
@@ -8703,8 +8838,11 @@ fn write_dats_durable_with(
     let mut folders: Vec<(PathBuf, Vec<usize>)> = Vec::new();
     for (i, entry) in staged.into_iter().enumerate() {
         let (path, temporary) = entry.expect("every file is staged");
-        let placed = temporary
-            .and_then(|temporary| put_in_place(&path, &temporary).map_err(|e| e.to_string()));
+        let placed = temporary.and_then(|temporary| {
+            put_in_place(&path, &temporary, || true)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
         if placed.is_ok() {
             match folders
                 .iter_mut()

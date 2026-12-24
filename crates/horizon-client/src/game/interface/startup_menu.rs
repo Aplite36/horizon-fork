@@ -76,6 +76,11 @@ fn quick_play_server(saves: &std::path::Path, address: &str, name: String) -> Pe
 }
 
 impl StartupMenu {
+    /// Forgets the keys held down, for a window that takes over from another.
+    pub fn release_keys(&mut self) {
+        self.physical_keys.clear();
+        self.modifiers = ModifiersState::empty();
+    }
     pub fn new(options: &Options, pack_error: Option<&str>) -> Result<Self> {
         let pending = if let Some(address) = &options.server {
             Some(quick_play_server(
@@ -1955,6 +1960,7 @@ mod tests {
             ui_at: None,
             title_drawn: false,
             menu: StartupMenu::default(),
+            device_recoveries: 0,
             error: None,
         }
     }

@@ -4223,23 +4223,21 @@ impl crate::block_contact::InsideWalk for PlayerInside<'_, '_, '_, '_> {
             }
             _ => {}
         }
-        // ServerPlayer.onInsideBlock: the server's pass reports it too, as the
-        // enter_block trigger is the server's to fire.
+        if !self.damage_only() {
+            match name {
+                "minecraft:cobweb" => self.m.web_inside(),
+                "minecraft:sweet_berry_bush" => self.m.sweet_berry_bush_inside(state)?,
+                "minecraft:bubble_column" => self.m.bubble_column_inside(state, p, precise)?,
+                "minecraft:nether_portal" => self
+                    .m
+                    .player
+                    .events
+                    .push(MotionEvent::InsidePortal { pos: p }),
+                _ => {}
+            }
+        }
+        // Entity invokes ServerPlayer.onInsideBlock after BlockState.entityInside.
         self.m.player.events.push(MotionEvent::EnterBlock { state });
-        if self.damage_only() {
-            return Ok(());
-        }
-        match name {
-            "minecraft:cobweb" => self.m.web_inside(),
-            "minecraft:sweet_berry_bush" => self.m.sweet_berry_bush_inside(state)?,
-            "minecraft:bubble_column" => self.m.bubble_column_inside(state, p, precise)?,
-            "minecraft:nether_portal" => self
-                .m
-                .player
-                .events
-                .push(MotionEvent::InsidePortal { pos: p }),
-            _ => {}
-        }
         Ok(())
     }
 }

@@ -332,6 +332,7 @@ impl SaveDir {
         let entity_records = self.entity_records.clone();
         let outstanding = self.outstanding.clone();
         let backend = self.backend.clone();
+        let damaged_entities = self.damaged_entities.clone();
         // Encoding a record can enter a wasm mod, which needs the guest stack.
         let thread = horizon_guest_stack::spawn("horizon-region-writer".into(), move || {
             let mut buffer: std::collections::VecDeque<Submission> =
@@ -413,6 +414,13 @@ impl SaveDir {
                                 claims.push((key, snapshot));
                             }
                         }
+                    }
+                    if kind == Folder::Entities {
+                        records.retain(|&(key, _)| {
+                            damaged_entities::keep_copy(&root, cache, &damaged_entities, key)
+                                .map_err(|error| failures.reject(folder, key, error))
+                                .is_ok()
+                        });
                     }
                     write_region_batch(
                         &root,

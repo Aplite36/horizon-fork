@@ -757,7 +757,7 @@ fn a_failed_replacement_puts_the_saved_file_back() {
     let path = root.path().join("data.dat");
     let missing = root.path().join("data.dat_new");
     fs::write(&path, b"saved").unwrap();
-    assert!(put_in_place(&path, &missing).is_err());
+    assert!(put_in_place(&path, &missing, || true).is_err());
     assert_eq!(fs::read(&path).unwrap(), b"saved");
     assert!(replace_unreadable(&path, "damaged", &path, &missing).is_err());
     assert_eq!(fs::read(&path).unwrap(), b"saved");
@@ -7212,8 +7212,8 @@ fn failed_entity_erase_stays_eligible_for_retry_until_persisted() {
     assert_eq!(backend.delete_attempts.load(Ordering::SeqCst), 2);
 }
 
-/// `try_load_entities` distinguishes a genuinely absent record (`Ok(vec![])`) from a corrupt or
-/// unreadable stored record (`Err`), keeps the corrupt record protected in `failed_entity_reads`,
+/// `try_load_entities` distinguishes a genuinely absent record (`Ok(vec![])`) from one that this
+/// version cannot read (`Err`), keeps that record protected in `failed_entity_reads`,
 /// and clears the failure mark once a subsequent read succeeds.
 #[test]
 fn try_load_entities_distinguishes_missing_from_read_failure() {
@@ -7223,30 +7223,30 @@ fn try_load_entities_distinguishes_missing_from_read_failure() {
     // Absent chunk in a separate region file returns Ok(empty).
     assert!(save.try_load_entities(32, 0).unwrap().is_empty());
 
-    // Write a corrupt entity region file for chunk (0, 0) before reading r.0.0.mca: valid
-    // location header pointing to sector 2 with invalid zlib payload.
+    // Write an entity region file for chunk (0, 0) before reading r.0.0.mca: valid
+    // location header pointing to sector 2 with a compression type this version does not know.
     let entities_dir = tmp.path().join("entities");
     std::fs::create_dir_all(&entities_dir).unwrap();
     let region_path = entities_dir.join("r.0.0.mca");
-    let mut corrupt = vec![0u8; 3 * 4096];
+    let mut unknown = vec![0u8; 3 * 4096];
     // Chunk (0, 0) at offset 2 sectors, length 1 sector.
-    corrupt[0..4].copy_from_slice(&((2u32 << 8) | 1u32).to_be_bytes());
-    // Sector 2: length 16 bytes, compression type 2 (zlib), invalid zlib payload.
+    unknown[0..4].copy_from_slice(&((2u32 << 8) | 1u32).to_be_bytes());
+    // Sector 2: length 16 bytes, compression type 127.
     let s2 = 2 * 4096;
-    corrupt[s2..s2 + 4].copy_from_slice(&16u32.to_be_bytes());
-    corrupt[s2 + 4] = 2;
-    corrupt[s2 + 5..s2 + 20].fill(0xFF);
-    std::fs::write(&region_path, &corrupt).unwrap();
+    unknown[s2..s2 + 4].copy_from_slice(&16u32.to_be_bytes());
+    unknown[s2 + 4] = 127;
+    unknown[s2 + 5..s2 + 20].fill(0xFF);
+    std::fs::write(&region_path, &unknown).unwrap();
 
     assert!(
         save.try_load_entities(0, 0).is_err(),
-        "corrupt entity record must return Err, not Ok(empty)"
+        "an entity record of unknown compression must return Err, not Ok(empty)"
     );
-    // Writing an empty list must not clobber the protected corrupt file.
+    // Writing an empty list must not clobber the protected record.
     save.save_entities(vec![((0, 0), Vec::new())]).unwrap();
-    assert_eq!(std::fs::read(&region_path).unwrap(), corrupt);
+    assert_eq!(std::fs::read(&region_path).unwrap(), unknown);
 
-    // Once the corrupt file is removed and its cached handle evicted, a fresh read succeeds
+    // Once the file is removed and its cached handle evicted, a fresh read succeeds
     // and clears `failed_entity_reads`, allowing subsequent writes to persist.
     std::fs::remove_file(&region_path).unwrap();
     save.entity_regions.lock().unwrap().regions.clear();
@@ -7328,7 +7328,7 @@ fn write_dat_fenced_aborts_before_rename_and_cleans_staged_file() {
 
     // First check passes (staging runs), second check right before rename rejects.
     let calls = std::cell::Cell::new(0usize);
-    let committed = write_dat_fenced(&path, stale, || {
+    let committed = write_dat_fenced(&path, stale, false, || {
         let n = calls.get();
         calls.set(n + 1);
         n == 0
@@ -7337,10 +7337,106 @@ fn write_dat_fenced_aborts_before_rename_and_cleans_staged_file() {
     assert!(!committed);
     assert_eq!(calls.get(), 2);
     assert_eq!(read_saved_dat(&path), Some(newer));
-    assert!(
-        !tmp.path().join("ender_dragon_fight.dat_new").exists(),
+    assert_eq!(
+        std::fs::read_dir(tmp.path()).unwrap().count(),
+        1,
         "rejected fenced commit must remove its staged temporary file"
     );
+}
+
+/// A region hangs with its player's file staged, is let go, and wakes up while the one that took over writes the same
+/// file: neither touches the other's staged file, and the file stays the newer one's.
+#[test]
+fn a_fenced_write_that_wakes_late_leaves_the_file_to_the_writer_that_took_over() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let tmp = tempfile::tempdir().unwrap();
+    let names = |suffix: &str| {
+        let mut names: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.contains(suffix))
+            .collect();
+        names.sort();
+        names
+    };
+    std::fs::write(tmp.path().join("player.dat_new-1-7"), b"cut off").unwrap();
+    let (let_go, live) = (AtomicBool::new(false), AtomicBool::new(false));
+    let write = |ext: &str, n: i8, abandoned: Option<&AtomicBool>| {
+        let path = tmp.path().join(format!("player.{ext}"));
+        if ext == "dat" {
+            let ours = || !abandoned.is_some_and(|a| a.load(Ordering::Acquire));
+            write_dat_fenced(&path, Tag::compound([("n", Tag::Byte(n))]), false, ours).unwrap()
+        } else {
+            write_durable_fenced(&path, &[n as u8], abandoned).unwrap()
+        }
+    };
+    for ext in ["dat", "json"] {
+        let_go.store(false, Ordering::Release);
+        assert!(write(ext, 0, Some(&live)));
+        // All of them wait to put their staged file in place.
+        let turn = turn_at(&tmp.path().join(format!("player.{ext}")));
+        let stalled = turn.lock().unwrap();
+        std::thread::scope(|scope| {
+            let late = scope.spawn(|| write(ext, 1, Some(&let_go)));
+            let newer = scope.spawn(|| write(ext, 2, Some(&live)));
+            let start = std::time::Instant::now();
+            while names("_new-").len() < 2 {
+                assert!(start.elapsed().as_secs() < 30, "staged: {:?}", names(""));
+                std::thread::yield_now();
+            }
+            let_go.store(true, Ordering::Release);
+            drop(stalled);
+            assert!(!late.join().unwrap(), "the late write went through");
+            assert!(newer.join().unwrap());
+        });
+    }
+    assert_eq!(
+        read_saved_dat(&tmp.path().join("player.dat")),
+        Some(Tag::compound([("n", Tag::Byte(2))]))
+    );
+    assert_eq!(std::fs::read(tmp.path().join("player.json")).unwrap(), [2]);
+    assert_eq!(names("_new"), [""; 0], "left behind");
+}
+
+/// The commit of one player's file is stuck on the disk: the files of other players are written meanwhile, by a region
+/// and by the server's own game.
+#[test]
+fn a_commit_that_is_stuck_holds_up_no_other_file() {
+    use std::sync::{atomic::AtomicBool, mpsc};
+    let tmp = tempfile::tempdir().unwrap();
+    let file = |name: &str| tmp.path().join(name);
+    let tag = || Tag::compound([("n", Tag::Byte(1))]);
+    let live = AtomicBool::new(false);
+    let (stuck, is_stuck) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let (written, all_written) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let looks = std::cell::Cell::new(0);
+            // The last look is the commit's.
+            let hang = || {
+                looks.set(looks.get() + 1);
+                if looks.get() == 2 {
+                    stuck.send(()).unwrap();
+                    let _ = released.recv();
+                }
+                true
+            };
+            write_dat_fenced(&file("stuck.dat"), tag(), false, hang).unwrap()
+        });
+        is_stuck.recv().unwrap();
+        scope.spawn(|| {
+            assert!(write_dat_fenced(&file("region.dat"), tag(), false, || true).unwrap());
+            assert!(write_durable_fenced(&file("region.json"), b"1", Some(&live)).unwrap());
+            write_dat(&file("server.dat"), tag()).unwrap();
+            write_durable(&file("server.json"), b"1").unwrap();
+            written.send(()).unwrap();
+        });
+        let others = all_written.recv_timeout(std::time::Duration::from_secs(20));
+        release.send(()).unwrap();
+        others.expect("the other files waited for the one that is stuck");
+    });
+    assert!(file("stuck.dat").exists());
 }
 
 #[test]

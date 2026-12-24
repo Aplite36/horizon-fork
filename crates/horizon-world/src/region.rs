@@ -238,6 +238,8 @@ pub struct RegionFile {
     /// (start, count). The header in the file may still point to them, so
     /// they are freed only once the new header is on the disk.
     pending_free: Vec<(usize, usize)>,
+    /// Whether two chunks of the header share a sector, as damage leaves it.
+    overlaps: bool,
     /// The slots whose `c.X.Z.mcc` goes once the new header is on the disk:
     /// written inline or cleared since the last `sync`, and any whose removal
     /// failed after a header that no longer names it was written.
@@ -658,6 +660,7 @@ impl RegionFile {
             inherited_commit: false,
             writable,
             pending_free: Vec::new(),
+            overlaps: false,
             pending_removals: Vec::new(),
         };
         region.mark_used();
@@ -684,9 +687,12 @@ impl RegionFile {
         self.used.clear();
         self.first_free = 0;
         self.force(0, 2);
+        let mut named = 2;
         for offset in self.offsets.into_iter().filter(|&o| o != 0) {
             self.force((offset >> 8) as usize, (offset & 255) as usize);
+            named += (offset & 255) as usize;
         }
+        self.overlaps = self.used.iter().filter(|&&used| used).count() < named;
         self.first_free = self
             .used
             .iter()
@@ -1063,7 +1069,13 @@ impl RegionFile {
         self.header_staged = false;
         self.durable = self.offsets;
         self.durable_timestamps = self.timestamps;
-        for (start, count) in std::mem::take(&mut self.pending_free) {
+        let old = std::mem::take(&mut self.pending_free);
+        if self.overlaps {
+            // An old sector may be another chunk's too: it stays that one's.
+            self.mark_used();
+            return;
+        }
+        for (start, count) in old {
             self.free(start, count);
         }
     }
@@ -1113,6 +1125,55 @@ impl RegionFile {
             self.offsets[i],
             self.timestamps[i],
         )
+    }
+
+    /// What the file has of a chunk that does not read: its sectors as far as
+    /// the file goes, or for an external chunk the stub's five bytes and its
+    /// `.mcc`. Empty when nothing is there, or only a stub whose `.mcc` is
+    /// gone. An error for a `.mcc` past the reader's limit, and for one beside
+    /// anything but a whole stub: damage may have changed the flag, and a write
+    /// would remove a `.mcc` that has all of the chunk.
+    pub fn stored_bytes(&mut self, chunk: ChunkPos) -> io::Result<Vec<u8>> {
+        let offset = self.offsets[slot(self.position, chunk)?];
+        if offset == 0 {
+            return Ok(Vec::new());
+        }
+        let sectors = u64::from(offset & 255).max(1);
+        self.file
+            .seek(SeekFrom::Start(u64::from(offset >> 8) * SECTOR as u64))?;
+        let mut bytes = Vec::new();
+        Read::by_ref(&mut self.file)
+            .take(sectors * SECTOR as u64)
+            .read_to_end(&mut bytes)?;
+        let external = external_path(self.path.parent().unwrap_or(Path::new(".")), chunk);
+        let flagged = bytes.get(4).is_some_and(|codec| codec & 128 != 0);
+        match fs::metadata(&external) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if flagged && bytes.iter().skip(5).all(|byte| *byte == 0) {
+                    bytes.clear();
+                }
+            }
+            Err(e) => return Err(e),
+            Ok(meta) if !meta.is_file() => {
+                return Err(invalid(format!("{} is not a file", external.display())));
+            }
+            // A stub is a length of 1 and the flag, here and in vanilla.
+            Ok(_) if !flagged || bytes[..4] != [0, 0, 0, 1] => {
+                return Err(invalid(format!(
+                    "either the record or {} has the chunk's data",
+                    external.display()
+                )));
+            }
+            Ok(_) => {
+                bytes.truncate(5);
+                let limit = MAX_COMPRESSED + 1;
+                let file = File::open(external)?;
+                if file.take(limit as u64).read_to_end(&mut bytes)? == limit {
+                    return Err(invalid("external chunk compressed limit exceeded"));
+                }
+            }
+        }
+        Ok(bytes)
     }
 
     pub fn read_nbt(&mut self, chunk: ChunkPos) -> io::Result<Option<NamedTag>> {

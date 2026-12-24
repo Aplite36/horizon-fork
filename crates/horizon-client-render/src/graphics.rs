@@ -487,7 +487,8 @@ pub enum LeafCullingMode {
     /// Like `Solid`, but a leaf with one open side draws opaque too: the
     /// exposed shell thins by a layer and the canopy looks chunkier.
     SolidAggressive,
-    /// Drops the faces two leaves share. Faces toward air, cavities, partial
+    /// Drops the faces two leaves share, and, as `Hidden` does by its own rule, those of two
+    /// mangrove roots. Faces toward air, cavities, partial
     /// models, unknown neighbours and section boundaries stay.
     Hollow,
 }
