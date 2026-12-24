@@ -37,6 +37,7 @@ fn rolled(name: &str, item: &str, modifier: Value) -> Option<(LootData, LootStac
             json!({"minecraft:diamond_sword": sword, "minecraft:diamond": {"minecraft:lore": [], "minecraft:item_name": {"translate": "d"}},
                 "minecraft:firework_rocket": {"minecraft:fireworks": {"flight_duration": 1}},
                 "minecraft:shulker_box": {"minecraft:container": []},
+                "example:worn": {"minecraft:max_damage": 100, "minecraft:damage": 50, "minecraft:custom_data": {"a": 1}},
                 "minecraft:goat_horn": {"minecraft:instrument": "minecraft:ponder_goat_horn"}}),
         ),
     ] {
@@ -89,6 +90,17 @@ fn components(components: Value) -> Value {
     json!({"type": "minecraft:set_components", "components": components})
 }
 
+/// A mod's item can have a damage and custom data of its own.
+#[test]
+fn a_function_reads_and_replaces_a_default_of_a_mods_item() {
+    let half = json!({"type": "minecraft:set_damage", "damage": 0.5});
+    let removed = components(json!({"!minecraft:custom_data": {}}));
+    let functions = json!([set_item("example:worn"), half, removed, data("{}")]);
+    let (loot, stack) = rolled("mod-defaults", "diamond", functions).unwrap();
+    assert_eq!(stack.damage, 50);
+    assert_eq!(loot.component(&stack, DATA), None);
+}
+
 #[test]
 fn a_filter_tests_every_part_of_its_item_predicate() {
     let sharp = json!({"minecraft:sharpness": 3});
@@ -106,6 +118,13 @@ fn a_filter_tests_every_part_of_its_item_predicate() {
     };
     let inner = |id: &str, a: &str, b: &str| {
         [a, b].map(|value| json!([{"id": "stick", "components": {id: value}}]))
+    };
+    let star = json!({"shape": "star", "colors": [255], "has_trail": false});
+    let rocket = |want: Value, passes: bool| {
+        let set = json!({"type": "minecraft:set_fireworks", "flight_duration": 200,
+            "explosions": [{"shape": "star", "colors": [255]}]});
+        let want = json!({"components": {"minecraft:fireworks": want}});
+        ("firework_rocket", vec![set], want, passes)
     };
     let cases = [
         (
@@ -320,6 +339,8 @@ fn a_filter_tests_every_part_of_its_item_predicate() {
             ],
             false,
         ),
+        rocket(json!({"flight_duration": 200, "explosions": [star]}), true),
+        rocket(json!({"flight_duration": 200}), false),
         // An empty stack is air and has no count.
         (
             "diamond",

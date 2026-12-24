@@ -274,6 +274,10 @@ impl<'a> Validation<'a> {
             return self.reference(Registry::Modifier, id).map(drop);
         }
         if let Some(values) = value.as_array() {
+            let tag = |modifier: &Value| modifier.as_str().is_some_and(|id| id.starts_with('#'));
+            if values.iter().any(tag) {
+                return Err("a tag stands in a list of modifiers");
+            }
             return values
                 .iter()
                 .try_for_each(|modifier| self.modifier(modifier));
@@ -592,10 +596,13 @@ mod tests {
             "modifiers",
             files.map(|(path, value)| (path.to_owned(), value)),
         );
-        let valid = |id| loot.valid_command_loot_context(&naming(id), false);
-        assert!(valid("#minecraft:four"));
-        assert!(!valid("#minecraft:tool"));
-        assert!(!valid("#minecraft:missing"));
+        let valid = |modifier: Value| {
+            loot.valid_command_loot_context(&json!({"pools": [], "modifier": modifier}), false)
+        };
+        assert!(valid(json!("#minecraft:four")));
+        assert!(!valid(json!("#minecraft:tool")));
+        assert!(!valid(json!("#minecraft:missing")));
+        assert!(!valid(json!(["#minecraft:four"])));
         assert_eq!(
             loot.faulty_table_report(),
             ["Faulty loot table minecraft:missing: a referenced loot tag is missing"]

@@ -199,6 +199,23 @@ fn a_catch_keeps_every_component_of_its_loot() {
     );
 }
 
+/// An emptied cod is no item and no caught fish, with a listener that changes nothing or without.
+#[test]
+#[ignore = "daily"]
+fn an_emptied_fish_gives_only_its_orb() {
+    let table = r#"{"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:cod",
+        "modifier": {"type": "minecraft:set_count", "count": 0}}]}]}"#;
+    let files = [(
+        "loot_table/minecraft:gameplay/fishing".to_owned(),
+        vec![table.as_bytes().to_vec()],
+    )];
+    let packs = horizon_world::loot::PackOverlay::new(&files);
+    for mode in [None, Some(0)] {
+        let (caught, orbs, fish, ..) = run_with(mode, &packs);
+        assert_eq!((caught.len(), orbs, fish), (0, 1, 0), "{mode:?}");
+    }
+}
+
 /// `FishingRodItem.use` damages the rod with `hand.asEquipmentSlot()`: a rod
 /// broken in the off hand must report slot 48, not the main hand's 47.
 #[test]

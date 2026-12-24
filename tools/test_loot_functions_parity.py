@@ -10,6 +10,7 @@ followed by a random `set_count`, so a wrong number of draws shows. Every record
 is compared whole, with no masks, and each chest must have dropped its
 `LootTable` on both sides.
 """
+import argparse
 import hashlib
 import json
 import sys
@@ -339,6 +340,16 @@ CASES = [
                                                 {'hidden_components': ['minecraft:trim', 'lore']}]),
     exact('long seeds', container_loot=[{'loot_table': 'a', 'seed': 9007199254740993},
                                         {'loot_table': 'a', 'seed': 9007199254740992}]),
+    # The fields a codec fills in, and a flight duration above 127.
+    ('exact high flight', 'firework_rocket',
+     [fn('set_fireworks', flight_duration=200), when(components={'fireworks': {'flight_duration': 200}}, **BRANCH)]),
+    ('exact star flags', 'firework_star',
+     [fn('set_firework_explosion', shape='star'),
+      when(components={'firework_explosion': {'shape': 'star', 'has_trail': False}}, **BRANCH)]),
+    ('exact star in a rocket', 'firework_rocket',
+     [fn('set_fireworks', explosions=[{'shape': 'star', 'colors': [255]}]),
+      when(components={'fireworks': {'flight_duration': 1, 'explosions': [
+          {'shape': 'star', 'colors': [255], 'fade_colors': [], 'has_twinkle': False}]}}, **BRANCH)]),
     # `PatchedDataComponentMap.fromPatch`: another item, or a saved one, drops redundant patches.
     ('stack size a new item has', 'diamond', [patch(max_stack_size=16), item('ender_pearl')]),
     ('rarity a new item has', 'diamond', [patch(rarity='rare'), item('beacon')]),
@@ -402,11 +413,14 @@ def program():
 
 
 def main():
-    if '--work-dir' not in sys.argv:
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument('--work-dir', type=Path)
+    build = parser.parse_known_args()[0].work_dir
+    if build is None:
         driver.lab.LOCAL.mkdir(exist_ok=True)
-        parent = Path(tempfile.mkdtemp(prefix='loot-functions-', dir=driver.lab.LOCAL))
-        sys.argv += ['--work-dir', str(parent / 'run')]
-    build = Path(sys.argv[sys.argv.index('--work-dir') + 1]).resolve()
+        build = Path(tempfile.mkdtemp(prefix='loot-functions-', dir=driver.lab.LOCAL)) / 'run'
+        sys.argv += ['--work-dir', str(build)]
+    build = build.resolve()
     ops = program()
     recorded = [op for op in ops if op['op'] == 'cmd' and op.get('record', True)]
     tables = loot_tables()

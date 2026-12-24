@@ -115,12 +115,11 @@ impl ItemStack {
         stack
     }
 
-    /// The component patch a loot condition's item predicate reads. The damage is
-    /// [`horizon_world::loot::LootStack`]'s own field.
+    /// The component patch a loot condition's item predicate reads.
     pub fn loot_components(&self) -> Vec<(String, Option<horizon_core::nbt::Tag>)> {
         let patch = self
             .data()
-            .and_then(|_| crate::item_data::encode_extra_components(self));
+            .and_then(|_| crate::item_data::encode_components(self));
         let Some(horizon_core::nbt::Tag::Compound(patch)) = patch else {
             return Vec::new();
         };

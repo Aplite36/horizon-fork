@@ -1,6 +1,8 @@
 //! A generated stack's components as vanilla's functions read them.
 use super::{LootData, LootStack, Tag, Value, json_tag, nbt_predicate_tag};
-use crate::item_predicate::{ItemLookup, canonical_id, double_of, int_of, tag_str};
+use crate::item_predicate::{
+    ItemLookup, canonical_id, double_of, int_of, nbt_bool, tag_str, unsigned_byte_of,
+};
 use horizon_core::nbt::Compound;
 
 const ENCHANTMENTS: &str = "minecraft:enchantments";
@@ -161,7 +163,7 @@ impl LootData {
     /// fields can't tell a 0 from no value.
     pub(super) fn set_number(&self, stack: &mut LootStack, id: &str, value: i32) {
         self.set_component(stack, id, Tag::Int(value));
-        if value != 0 && stack.patched(id).is_some() {
+        if value != 0 {
             stack.unpatch(id);
             match id {
                 "minecraft:damage" => stack.damage = value,
@@ -385,6 +387,50 @@ fn set(tag: &Tag) -> Tag {
     )
 }
 
+/// [`with`], and the fields that aren't there at their codec's default.
+fn filled<const N: usize>(tag: &Tag, fields: [(&str, fn(&Tag) -> Tag, Tag); N]) -> Tag {
+    let mut tag = tag.clone();
+    if let Tag::Compound(saved) = &mut tag {
+        for (key, decode, default) in fields {
+            let value = saved.get(&key.into()).map_or(default, decode);
+            saved.insert(key.into(), value);
+        }
+    }
+    tag
+}
+
+/// A saved `FireworkExplosion`.
+fn explosion(tag: &Tag) -> Tag {
+    let colors = |tag: &Tag| match tag {
+        Tag::IntArray(colors) => Tag::List(colors.iter().map(|c| Tag::Int(*c)).collect()),
+        _ => tag.clone(),
+    };
+    let flag = |tag: &Tag| nbt_bool(tag).map_or_else(|| tag.clone(), |b| Tag::Byte(i8::from(b)));
+    let fields: [(&str, fn(&Tag) -> Tag, Tag); 4] = [
+        ("colors", colors, Tag::List(Vec::new())),
+        ("fade_colors", colors, Tag::List(Vec::new())),
+        ("has_trail", flag, Tag::Byte(0)),
+        ("has_twinkle", flag, Tag::Byte(0)),
+    ];
+    filled(tag, fields)
+}
+
+/// A saved `Fireworks`.
+fn fireworks(tag: &Tag) -> Tag {
+    let flight = |tag: &Tag| {
+        unsigned_byte_of(tag).map_or_else(|| tag.clone(), |flight| Tag::Int(flight.into()))
+    };
+    let explosions = |tag: &Tag| match tag {
+        Tag::List(explosions) => Tag::List(explosions.iter().map(explosion).collect()),
+        _ => tag.clone(),
+    };
+    let fields: [(&str, fn(&Tag) -> Tag, Tag); 2] = [
+        ("flight_duration", flight, Tag::Int(0)),
+        ("explosions", explosions, Tag::List(Vec::new())),
+    ];
+    filled(tag, fields)
+}
+
 /// A saved `ItemStackTemplate`: a count of 1 is the default.
 fn template(tag: &Tag) -> Tag {
     let mut tag = with(tag, &[("id", named), ("components", patch)]);
@@ -430,6 +476,8 @@ fn decoded(id: &str, tag: &Tag) -> Tag {
             &[("texture", named), ("cape", named), ("elytra", named)],
         ),
         ("minecraft:use_remainder", _) => template(tag),
+        ("minecraft:firework_explosion", _) => explosion(tag),
+        ("minecraft:fireworks", _) => fireworks(tag),
         ("minecraft:tooltip_display", _) => with(tag, &[("hidden_components", set)]),
         ("minecraft:bundle_contents" | "minecraft:charged_projectiles", Tag::List(items)) => {
             Tag::List(items.iter().map(template).collect())
