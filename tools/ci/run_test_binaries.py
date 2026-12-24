@@ -16,13 +16,15 @@ binary and is printed whole when the binary ends. Binaries start largest first, 
 Every binary runs; one that fails, crashes, is killed or cannot start fails the run, and the run ends with a list of
 the failing binaries and their failed tests' names. A listing with no test binaries fails too.
 
-`--network-guard LIBRARY` (Linux verify) preloads each binary and records inet and resolver calls. Green
+Hosted `verify-test` uses `--jobs 4` and `--from-messages`. The following guards are available for standalone runs.
+
+`--network-guard LIBRARY` preloads each Linux binary and records inet and resolver calls. Green
 binaries run normally, with the same timing logs and output. Only a binary recording a violation is rerun one
 test at a time to name the culprits, even when they swallow the refusal. A binary still fails if isolation cannot
 reproduce its violation. Missing preload fails closed by scheduled PID. Unix sockets remain allowed.
 
-`--time-limits WARN,FAIL` (verify uses `2,5`) is the unit tier's timing guard (CONTRIBUTING.md "CI tiers"): each
-libtest binary also gets libtest's `-Z unstable-options --report-time --logfile FILE`. libtest then adds each test's time to
+`--time-limits WARN,FAIL` times libtest targets (for example `--time-limits 2,5`). Each libtest binary also gets
+libtest's `-Z unstable-options --report-time --logfile FILE`. libtest then adds each test's time to
 its result line and writes one record per test (`ok a::b <0.012s>`) to FILE, from its own thread, apart from the
 output that tests and their child processes interleave on stdout; the same tests run and fail the same way. Those
 flags need RUSTC_BOOTSTRAP=1, set in the test processes only (never for the build), so a test's own child processes
@@ -32,15 +34,13 @@ A test over FAIL seconds is rerun once, alone after all binary workers finish, w
 Only a second time over FAIL fails the timing guard; a failed or unmeasurable rerun also fails closed. Both times
 are printed. One over WARN only warns. The time is libtest's elapsed (wall) time with `--jobs` binaries and each binary's test threads running at
 once, not an isolated measurement, so FAIL keeps a margin over the 2 s target. A `harness = false` target runs its
-own main with the caller's arguments and is untimed. The documentation examples and the Python steps of
-`verify` are not under the guard. The run ends with the slowest five tests and the summed test seconds.
+own main with the caller's arguments and is untimed. The run ends with the slowest five tests and the summed test seconds.
 (libtest's own `--ensure-time` was the alternative: it fails a slow test inside
 the binary with libtest's words, not the instruction, and needs a threshold variable per kind of test target.)
 
-`--no-data-skips` (verify) fails the run when a test that ran prints the `skipped: no vanilla data; test=NAME` line of
+`--no-data-skips` fails the run when a test that ran prints the `skipped: no vanilla data; test=NAME` line of
 the shared helper (`crates/horizon-client/src/test_fixtures.rs`, `report_missing`): such a test returns early and is
-counted as passed, though verify has no prepared resources. Every one is listed with its package and the fix. The
-daily run has the data, so those tests print nothing there and do not pass the flag.
+counted as passed by libtest. Every missing-data skip is listed with its package and the fix.
 """
 import argparse
 import json

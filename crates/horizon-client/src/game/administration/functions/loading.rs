@@ -4,7 +4,7 @@ use horizon_client::{
     crafting::mod_recipes::{SkippedRecipes, check_file},
     items::Items,
 };
-use horizon_items::recipe_sources::{collect_sources, qualified};
+use horizon_items::recipe_sources::collect_sources;
 use horizon_world::{conditions::LoadConditions, loot::PackOverlay, pack_filter::PackFilter};
 use mod_api::__private::reload::ReloadStageError;
 use std::collections::BTreeMap;
@@ -43,9 +43,17 @@ impl PackStack {
             root,
         };
         let mut refused = BTreeMap::new();
+        let mut warnings = Default::default();
         loop {
             let (registries, mut slot_errors) = game.check_slot_sources(store);
-            match registry_graph::check(&packs, registries, conditions, &mod_data, &refused) {
+            match registry_graph::check(
+                &packs,
+                registries,
+                conditions,
+                &mod_data,
+                &refused,
+                &mut warnings,
+            ) {
                 Ok((tags, skipped)) => {
                     // What the mods' files break is gone with them: only the rest is at fault.
                     if !skipped.is_empty() {
@@ -53,7 +61,8 @@ impl PackStack {
                         slot_errors = game.check_slot_sources(store).1;
                     }
                     let known = refused.len();
-                    let mods = (slot_errors.iter()).filter(|(id, _)| skipped.slot_sources.contains(id));
+                    let mods =
+                        (slot_errors.iter()).filter(|(id, _)| skipped.slot_sources.contains(id));
                     refused.extend(mods.cloned());
                     if refused.len() > known {
                         continue;
@@ -69,6 +78,10 @@ impl PackStack {
                 }
             }
             break;
+        }
+
+        for line in registry_graph::warning_lines(&warnings) {
+            log::warn!("{line}");
         }
 
         // Validate selected recipe files alongside registry binding, without
@@ -97,24 +110,45 @@ impl PackStack {
         let content = packs.len() - 1;
         packs.extend(above);
         let DataStore {
-            files, suppliers, ..
+            files,
+            mut suppliers,
+            ..
         } = DataStore::load(&packs);
         let mut files: Vec<_> = files.into_iter().collect();
-        let from_mod = |id: &str| {
-            let supplier = suppliers.get(&format!("recipe/{id}"));
-            supplier.and_then(|places| places.last()) == Some(&content)
-        };
-        let overlay = PackOverlay {
-            files: &files,
-            hidden,
-            conditions,
-        };
-        let source = self.content.source();
-        let skipped = match SkippedRecipes::find(root, &overlay, items, source, from_mod) {
-            Ok(skipped) => self.skipped_recipes.get_or_init(|| skipped),
-            Err(error) => return vec![error.to_string()],
-        };
-        files.retain_mut(|(key, versions)| skipped.retain(key, versions));
+        let mut skipped = SkippedRecipes::default();
+        loop {
+            let winner = |id: &str| suppliers.get(&format!("recipe/{id}"))?.last().copied();
+            let from_mod = |id: &str| {
+                winner(id).is_some_and(|at| at == content || packs[at].registering_mod().is_some())
+            };
+            let overlay = PackOverlay {
+                files: &files,
+                hidden,
+                conditions,
+            };
+            let owner = |id: &str, path: &str| {
+                let registered = winner(id).and_then(|at| packs[at].registering_mod());
+                registered
+                    .or_else(|| self.content.source().owner_of(path))
+                    .map(str::to_owned)
+            };
+            let pass = match SkippedRecipes::find(root, &overlay, items, owner, from_mod) {
+                Ok(pass) => pass,
+                Err(error) => return vec![error.to_string()],
+            };
+            if pass.is_empty() {
+                break;
+            }
+            // The next exposed version may itself belong to a different mod.
+            files.retain_mut(|(key, versions)| {
+                if pass.contains(key) {
+                    suppliers.get_mut(key).unwrap().pop();
+                }
+                pass.retain(key, versions)
+            });
+            skipped.record(pass);
+        }
+        self.skipped_recipes.get_or_init(|| skipped);
         let overlay = PackOverlay {
             files: &files,
             hidden,
@@ -125,11 +159,6 @@ impl PackStack {
             Ok(files) => errors.extend(
                 files
                     .iter()
-                    // The mods' recipes that were not skipped just passed.
-                    .filter(|(name, _)| {
-                        let id = qualified(name);
-                        !from_mod(&id) || skipped.contains(&format!("recipe/{id}"))
-                    })
                     .filter_map(|(name, file)| check_file(name, file, items).err()),
             ),
             Err(error) => errors.push(error.to_string()),

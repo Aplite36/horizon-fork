@@ -707,7 +707,7 @@ impl GameLevel<'_> {
     /// An item `atLowerCornerWithOffset(pos, 0.5, 1.01, 0.5).offsetRandomXZ(random,
     /// 0.7)` with the default pickup delay (`ComposterBlock.extractProduce`).
     pub(super) fn pop_above(&mut self, pos: BlockPos, item: std::sync::Arc<str>) {
-        let at = removal::jukebox_pop_position(&mut self.world.random, pos);
+        let at = removal::pop_above_position(&mut self.world.random, pos);
         self.spill.spawns.push(Spawn {
             mint_at: None,
             random: None,
@@ -1123,7 +1123,9 @@ impl GameLevel<'_> {
                             self.jukebox_stopped(pos, old);
                             neighbour_updates += 1;
                         }
-                        let at = removal::jukebox_pop_position(&mut self.world.random, pos);
+                        let playlist = self.behaviours.jukebox_is_in_playlist_mode(&*self, pos);
+                        let at =
+                            removal::jukebox_pop_position(&mut self.world.random, pos, playlist);
                         self.spill.spawns.push(Spawn {
                             mint_at: None,
                             random: None,

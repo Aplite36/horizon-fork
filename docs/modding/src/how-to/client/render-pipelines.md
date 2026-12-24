@@ -82,7 +82,7 @@ rejects the shader. The game never panics over a pipeline's shader.
 ## 3. Resolve and draw
 
 ```rust,ignore
-fn client_setup(&self, host: &dyn ClientHost, _event: &mut ClientSetupEvent<'_>) {
+fn client_setup(&self, host: &mut dyn ClientHost, _event: &mut ClientSetupEvent) {
     let id = Identifier::parse("example:glow").unwrap();
     *self.glow.lock().unwrap() = host.render_assets().render_pipeline(&id).ok();
 }

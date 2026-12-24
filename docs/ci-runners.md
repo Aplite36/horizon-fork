@@ -86,13 +86,14 @@ per part, side by side, each on a size that fits it:
 | `verify (mod API)` (`verify-mod-api`), when `verify-scope` says the change can reach the mod API: the comparison and the surface report run on pull requests only; elsewhere it builds the generator to warm its disk | 4 vCPU: the generator and the comparison use one core; only its compiles use more (8 vCPU ran at ~13%) | yes |
 | `verify (Windows Wasm cache)` (`verify-windows-wasm-cache`), also runs chunk-store tests; on pull requests changing `crates/horizon-mod-wasm/`, `crates/horizon-chunk-store/`, workspace Cargo configuration, the Rust toolchain pin, the workflow, or the selector | Blacksmith's `blacksmith-8vcpu-windows-2025`, x64 MSVC | no |
 | `verify (Linux ARM64 check)` (`verify-linux-arm64`), when `verify-scope` finds a Rust change: a cross `cargo check` for `aarch64-unknown-linux-gnu` of the engine crates (SIMD, core, threads, world, chunk store), with the C cross compiler mimalloc needs | 4 vCPU, x64 cross-checking | no |
+| `verify (Android ARM64 check)` (`verify-android`): a cross `cargo check` for `aarch64-linux-android` of `horizon-threads`, `horizon-system`, `horizon-client-input`, `horizon-client-render` and `horizon-client`, with the Android NDK and default features disabled. Runs on try runs and pull requests touching those crates, the shared client library, workspace build configuration or vendored dependencies. Main runs the same check in the separate `Android ARM64` workflow, outside the desktop release gate | GitHub's `ubuntu-24.04`, x64 cross-checking | no |
 
 Only `verify` is required, and it waits for all the parts. `SELF_HOSTED_CI=all` sends the Linux parts to our checks
 runners. The Windows part runs the `horizon-mod-wasm` `module_cache` tests and the `horizon-chunk-store` tests on a
 fresh Blacksmith runner; main's pushes save the Rust cache pull requests read. The chunk-store step runs its non-ignored tests, the `power_cut_windows` checker
 tests included, with `CARGO_PROFILE_TEST_OPT_LEVEL=2` so the crash and fault campaigns fit the job's budget. `verify`
 accepts a skipped part when `verify-scope` answers exactly `false`
-or the event excludes that part. A failed or cancelled `verify-scope` fails `verify`. The Linux build parts end with a
+or the event excludes that part. A failed or cancelled `verify-scope` fails `verify`. The pooled Linux build parts end with a
 `load probe:` line (`tools/ci/load_probe.sh`: cores, load, CPU and memory use, seconds) for choosing runner sizes; its
 `peak` is the job's cgroup peak, file cache included, so it reads higher than the memory the processes held.
 

@@ -2625,6 +2625,8 @@ pub struct Renderer {
     pack_metadata: Option<native_pack::Metadata>,
     /// What `external` does in the renderer's place, kept from its install on (`replace_executor`).
     executor: Option<external::Capabilities>,
+    /// How often the running shader pack was installed or dropped (`pack_loads`).
+    pack_loads: u32,
     /// The motion guide of a pack with `[motion]` (`Capabilities::motion`), made on its first frame.
     motion_guide: Option<motion_guide::MotionGuide>,
     /// Time the shader pack's passes on the GPU (F3, or a capture made with `--gpu`).
@@ -6204,6 +6206,7 @@ impl Renderer {
             native_pack_loader: native_pack_async::NativePackLoader::default(),
             pack_metadata: None,
             executor: None,
+            pack_loads: 0,
             motion_guide: None,
             pass_timing: false,
             pass_detail: false,

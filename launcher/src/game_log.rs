@@ -390,10 +390,74 @@ pub struct Shared {
     pub token: String,
 }
 
+/// How long a DNS lookup may take before sharing or deleting fails instead of waiting forever.
+const DNS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+struct Lookup {
+    netloc: String,
+    reply: std::sync::mpsc::Sender<std::io::Result<Vec<std::net::SocketAddr>>>,
+}
+
+/// Resolves on one background thread, so a stalled lookup cannot hold a request past
+/// [`DNS_TIMEOUT`] and repeated attempts wait on the same worker instead of piling up threads.
+fn lookup(netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    use std::net::ToSocketAddrs;
+    use std::sync::mpsc::Sender;
+    use std::sync::OnceLock;
+    static WORKER: OnceLock<Sender<Lookup>> = OnceLock::new();
+    let worker = WORKER.get_or_init(|| {
+        let (send, receive) = std::sync::mpsc::channel::<Lookup>();
+        std::thread::Builder::new()
+            .name("mclo-dns".into())
+            .spawn(move || {
+                while let Ok(Lookup { netloc, reply }) = receive.recv() {
+                    let found = netloc
+                        .to_socket_addrs()
+                        .map(|addresses| addresses.collect::<Vec<_>>());
+                    let _ = reply.send(found);
+                }
+            })
+            .expect("DNS worker thread");
+        send
+    });
+    let (reply, answer) = std::sync::mpsc::channel();
+    worker
+        .send(Lookup {
+            netloc: netloc.to_owned(),
+            reply,
+        })
+        .map_err(|_| std::io::Error::other("DNS worker is gone"))?;
+    answer
+        .recv_timeout(DNS_TIMEOUT)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "DNS lookup timed out"))?
+}
+
+/// The agent for mclo.gs: the launcher's user agent, the player's proxy, and timeouts, so a host
+/// that stops answering cannot leave the window on "Sharing…".
+fn agent(url: &str) -> Result<ureq::Agent, String> {
+    let mut builder = ureq::AgentBuilder::new()
+        .user_agent(&format!("horizon-launcher/{}", crate::backend::VERSION))
+        .resolver(lookup)
+        .redirects(0)
+        .timeout_connect(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(60));
+    // A configured but unusable proxy must never turn a private upload into a direct request.
+    if let Some(spec) = crate::proxy::spec_for(url) {
+        if let Some(reason) = crate::proxy::refuse(&spec) {
+            return Err(reason);
+        }
+        let proxy = horizon_port_pack::net::parse(&spec).expect("validated proxy");
+        builder = builder.proxy(proxy);
+    }
+    Ok(crate::proxy::tls_config(builder).build())
+}
+
 /// Uploads `text` (already [`private`]) and returns its link.
 pub fn share(text: &str) -> Result<Shared, String> {
     let body = serde_json::json!({ "content": fit(text), "source": "Horizon launcher" });
-    let answer: serde_json::Value = ureq::post(&format!("{}/log", api()))
+    let url = format!("{}/log", api());
+    let answer: serde_json::Value = agent(&url)?
+        .post(&url)
         .send_json(body)
         .map_err(|e| format!("mclo.gs didn't take the log: {e}"))?
         .into_json()
@@ -415,10 +479,15 @@ pub fn share(text: &str) -> Result<Shared, String> {
 
 /// Deletes a log shared from here.
 pub fn unshare(shared: &Shared) -> Result<(), String> {
-    ureq::delete(&format!("{}/log/{}", api(), shared.id))
+    let url = format!("{}/log/{}", api(), shared.id);
+    let response = agent(&url)?
+        .delete(&url)
         .set("Authorization", &format!("Bearer {}", shared.token))
         .call()
         .map_err(|e| format!("mclo.gs didn't delete it: {e}"))?;
+    if !(200..300).contains(&response.status()) {
+        return Err(crate::i18n::tr("The log service did not confirm deletion.").into());
+    }
     Ok(())
 }
 

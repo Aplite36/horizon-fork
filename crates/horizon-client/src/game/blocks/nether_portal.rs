@@ -190,16 +190,14 @@ pub(super) fn is_arrow(p: &horizon_client::projectiles::Projectile) -> bool {
     )
 }
 /// The projectiles besides arrows that a portal sends on: the thrown items
-/// and fireballs a chunk saves. A pearl has its own rules (it keeps its owner's
-/// dimension) and a wind charge is not saved, so both stay.
+/// and fireballs a chunk saves. A pearl then takes its owner to the level it
+/// lands in (`pearl_takes_owner`). A wind charge is not saved, so it stays.
 pub(super) fn is_portal_projectile(p: &horizon_client::projectiles::Projectile) -> bool {
     use horizon_client::projectiles::ProjectileKind;
     !is_arrow(p)
         && !matches!(
             p.kind,
-            ProjectileKind::EnderPearl
-                | ProjectileKind::WindCharge
-                | ProjectileKind::BreezeWindCharge
+            ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge
         )
         && horizon_client::entity_nbt::saved_with_chunk(p)
 }
@@ -640,6 +638,36 @@ impl Game<'_> {
                 plan.dim,
                 super::server_travel::TravelCause::of_plan(plan),
             )
+    }
+    /// `ThrownEnderpearl.canTeleport`: out of the End into the Overworld a
+    /// pearl goes only once its owner, a player on the server, saw the credits.
+    fn pearl_may_leave_the_end(&self, id: u32, plan: &Plan) -> bool {
+        if self.dim != Dim::End || plan.dim != Dim::Overworld {
+            return true;
+        }
+        let owner = self
+            .creatures
+            .projectiles
+            .iter()
+            .find(|p| {
+                p.id == id && p.kind == horizon_client::projectiles::ProjectileKind::EnderPearl
+            })
+            .and_then(|p| p.owner_uuid);
+        let Some((owner, host)) = owner.zip(self.lan.as_ref()) else {
+            return true;
+        };
+        let owner = horizon_client::lan::playerdata::ints_uuid(owner);
+        host.hub
+            .guests
+            .iter()
+            .find(|g| g.uuid == owner)
+            .map(|g| g.seen_credits)
+            .or_else(|| {
+                host.hub
+                    .roster_other_place(None, Some(owner))
+                    .map(|(_, _, place)| place.seen_credits)
+            })
+            .unwrap_or(true)
     }
     /// The plan of an item or mob going through the portal block at `entry`:
     /// an End portal's fixed destination, else the Nether portal's.
@@ -1943,7 +1971,7 @@ impl Game<'_> {
         if let Some((at, width, height)) = self.lone_traveller_box(id) {
             let living = self.armor_stands.iter().any(|stand| stand.id == id);
             let plan = self.entity_plan(entry, at, width, height, living);
-            if !self.may_travel_through(id, &plan) {
+            if !self.pearl_may_leave_the_end(id, &plan) || !self.may_travel_through(id, &plan) {
                 return;
             }
             travellers = self.portal_travellers(id);
@@ -2322,6 +2350,10 @@ impl Game<'_> {
             if let Some(uuid) = horizon_client::entity_nbt::uuid(&tag) {
                 self.spectators_landed(uuid, at, yaw);
             }
+            // `ThrownEnderpearl.teleport`: placePortalTicket where it came out.
+            if horizon_client::entity_nbt::kind(&tag).as_deref() == Some("minecraft:ender_pearl") {
+                self.place_portal_ticket(Self::chunk_of(at));
+            }
             // ServerLevel.addDuringTeleport: a fresh add, not loaded from disk.
             if let Some(TransferredArrivalState::VehicleTree(state)) = transferred {
                 let key = Self::chunk_of(at);
@@ -2684,9 +2716,7 @@ impl Game<'_> {
         let Some((save, round)) = self.portals.saving else {
             return false;
         };
-        if !self.regions_have_saved(round)
-            || !self.level_saves().all(|save| save.settled())
-        {
+        if !self.regions_have_saved(round) || !self.level_saves().all(|save| save.settled()) {
             return false;
         }
         self.portals.saving = None;
@@ -3017,6 +3047,61 @@ mod tests {
                 game.options.dedicated = Some(Vec::new());
                 test(game, &spare, &heard);
             });
+        });
+    }
+
+    /// #11318: a pearl goes through a portal as the other thrown items do, and
+    /// `ThrownEnderpearl.canTeleport` keeps it in the End until its owner saw the credits.
+    #[test]
+    #[ignore = "daily"]
+    fn a_pearl_leaves_through_portals_but_not_the_end_before_its_owners_credits() {
+        use horizon_client::projectiles::{Projectile, ProjectileKind};
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.build_registries();
+            game.set_allow_commands(true);
+            let entry = BlockPos::new(8, 64, 8);
+            let throw = |game: &mut Game<'_>, id| {
+                let at = Vec3::new(8.5, 64.5, 8.5);
+                let mut pearl = Projectile::new(ProjectileKind::EnderPearl, at, None);
+                pearl.id = id;
+                pearl.owner_uuid = Some(horizon_client::lan::playerdata::uuid_ints(12));
+                game.creatures.projectiles.push(pearl);
+                game.send_through_portal(id, entry);
+                game.creatures.projectiles.iter().all(|p| p.id != id)
+            };
+            let chunk = || std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0));
+            game.world.chunks.insert((0, 0), chunk());
+            assert!(throw(game, 501), "the pearl stays at a Nether portal");
+            assert_eq!(game.portals.arrivals[0].plan.dim, Dim::Nether);
+
+            game.enter_level(Dim::End).unwrap();
+            game.world.chunks.insert((0, 0), chunk());
+            game.block_ticks
+                .add_empty_chunk(horizon_core::position::ChunkPos::new(0, 0))
+                .unwrap();
+            assert!(game.run_command("execute in the_end run setblock 8 64 8 end_portal"));
+            for (id, seen_credits) in [(502, false), (503, true)] {
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(12, |g| g.seen_credits = seen_credits);
+                assert_eq!(throw(game, id), seen_credits, "credits {seen_credits}");
+            }
+            assert_eq!(
+                game.portals.arrivals.last().unwrap().plan.dim,
+                Dim::Overworld
+            );
+            // The owner can be playing in another region when the pearl reaches the portal.
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            hub.update_guest(12, |g| g.seen_credits = false);
+            hub.publish_roster();
+            let index = hub.guests.iter().position(|g| g.conn == 12).unwrap();
+            hub.guests.remove(index);
+            assert!(
+                !throw(game, 504),
+                "the owner in another region has not seen the credits"
+            );
         });
     }
 
@@ -3711,7 +3796,7 @@ mod tests {
             game.dropped.clear();
             game.falling.clear();
             let at = Vec3::new(0.5, 61.6, 0.5);
-            game.falling.push(crate::game::FallingBlock {
+            game.falling.push(Box::new(crate::game::FallingBlock {
                 on_ground: false,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0; 2],
@@ -3733,7 +3818,7 @@ mod tests {
                 saved: None,
                 support: Default::default(),
                 size_answer: None,
-            });
+            }));
             game.tick_one_falling(0, &[]).unwrap();
             assert!(game.falling.is_empty());
             assert_eq!(game.portals.arrivals.len(), 1);
@@ -3761,7 +3846,7 @@ mod tests {
             game.dropped.clear();
             game.falling.clear();
             let at = Vec3::new(0.5, 62.6, 0.5);
-            game.falling.push(crate::game::FallingBlock {
+            game.falling.push(Box::new(crate::game::FallingBlock {
                 on_ground: false,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0; 2],
@@ -3783,7 +3868,7 @@ mod tests {
                 saved: None,
                 support: Default::default(),
                 size_answer: None,
-            });
+            }));
             game.tick_one_falling(0, &[]).unwrap();
             assert!(game.falling.is_empty());
             assert_eq!(game.portals.arrivals.len(), 1);

@@ -517,7 +517,7 @@
    "status": "next",
    "area": "servers",
    "plain": "Smoother hosting: a real Windows service, a backup before every update, backups that keep the world and each player's state, and a changed view distance or message without a restart.",
-   "dev": "Left: a Windows service wrapper instead of the logon scheduled task; backups that keep world and player state (#1808, a contributor's draft, in review). Done: an update always backs up the world first, and `config set` changes the view distance, the simulation distance and the message of the day on a running server. docs/hosting.md, docs/server.md.",
+   "dev": "A Windows service wrapper would replace the logon scheduled task. The draft to keep world and player state in backups closed without merging (#1808). An update always backs up the world first, and `config set` changes the view distance, the simulation distance and the message of the day on a running server. docs/hosting.md, docs/server.md.",
    "links": [
     "#1808",
     "docs/hosting.md"
@@ -585,7 +585,7 @@
    "status": "next",
    "area": "rendering",
    "plain": "Shader packs were removed and are being rebuilt from scratch. They come back, off by default, once the best-known packs draw properly.",
-   "dev": "A clean-room rewrite in `horizon-shaderpack`, from the packs' public format documentation only: reading packs, the preprocessor and `.properties` files are merged (#1584, #1585, #1586); translating programs to WGSL through naga, buffers, uniforms and the terrain, entity, sky, weather and hand stages are in review (#1698 to #1801).",
+   "dev": "A clean-room rewrite in `horizon-shaderpack`, from the packs' public format documentation only. Pack reading, preprocessing and `.properties` support have merged (#1584, #1585, #1586). Merged rendering stages include terrain (#1698), entities and block entities (#1771), rain and snow (#1786), and hands (#1801).",
    "links": [
     "#1561",
     "#1584",

@@ -119,7 +119,7 @@ impl dyn Registrar + '_ {
             key.name,
             item,
             false,
-            ItemProviderOf::of(Arc::new(provider)),
+            ItemProviderOf::of(Arc::new(provider)).crossing(key.crossing.as_ref()),
         );
     }
     /// `item_capability`, asked ahead of the game's own provider.
@@ -129,7 +129,12 @@ impl dyn Registrar + '_ {
         item: &str,
         provider: impl Fn(&mut dyn ServerHost, &ItemPlace) -> Option<Box<T>> + Send + Sync + 'static,
     ) {
-        self.provide_item_capability(key.name, item, true, ItemProviderOf::of(Arc::new(provider)));
+        self.provide_item_capability(
+            key.name,
+            item,
+            true,
+            ItemProviderOf::of(Arc::new(provider)).crossing(key.crossing.as_ref()),
+        );
     }
 }
 

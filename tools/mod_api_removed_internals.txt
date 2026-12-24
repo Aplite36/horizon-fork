@@ -919,3 +919,12 @@ horizon_client_render::gfx::Renderer::cloud_buffer  #27879
 horizon_client_render::gfx::Renderer::cloud_capacity  #27879
 horizon_client_render::gfx::Renderer::cloud_index_buffer  #27879
 horizon_client_render::gfx::Renderer::cloud_index_capacity  #27879
+# A command's late answer remembers who asked in one place (`Asker`).
+horizon_client::game::commands::extra::Game<'_>::deliver_perf_lines  #28217
+horizon_client::game::commands::extra::PerfRecording::console  #28217
+horizon_client::game::commands::extra::PerfRecording::rcon  #28217
+horizon_client::game::commands::extra::PerfRecording::source  #28217
+horizon_client::game::commands::extra::PerfStart::console  #28217
+horizon_client::game::commands::extra::PerfStart::rcon  #28217
+horizon_client::game::commands::extra::PerfStart::source  #28217
+horizon_client::game::commands::extra::ProfileFetch::source  #28217

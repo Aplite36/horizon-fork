@@ -62,7 +62,10 @@ impl Game<'_> {
             return self.edit_cart_slots(id, |slots| edit(slots, position));
         }
         if let Some(super::BlockEntity::Chest(open)) = self.world.block_entities.get_mut(&key) {
-            return Some(edit(open, position));
+            let result = edit(open, position);
+            // The boat takes the menu's copy at once, so a save has it.
+            self.store_cart_items(key);
+            return Some(result);
         }
         let i = self.boats.iter().position(|b| b.id == id)?;
         Some(self.boats.update(i, |b| edit(&mut b.items, position)))
@@ -2080,9 +2083,10 @@ pub(super) mod tests {
                 assert!(slots[0].is_none());
                 slots[0] = Some(ItemStack::new("minecraft:sand", 7));
             });
+            // The boat has it at once, not only when the menu closes.
             assert_eq!(
                 game.boats[0].items[0],
-                Some(ItemStack::new("minecraft:stone", 4))
+                Some(ItemStack::new("minecraft:sand", 7))
             );
             assert_eq!(
                 game.edit_entity_slots(600, |slots, _| slots[0].clone()),
@@ -2161,15 +2165,11 @@ pub(super) mod tests {
                 }),
                 Some(27)
             );
-            assert_eq!(
-                game.carts[0].items[0],
-                Some(ItemStack::new("minecraft:stone", 4))
-            );
             let Some(BlockEntity::Chest(open)) = game.world.block_entities.get(&key) else {
                 panic!("missing live menu");
             };
             assert_eq!(open[0], Some(ItemStack::new("minecraft:sand", 7)));
-            game.store_cart_items(key);
+            // The cart has it at once, not only when the menu closes.
             assert_eq!(
                 game.carts[0].items[0],
                 Some(ItemStack::new("minecraft:sand", 7))

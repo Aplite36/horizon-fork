@@ -617,11 +617,18 @@ impl Game<'_> {
     /// `LivingEntity.updateUsingItem` never completes one.
     pub(super) fn patched_held_use_body(&self, stack: &ItemStack) -> bool {
         let (ticks, blocks) = horizon_client::item_sync::patched_use(stack);
-        ticks.map_or(blocks, |ticks| ticks > 0)
-            && self
-                .items()
-                .get(&stack.item)
-                .is_none_or(|i| i.consumable.is_none())
+        match ticks {
+            Some(ticks) => {
+                ticks > 0
+                    && self
+                        .items()
+                        .get(&stack.item)
+                        .is_none_or(|i| i.consumable.is_none())
+            }
+            // `Item.use` asks the consumable first: `blocks_attacks` counts for a
+            // stack without one, or whose own the server took away.
+            None => blocks && self.consumable(stack).is_none(),
+        }
     }
 
     /// The rest of Minecraft.startUseItem once the main hand's target passed:
@@ -866,7 +873,7 @@ impl Game<'_> {
         if let Some(consumable) = self.consumable(&stack) {
             self.emit_consume(&consumable, &stack, 16);
         }
-        if let Some((nutrition, saturation)) = info.food
+        if let Some((nutrition, saturation)) = horizon_client::item_sync::food(&stack, info.food)
             && let Some(r) = self.remote.as_mut()
         {
             // FoodData.eat(nutrition, saturation), as finish_consuming does;

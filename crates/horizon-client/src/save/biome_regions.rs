@@ -376,6 +376,17 @@ fn adoptable_with(world: &Path, declarations: &[BiomeRegionDeclaration]) -> bool
 /// regions of mods still missing through vanilla's. The record is written only when a
 /// choice changed it; one that does not read is refused and left as it is.
 pub fn choose(world: &Path, vanilla_for_missing: bool, adopt_installed: bool) -> Result<()> {
+    let lock = super::SessionLock::acquire(world)?;
+    choose_locked(world, &lock, vanilla_for_missing, adopt_installed)
+}
+
+/// [`choose`] in a world this process has locked already.
+pub fn choose_locked(
+    world: &Path,
+    _lock: &super::SessionLock,
+    vanilla_for_missing: bool,
+    adopt_installed: bool,
+) -> Result<()> {
     choose_with(
         world,
         &installed(),
@@ -392,7 +403,6 @@ fn choose_with(
     vanilla_for_missing: bool,
     adopt_installed: bool,
 ) -> Result<()> {
-    let _lock = super::SessionLock::acquire(world)?;
     super::require_no_conversion_journal(world)?;
     let saved = BiomeRegions::read(world)?.unwrap_or_default();
     let mut chosen = if adopt_installed {

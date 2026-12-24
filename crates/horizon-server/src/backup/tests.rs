@@ -123,6 +123,74 @@ fn a_backup_collision_preserves_finished_and_partial_files() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_backup_refuses_a_read_error_without_replacing_a_good_archive() {
+    let dir = std::env::temp_dir().join(format!(
+        "horizon-server-backup-read-error-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let config = Config::default();
+    let ops = dir.join("ops.json");
+    std::fs::write(&ops, b"[]").unwrap();
+
+    // Missing optional lists are fine; an existing readable list must be archived.
+    let good = create(&dir, &config, "good.zip").unwrap();
+    let original = std::fs::read(&good).unwrap();
+    let mut zip = ZipArchive::new(File::open(&good).unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    zip.by_name("ops.json")
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    assert_eq!(bytes, b"[]");
+    assert!(zip.by_name("whitelist.json").is_err());
+    drop(zip);
+
+    // A directory in place of a list is a deterministic read error, even as root.
+    std::fs::remove_file(&ops).unwrap();
+    std::fs::create_dir(&ops).unwrap();
+    let error = create(&dir, &config, "broken.zip").unwrap_err();
+    assert!(error.contains(&ops.display().to_string()), "{error}");
+    assert!(!dir.join(DIR).join("broken.zip").exists());
+    assert!(!dir.join(DIR).join("broken.zip.part").exists());
+    assert_eq!(std::fs::read(&good).unwrap(), original);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backup_distinguishes_a_missing_list_from_a_dangling_link() {
+    let dir = std::env::temp_dir().join(format!(
+        "horizon-server-backup-dangling-list-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let config = Config::default();
+    let ops = dir.join("ops.json");
+    let target = dir.join("linked-list.json");
+    std::os::unix::fs::symlink(&target, &ops).unwrap();
+    let error = create(&dir, &config, "dangling.zip").unwrap_err();
+    assert!(error.contains(&ops.display().to_string()), "{error}");
+    assert!(!dir.join(DIR).join("dangling.zip").exists());
+    assert!(!dir.join(DIR).join("dangling.zip.part").exists());
+
+    // A readable linked list, as before, is included under the settings file's name.
+    std::fs::write(&target, b"[]").unwrap();
+    let path = create(&dir, &config, "linked.zip").unwrap();
+    let mut zip = ZipArchive::new(File::open(path).unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    zip.by_name("ops.json")
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    assert_eq!(bytes, b"[]");
+    drop(zip);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn backup_output_cannot_alias_the_world() {

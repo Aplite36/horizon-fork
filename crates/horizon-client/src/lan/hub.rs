@@ -1691,6 +1691,7 @@ impl Hub {
                 health: g.health,
                 game_mode: g.game_mode,
                 won_game: g.won_game,
+                seen_credits: g.seen_credits,
             }),
         });
     }
@@ -2099,15 +2100,29 @@ impl Hub {
     /// `DedicatedServer.sendLowDiskSpaceWarning`: the players with
     /// `PermissionLevel.ADMINS` (3) or more get `ClientboundLowDiskSpaceWarningPacket`.
     pub fn send_low_disk_space_warning(&self) {
-        let body =
-            super::Body::shared(C::LowDiskSpaceWarning(horizon_protocol::packets::Empty).encode());
-        for g in self
-            .guests
+        self.send_to_players(
+            &C::LowDiskSpaceWarning(horizon_protocol::packets::Empty),
+            |_, _, permission| permission >= 3,
+        );
+    }
+    /// Sends `packet` to the placed players of the whole server that `hears` picks by connection, UUID and
+    /// permission level: this hub's own and those of the other hubs (a region holds them), as
+    /// `PlayerList.getPlayers()` is every player.
+    pub(super) fn send_to_players(&self, packet: &C, hears: impl Fn(u32, u128, u8) -> bool) {
+        let mut body = None;
+        let mut send = |sender: &super::PlayerSender| {
+            let body = body.get_or_insert_with(|| super::Body::shared(packet.encode()));
+            sender.send_many([body.clone()]);
+        };
+        self.guests
             .iter()
-            .filter(|g| g.placed && g.participates_online() && g.permission >= 3)
-        {
-            g.sender.send_many([body.clone()]);
-        }
+            .filter(|g| g.placed && g.participates_online())
+            .filter(|g| hears(g.conn, g.uuid, g.permission))
+            .for_each(|g| send(&g.sender));
+        self.roster_others_list()
+            .iter()
+            .filter(|e| hears(e.conn, e.uuid, e.permission))
+            .for_each(|e| send(&e.sender));
     }
     pub fn broadcast_except(&self, conn: u32, packet: &C) {
         let mut body = None;
@@ -2403,6 +2418,7 @@ impl Hub {
             &C::Transfer(horizon_protocol::packets::configuration::Transfer {
                 host: host.to_owned(),
                 port,
+                properties: Vec::new(),
             }),
         );
     }
@@ -3874,6 +3890,7 @@ impl Hub {
                         health: g.health,
                         game_mode: g.game_mode,
                         won_game: g.won_game,
+                        seen_credits: g.seen_credits,
                     },
                 )
             })
@@ -3908,6 +3925,12 @@ impl Hub {
             .iter()
             .filter(|g| g.participates_online())
             .map(|g| (g.uuid, g.latency.load(Ordering::Relaxed)))
+            // And of the players a region holds: no region's hub ends a server tick.
+            .chain(
+                self.roster_others_list()
+                    .iter()
+                    .map(|e| (e.uuid, e.latency.load(Ordering::Relaxed))),
+            )
             .collect();
         if !latencies.is_empty() {
             let entries = latencies

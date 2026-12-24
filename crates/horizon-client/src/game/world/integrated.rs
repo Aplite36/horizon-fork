@@ -15,7 +15,7 @@ use super::{
         LanSettings, Owner,
         sync::{SyncPreload, preload_sync_data},
     },
-    world_loading::{WorldLoader, WorldRequest},
+    world_loading::{OpenFailure, WorldLoader, WorldRequest},
 };
 use horizon_client::level_loading::{STATUS_RADIUS, Stage};
 use horizon_client::spans::startup;
@@ -633,7 +633,7 @@ enum Publish {
 
 /// What the server thread hands the window once the world is open: its end
 /// of the connection and the world's name, or why it failed.
-type Ready = std::result::Result<(Pipe, String), String>;
+type Ready = std::result::Result<(Pipe, String), OpenFailure>;
 
 /// An integrated server loading its world: the window keeps drawing its
 /// loading screen and joins once the server is ready, as vanilla's client
@@ -648,6 +648,10 @@ pub(super) struct Starting {
     /// `Minecraft.doWorldLoad`'s `newWorld`: the loading screen stays 500 ms
     /// once the level is ready.
     new_world: bool,
+    /// The load was in safe mode.
+    safe_mode: bool,
+    /// An existing world with data packs selected: a failed open offers safe mode.
+    offers_safe_mode: bool,
 }
 
 /// The world to open and the player who owns it.
@@ -665,6 +669,24 @@ struct Launch {
     player: String,
     /// The signed-in account's profile, fetched while the world loads.
     owner_profile: Option<Arc<OwnerProfile>>,
+    /// Set when the datapack failure screen asked for safe mode.
+    safe_mode: Option<SafeRetry>,
+}
+
+// Drop the provisional selection before releasing the lock, even if preparation
+// fails before the server adopts the world.
+struct SafeRetry {
+    selection: super::dedicated::safe_mode::SafeMode,
+    lock: horizon_client::save::SessionLock,
+}
+
+impl SafeRetry {
+    fn begin(world: &std::path::Path, resources: &std::path::Path) -> Result<Self> {
+        horizon_client::title::world_management::validate_world_folder(world)?;
+        let lock = horizon_client::save::SessionLock::acquire(world)?;
+        let selection = super::dedicated::safe_mode::SafeMode::singleplayer(world, resources)?;
+        Ok(Self { selection, lock })
+    }
 }
 
 impl Game<'_> {
@@ -739,7 +761,39 @@ impl Game<'_> {
         let owner = auth
             .as_ref()
             .map_or_else(|| offline_uuid(&player), |a| a.uuid);
+        let world = std::env::current_dir()?.join("saves").join(folder);
+        // Before anything reads the world's selection, on either side.
+        let safe = self
+            .title
+            .as_mut()
+            .is_some_and(|title| title.take_safe_mode(folder));
+        let safe_mode = if safe {
+            match SafeRetry::begin(&world, &self.options.resources) {
+                Ok(retry) => Some(retry),
+                Err(error) => {
+                    log::warn!("Failed to open {folder} in safe mode: {error}");
+                    if let Some(title) = self.title.as_mut() {
+                        title.show_datapack_failure(folder, true);
+                    }
+                    self.perf.cancel_world_opening();
+                    return Ok(());
+                }
+            }
+        } else {
+            None
+        };
+        let offers_safe_mode = !new_world && {
+            let packs = super::pack_finders::data_repository(&world, &self.options.resources, &[]);
+            let saved = horizon_client::save::data_pack_selection(&world);
+            let features = horizon_client::save::Level::read(&world)
+                .map(|l| l.enabled_features)
+                .unwrap_or_default();
+            !horizon_client::datapack::enabled_ids_with_below(saved.as_ref(), &packs, &features)
+                .0
+                .is_empty()
+        };
         let launch = Launch {
+            safe_mode,
             rule_registry: rule_registry.clone(),
             folder: folder.to_owned(),
             name: name.map(str::to_owned),
@@ -780,7 +834,6 @@ impl Game<'_> {
         // The window plays against the world's own biome table (its chunks
         // carry the packs' ids past the built-in list, `set_registries`
         // names them through it), as the server thread's copy does.
-        let world = std::env::current_dir()?.join("saves").join(folder);
         let enabled_features = horizon_client::save::Level::read(&world)
             .map(|l| l.enabled_features)
             .unwrap_or_default();
@@ -835,7 +888,7 @@ impl Game<'_> {
             if let Err(e) = result {
                 log::error!("Horizon: integrated server: {e}");
                 *server_flags.failure.lock().unwrap() = Some(e.to_string());
-                let _ = ready_tx.send(Err(e.to_string()));
+                let _ = ready_tx.send(Err(OpenFailure::classify(e)));
             }
         };
         // Production installations are process-wide. A test installation is scoped
@@ -866,6 +919,8 @@ impl Game<'_> {
             player,
             folder: folder.to_owned(),
             new_world,
+            safe_mode: safe,
+            offers_safe_mode,
         });
         // Harnesses, control scripts and runs without a window go on with the world open.
         if self.window.is_none() || super::synchronous_startup(&self.options) {
@@ -898,8 +953,10 @@ impl Game<'_> {
                 return Ok(());
             }
             Ok(Err(e)) => {
-                self.integrated_starting = None;
-                return Err(e.into());
+                let Some(failed) = self.integrated_starting.take() else {
+                    return Ok(());
+                };
+                return self.open_failed(failed, e);
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.integrated_starting = None;
@@ -940,6 +997,32 @@ impl Game<'_> {
             last_attempt: None,
         });
         self.integrated = Some(handle);
+        Ok(())
+    }
+
+    /// `WorldOpenFlows.openWorldLoadLevelStem`'s failure: the datapack failure screen, or
+    /// its safe mode's own. A world without data packs, or a run without a title, fails with
+    /// `error`.
+    fn open_failed(&mut self, failed: Starting, error: OpenFailure) -> Result<()> {
+        let offered = failed.safe_mode
+            || (failed.offers_safe_mode && matches!(error, OpenFailure::DataPacks(_)));
+        if !offered || (self.title.is_none() && self.window.is_none()) {
+            return Err(error.into());
+        }
+        log::warn!(
+            "Failed to load level data or datapacks, can't proceed with server load: {error}"
+        );
+        self.perf.cancel_world_opening();
+        if self.title.is_none() {
+            let saves = std::env::current_dir()?.join("saves");
+            let title = self
+                .new_title(saves)
+                .with_user(|| self.options.player_name());
+            self.show_title(title);
+        }
+        if let Some(title) = self.title.as_mut() {
+            title.show_datapack_failure(&failed.folder, failed.safe_mode);
+        }
         Ok(())
     }
 
@@ -1018,7 +1101,7 @@ impl Game<'_> {
     /// second, the world held while the window is paused.
     fn run_integrated(
         &mut self,
-        launch: Launch,
+        mut launch: Launch,
         flags: Arc<Flags>,
         tasks: Receiver<Task>,
         ready: &Sender<Ready>,
@@ -1026,7 +1109,7 @@ impl Game<'_> {
     ) -> Result<()> {
         let result = self.run_server_lifecycle(false, |game, startup_began| {
             *startup_began = true;
-            game.run_integrated_inner(launch, flags, tasks, ready, opening)
+            game.run_integrated_inner(&mut launch, flags, tasks, ready, opening)
         });
         self.finish_server_capture();
         result
@@ -1034,13 +1117,23 @@ impl Game<'_> {
 
     fn run_integrated_inner(
         &mut self,
-        launch: Launch,
+        launch: &mut Launch,
         flags: Arc<Flags>,
         tasks: Receiver<Task>,
         ready: &Sender<Ready>,
         opening: Opening,
     ) -> Result<()> {
-        self.integrated_open(&launch, &flags, tasks, ready, opening)?;
+        if let Err(error) = self.integrated_open(launch, &flags, tasks, ready, opening) {
+            // Shutdown saves even on failed init. Never save a provisional selection
+            // into level.dat. The retry guard restores the file after shutdown.
+            if launch.safe_mode.is_some() {
+                self.world_adopted = false;
+            }
+            return Err(error);
+        }
+        if let Some(retry) = launch.safe_mode.take() {
+            retry.selection.keep(self);
+        }
         // Test-only: the dedicated scene queues `tick freeze` before the first tick; here no tick may run
         // before the script's own freeze, or the world spawns mobs from an unsynced level random.
         #[cfg(feature = "state-digest")]
@@ -1340,6 +1433,25 @@ impl Game<'_> {
         view.start(Stage::LoadInitialChunks, 0);
         startup::time("server.prepare_levels", || self.prepare_levels())?;
         view.finish(Stage::LoadInitialChunks);
+        let settle = |game: &mut Self| {
+            // `MinecraftServer.setInitialSpawn` on an uninitialized level (its
+            // spawn not yet saved): `PREPARE_GLOBAL_SPAWN` opens the search
+            // `settle_spawn` runs, and its start is logged as vanilla's is.
+            if game.level.spawn.is_none() {
+                view.start(Stage::PrepareGlobalSpawn, 0);
+            }
+            startup::time("server.settle_spawn", || game.settle_spawn())
+        };
+        // A retry can still fail while finding spawn. Keep the failure screen
+        // reachable until then, before handing the window its connection.
+        let retry = launch.safe_mode.is_some();
+        if retry {
+            settle(self)?;
+            #[cfg(test)]
+            if std::env::var("HORIZON_DATAPACK_FAILURE_CHILD").as_deref() == Ok("late") {
+                return Err("safe mode failed after preparing spawn".into());
+            }
+        }
         // The local login timer starts with the connection. Don't start it while
         // saved tickets are still loading and the client has no pipe to use.
         let pipe = self
@@ -1350,13 +1462,10 @@ impl Game<'_> {
             .lan
             .connect_local()?;
         let _ = ready.send(Ok((pipe, self.level.name.clone())));
-        // `MinecraftServer.setInitialSpawn` on an uninitialized level (its
-        // spawn not yet saved): `PREPARE_GLOBAL_SPAWN` opens the search
-        // `settle_spawn` runs, and its start is logged as vanilla's is.
-        if self.level.spawn.is_none() {
-            view.start(Stage::PrepareGlobalSpawn, 0);
+        if !retry {
+            settle(self)?;
         }
-        startup::time("server.settle_spawn", || self.settle_spawn())
+        Ok(())
     }
 
     /// `MinecraftServer.stopServer`: the players are saved and sent away,
@@ -1772,7 +1881,13 @@ fn serve(
     )
     // `IntegratedServer.setSingleplayerProfile`: the account this world belongs to
     // (an older world's offline owner moves to it at open).
-    .map(|request| request.owned_by(&launch.player, launch.owner))
+    .map(|request| {
+        let request = request.owned_by(&launch.player, launch.owner);
+        match &launch.safe_mode {
+            Some(retry) => request.with_session_lock(retry.lock.clone()),
+            None => request,
+        }
+    })
     .and_then(|request| {
         WorldLoader::start(
             request,

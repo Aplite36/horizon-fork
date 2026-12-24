@@ -1862,12 +1862,26 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn a_backup_whose_flush_fails_turns_saving_back_on() {
-        let dir = std::env::temp_dir().join(format!("horizon-server-flush-{}", std::process::id()));
+        check_live_backup_failure(true);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_backup_whose_list_is_unreadable_turns_saving_back_on() {
+        check_live_backup_failure(false);
+    }
+
+    fn check_live_backup_failure(drop_flush: bool) {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-backup-{drop_flush}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".horizon")).unwrap();
         std::fs::write(dir.join(crate::config::FILE), crate::config::TEMPLATE).unwrap();
-        // A game that answers everything but drops the connection on the flush, as a reply that
-        // timed out leaves it.
+        if !drop_flush {
+            std::fs::create_dir(dir.join("ops.json")).unwrap();
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::fs::write(
@@ -1886,17 +1900,27 @@ mod tests {
                     let asked = line.trim().to_owned();
                     line.clear();
                     heard.lock().unwrap().push(asked.clone());
-                    if asked == "console save-all flush" {
+                    if drop_flush && asked == "console save-all flush" {
                         break;
                     }
                     let _ = std::io::Write::write_all(&mut writer, b"{\"ok\":true}\n");
+                    if asked == "console save-on" {
+                        return;
+                    }
                 }
             }
         });
         let shared = Shared::new(&dir);
         shared.set_phase(Phase::Running);
         let said = shared.back_up("test.zip").unwrap_err();
-        assert!(said.contains("didn't save"), "{said}");
+        let reason = if drop_flush {
+            "didn't save"
+        } else {
+            "ops.json"
+        };
+        assert!(said.contains(reason), "{said}");
+        assert!(!dir.join(backup::DIR).join("test.zip").exists());
+        assert!(!dir.join(backup::DIR).join("test.zip.part").exists());
         let asked = asked.lock().unwrap().clone();
         let commands: Vec<&str> = asked
             .iter()
@@ -1910,7 +1934,7 @@ mod tests {
                 "console save-all flush",
                 "console save-on"
             ],
-            "saving goes back on, over a connection of its own"
+            "saving goes back on after either failure"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -3084,7 +3084,7 @@ fn configure(
 /// appends ` (Velocity)` to the brand the server sent, so we accept both
 /// `"horizon"` and `"horizon (Velocity)"` explicitly without matching
 /// arbitrary `"horizon (...)"` prefixes.
-fn horizon_server_brand(brand: &str) -> bool {
+pub fn horizon_server_brand(brand: &str) -> bool {
     matches!(brand, "horizon" | "horizon (Velocity)")
 }
 
@@ -6061,6 +6061,7 @@ mod tests {
         let transfer = play::Clientbound::Transfer(cfg::Transfer {
             host: "example.net".into(),
             port: 25566,
+            properties: Vec::new(),
         });
         server.send(&transfer.encode()).unwrap();
         assert!(thread.join().unwrap().is_ok());
@@ -6690,6 +6691,7 @@ mod tests {
         let transfer = play::Clientbound::Transfer(cfg::Transfer {
             host: "example.net".into(),
             port: 25566,
+            properties: Vec::new(),
         })
         .encode();
         server.send(&delimiter).unwrap();
@@ -6908,6 +6910,7 @@ mod tests {
                 &play::Clientbound::Transfer(cfg::Transfer {
                     host: "example.net".into(),
                     port: 25566,
+                    properties: Vec::new(),
                 })
                 .encode(),
             )

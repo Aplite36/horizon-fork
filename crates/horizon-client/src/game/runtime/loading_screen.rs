@@ -174,6 +174,14 @@ impl Loading {
             _ => true,
         }
     }
+    /// The boot sound's volume. The sound is a Horizon extra; a fork without them boots silent.
+    pub(super) fn boot_volume(&self) -> f32 {
+        if cfg!(feature = "horizon-extras") {
+            self.settings.master_volume
+        } else {
+            0.0
+        }
+    }
     pub(super) fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -201,8 +209,8 @@ impl Loading {
         };
         drop(window_step);
         // The renderer takes seconds to build and winit's window sits white
-        // until the first frame presents, so keep the window pure black until
-        // the wgpu frames start the boot animation. GDI is unsafe:
+        // until the first frame presents, so a thread draws the boot animation
+        // on the CPU until the wgpu frames carry it on. GDI is unsafe:
         // horizon-threads holds it (this crate forbids unsafe code).
         #[cfg(windows)]
         let paint_target =
@@ -219,18 +227,28 @@ impl Loading {
         #[cfg(windows)]
         let window = {
             let repaint = paint.clone();
-            std::thread::spawn(move || {
+            let volume = self.boot_volume();
+            let root = self.vanilla_root.clone();
+            let device = self.settings.sound_device.clone();
+            // An `--offscreen` window is hidden: nothing to paint, and no boot sound from here.
+            let painting = move || {
+                let mut painter = horizon_client::ui_theme::BootPainter::default();
                 loop {
                     {
                         let target = repaint.lock().unwrap();
-                        let Some((hwnd, _window)) = target.as_ref() else {
+                        let Some((hwnd, window)) = target.as_ref() else {
                             break;
                         };
-                        horizon_threads::boot_paint::paint(*hwnd);
+                        let [w, h]: [u32; 2] = window.inner_size().into();
+                        let frame = painter.frame([w, h], volume, &root, &device);
+                        horizon_threads::boot_paint::paint(*hwnd, frame, w, h);
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    std::thread::sleep(std::time::Duration::from_millis(16));
                 }
-            });
+            };
+            if !offscreen {
+                std::thread::spawn(painting);
+            }
             horizon_client::gfx::RendererWindow::startup(window, &mut recreate)
         };
         #[cfg(not(windows))]

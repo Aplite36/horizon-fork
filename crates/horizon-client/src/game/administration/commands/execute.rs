@@ -1161,16 +1161,7 @@ impl Game<'_> {
                     .and_then(|u| {
                         self.target_by_uuid(horizon_client::lan::playerdata::ints_uuid(u))
                     })
-                    .filter(|owner| {
-                        matches!(
-                            owner,
-                            Target::Player
-                                | Target::Guest(_)
-                                | Target::Mob(_)
-                                | Target::Stand(_)
-                                | Target::Dragon(_)
-                        )
-                    })
+                    .filter(is_living)
                     .into_iter()
                     .collect(),
                 _ => Vec::new(),
@@ -1205,7 +1196,7 @@ impl Game<'_> {
                     .collect()
             }
             // TraceableEntity.getOwner: who shot a projectile, who threw an
-            // item, who summoned a vex.
+            // item, who summoned a vex, who lit a TNT.
             Some("origin") => match entity {
                 Target::Projectile(id) => self
                     .creatures
@@ -1258,6 +1249,16 @@ impl Game<'_> {
                     .map(|m| m.extra.counter2 as u32)
                     .filter(|owner| *owner != 0)
                     .map(Target::Mob)
+                    .into_iter()
+                    .collect(),
+                // Projectile.getOwner is any entity; the others go through
+                // EntityReference.getLivingEntity.
+                Target::Trident(_) | Target::Rocket(_) => {
+                    self.stored_owner(entity).into_iter().collect()
+                }
+                Target::Tnt(_) | Target::Fangs(_) | Target::Cloud(_) => self
+                    .stored_owner(entity)
+                    .filter(is_living)
                     .into_iter()
                     .collect(),
                 _ => Vec::new(),
@@ -1315,6 +1316,22 @@ impl Game<'_> {
                         })
                         .into_iter()
                         .collect(),
+                    // Interaction.getTarget and getLastAttacker:
+                    // Level.getPlayerByUUID, so only a player of its own level.
+                    Target::Other(id) => self
+                        .others
+                        .iter()
+                        .find(|o| o.id == id)
+                        .and_then(|o| o.interaction)
+                        .and_then(|i| if attacker { i.attack } else { i.interaction })
+                        .and_then(|action| {
+                            self.target_by_uuid(horizon_client::lan::playerdata::ints_uuid(
+                                action.player,
+                            ))
+                        })
+                        .filter(|t| t.is_player() && self.target_level(*t) == self.dim)
+                        .into_iter()
+                        .collect(),
                     _ => Vec::new(),
                 }
             }
@@ -1322,12 +1339,38 @@ impl Game<'_> {
         };
         found
             .into_iter()
-            .filter(|t| self.target_position(*t).is_some())
+            // Not Entity.isRemoved: a dead player's body leaves its level.
+            .filter(|t| self.target_position(*t).is_some() && !self.player_body_removed(*t))
             .map(|t| Source {
                 entity: Some(t),
                 ..s
             })
             .collect()
+    }
+    /// `TraceableEntity.getOwner` for the entities that keep their owner as a
+    /// UUID (`EntityReference`), looked up now: an owner who left is nobody.
+    fn stored_owner(&mut self, entity: Target) -> Option<Target> {
+        use horizon_client::mobs::Who;
+        let uuid = match entity {
+            Target::Tnt(id) => self.tnt_owner_reference(id),
+            Target::Trident(id) => self.tridents.iter().find(|t| t.id == id)?.owner_uuid,
+            Target::Rocket(id) => {
+                let r = self.rockets.iter().find(|r| r.id == id)?;
+                let (owner, guest, uuid) = (r.owner, r.guest, r.owner_uuid);
+                uuid.or_else(|| self.tnt_owner_uuid(owner, guest))
+            }
+            Target::Fangs(id) => {
+                let f = self.fangs.list.iter().find(|f| f.id == id)?;
+                let (owner, uuid) = ((f.owner != 0).then_some(Who::Mob(f.owner)), f.owner_uuid);
+                uuid.or_else(|| self.tnt_owner_uuid(owner, None))
+            }
+            Target::Cloud(id) => {
+                let cloud = self.breath_clouds.iter().find(|c| c.id == id)?;
+                cloud.potion.as_ref()?.owner_uuid
+            }
+            _ => None,
+        }?;
+        self.target_by_uuid(horizon_client::lan::playerdata::ints_uuid(uuid))
     }
     /// The players among `Entity.getPassengers` of `vehicle`: the player in
     /// place when it rides it, then the other players of the server riding it.
@@ -1791,6 +1834,15 @@ impl Game<'_> {
     }
 }
 
+/// `LivingEntity`, the only owners `EntityReference.getLivingEntity` resolves:
+/// a marker or a display with that UUID is none.
+fn is_living(target: &Target) -> bool {
+    matches!(
+        target,
+        Target::Player | Target::Guest(_) | Target::Mob(_) | Target::Stand(_) | Target::Dragon(_)
+    )
+}
+
 /// Whether `uuid` is the player in place (`Target::Player`): during a guest's turn that is the guest, not the
 /// level's own player (the world owner), whom `Level.getEntity(UUID)` finds only while they are in the level.
 fn is_player_in_place(
@@ -1807,6 +1859,10 @@ fn is_player_in_place(
 #[cfg(test)]
 #[path = "execute_facing_tests.rs"]
 mod execute_facing_tests;
+
+#[cfg(test)]
+#[path = "execute_relation_tests.rs"]
+mod execute_relation_tests;
 
 #[cfg(test)]
 mod tests {

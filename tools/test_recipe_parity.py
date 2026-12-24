@@ -228,6 +228,17 @@ def special_cases(g, n):
         yield craft_case(place(rng, junk, 3), 3)
 
 
+def clone_limit_cases():
+    """Copies of a book and of a map that have a stack limit of their own."""
+    content = '{title:{raw:"T"},author:"A",generation:0,pages:[{raw:"p1"}]}'
+    for limit in [None, 1, 2, 3, 99]:
+        own = {} if limit is None else {'max_stack_size': str(limit)}
+        for blanks in range(1, 4):
+            for original, blank in [(stack('minecraft:written_book', written_book_content=content, **own), 'minecraft:writable_book'),
+                                    (stack('minecraft:filled_map', map_id='1', **own), 'minecraft:map')]:
+                yield craft_case([original] + [stack(blank)] * blanks + ['-'] * (3 - blanks), 2)
+
+
 def smithing_cases(g):
     rng = g.rng
     for recipe in g.recipes:
@@ -307,6 +318,7 @@ def main():
     g = Gen(rng, items, recipes, patterns)
     cases = list(recipe_cases(g, args.variants))
     cases += list(special_cases(g, args.specials))
+    cases += list(clone_limit_cases())
     pool = [k for k in items if not k.endswith('_spawn_egg') and k != 'minecraft:air']
     interesting = [f'minecraft:{d}_dye' for d in DYES] + ['minecraft:paper', 'minecraft:gunpowder', 'minecraft:bowl', 'minecraft:stick',
                                                           'minecraft:milk_bucket', 'minecraft:honey_bottle', 'minecraft:water_bucket']

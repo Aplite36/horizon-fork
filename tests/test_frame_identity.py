@@ -268,6 +268,18 @@ class SessionCheckTests(unittest.TestCase):
         self.assertEqual(identity.session_checks(self.dir, ['vanilla', 'oit']),
                          [f'vanilla.{missing}: screenshot missing'])
 
+    def test_a_crack_or_a_border_that_is_not_in_its_picture_is_reported(self):
+        for shade, (scene, plain) in enumerate(identity.FEATURES.items()):
+            for shown in (scene, plain):
+                self.shot(f'features.{shown}.png', [bytes((shade,)) * 12] * 4)
+        self.assertEqual(identity.session_checks(self.dir, ['features']), [
+            "features.crack: the same as wall: it wasn't drawn",
+            "features.crack_glass: the same as glass_wall: it wasn't drawn",
+            "features.border: the same as corner: it wasn't drawn"])
+        for scene in identity.FEATURES:
+            self.shot(f'features.{scene}.png', self.rows[::-1])
+        self.assertEqual(identity.session_checks(self.dir, ['features']), [])
+
     def test_the_visibility_buffer_line_stays_in_a_log_longer_than_400_lines(self):
         for scene in identity.SESSIONS['visbuffer'][2]:
             self.shot(f'visbuffer.{scene}.png')
@@ -549,14 +561,15 @@ class LookGateTests(unittest.TestCase):
         (self.dir / 'horizon_hdr.log').write_text('INFO shader pack horizon_hdr 1.0.0: Blocks, Entities in 9 ms\n')
         self.assertEqual(problems(), [])
 
-    def test_the_pack_is_not_drawn_without_the_look_it_is_held_to(self):
-        sessions = 'vanilla,horizon_hdr,float_dim,horizon_hdr_dim'
+    def test_no_session_is_drawn_without_the_one_it_is_held_to(self):
+        sessions = 'vanilla,horizon_hdr,float_dim,horizon_hdr_dim,oit,features_oit'
         with mock.patch.object(identity.sys, 'argv', ['tool', '--sessions', sessions]), \
                 mock.patch.object(identity, 'base_revision', side_effect=AssertionError('went on to its base')):
             with self.assertRaises(SystemExit) as stopped:
                 identity.main()
         self.assertEqual(stopped.exception.code,
-                         '--sessions leaves out a session another is held to: horizon_hdr needs float_hdr')
+                         '--sessions leaves out a session another is held to: horizon_hdr needs float_hdr, '
+                         'features_oit needs features')
 
 
 class BaseTests(unittest.TestCase):

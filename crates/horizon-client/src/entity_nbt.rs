@@ -612,7 +612,8 @@ fn warden_anger_to_nbt(
     uuid_of: &mut impl FnMut(u32) -> Option<[i32; 4]>,
 ) -> Tag {
     let loaded = anger.suspects().iter().filter_map(|who| {
-        let uuid = who_uuid(*who, uuid_of)?;
+        let player = (*who == Who::Player).then(|| anger.player()).flatten();
+        let uuid = player.or_else(|| who_uuid(*who, uuid_of))?;
         Some(suspect_anger(uuid, anger.anger_of(*who)))
     });
     let away = anger

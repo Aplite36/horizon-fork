@@ -199,6 +199,8 @@ pub(super) struct GlobalTick {
     pub(super) scores: super::global_scores::GlobalScores,
     /// Counts the changes to the ops, bans and whitelist (region_players.rs).
     pub(super) lists: AtomicU64,
+    /// `player-idle-timeout` in minutes, which every region reads at each tick without a lock.
+    pub(super) idle_minutes: std::sync::atomic::AtomicI32,
     /// The raids, the dragon fight and the raid ids the level's games hand each other
     /// (game/runtime/region_level_data.rs).
     pub(super) data: super::region_level_data::SharedLevelData,
@@ -627,6 +629,8 @@ impl Game<'_> {
     /// border, the rules and the level data. What it changed itself and the global tick has not applied yet is
     /// applied again on top, so its own players never see the old value come back.
     pub(super) fn read_global(&mut self) {
+        // A region's tick begins here, so what a game latches per tick is latched before its players' packets.
+        self.begin_game_tick();
         let Some(id) = self.region_id() else {
             return;
         };

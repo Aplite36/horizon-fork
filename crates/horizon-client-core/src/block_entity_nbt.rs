@@ -630,6 +630,9 @@ pub fn canonical(tag: &Tag) -> Option<Tag> {
             {
                 f.put("ticks_since_song_started", Tag::Long(ticks));
             }
+            if let Some(position) = int(tag.get("playlist_position")) {
+                f.put("playlist_position", Tag::Int(position));
+            }
         }
         "minecraft:sign" | "minecraft:hanging_sign" => {
             if flag(tag.get("allow_op_features")) == Some(true) {

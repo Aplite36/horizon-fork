@@ -318,8 +318,18 @@ fn launcher_download() -> String {
     crate::backend::download_page(&crate::backend::Links::default().website)
 }
 
-/// The version list's line for a release with no build here, and the page a click opens.
-pub fn no_build_card() -> (String, Option<String>) {
+/// Why a build whose files were taken down for every platform
+/// ([`crate::backend::Release::withdrawn`]) can't be installed.
+pub fn withdrawn() -> String {
+    tr("This version can no longer be downloaded.").into()
+}
+
+/// The version list's line for a release with no build here, and the page a click opens. For a
+/// `withdrawn` one no other launcher or computer helps, so it names neither.
+pub fn no_build_card(withdrawn: bool) -> (String, Option<String>) {
+    if withdrawn {
+        return (self::withdrawn(), None);
+    }
     card_for(host(), launcher_download())
 }
 
@@ -676,6 +686,10 @@ mod tests {
             ("No build for this platform".into(), None)
         );
         assert_eq!(card_for(Host::IntelMac, url.into()), (intel.into(), None));
+        assert_eq!(
+            no_build_card(true),
+            ("This version can no longer be downloaded.".into(), None)
+        );
         assert_eq!(
             card_for(Host::TranslatedMac, url.into()).1.as_deref(),
             Some(url)

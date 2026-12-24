@@ -532,7 +532,7 @@ fn spawn_test_falling_block(
     state: horizon_world::registry::BlockStateId,
     at: Vec3,
 ) {
-    game.falling.push(crate::game::FallingBlock {
+    game.falling.push(Box::new(crate::game::FallingBlock {
         on_ground: false,
         support: Default::default(),
         attachment_lifetime: Default::default(),
@@ -558,7 +558,7 @@ fn spawn_test_falling_block(
         damage: Default::default(),
         saved: None,
         size_answer: None,
-    });
+    }));
 }
 
 /// An entity spawned straight into a local list still needs the remote

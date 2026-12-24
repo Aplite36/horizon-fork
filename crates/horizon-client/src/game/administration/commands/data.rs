@@ -743,6 +743,9 @@ impl Game<'_> {
                 let slot = &self.others[i];
                 let mut new = Self::other_from_nbt(&mut tag, id, &slot.kind).ok_or_else(stale)?;
                 new.join = slot.join;
+                if new.eye.is_some() {
+                    self.clean_saved_stack(&mut tag, "Item");
+                }
                 let is_display = matches!(
                     slot.kind.as_str(),
                     "minecraft:block_display" | "minecraft:item_display" | "minecraft:text_display"
@@ -991,6 +994,7 @@ impl Game<'_> {
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
             Target::Trident(id) => {
+                self.clean_saved_stack(&mut tag, "item");
                 let loaded = entity_nbt::trident_from_nbt(&tag).ok_or_else(stale)?;
                 let uuid = self.uuid_for(id);
                 let trident = self
@@ -1003,6 +1007,7 @@ impl Game<'_> {
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
             Target::Rocket(id) => {
+                self.clean_saved_stack(&mut tag, "FireworksItem");
                 let player = self.saved_player_uuid();
                 let loaded =
                     entity_nbt::firework_rocket_from_nbt(&tag, player).ok_or_else(stale)?;
@@ -1168,6 +1173,7 @@ impl Game<'_> {
                         }
                     });
                 } else {
+                    self.clean_saved_stack(&mut tag, "Item");
                     self.creatures.projectiles.update(index, |p| {
                         if let Some(pos) = entity_nbt::position(&tag) {
                             p.position = pos;

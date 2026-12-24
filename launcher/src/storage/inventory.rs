@@ -493,13 +493,15 @@ impl Storage {
             }
         }
         let data = Root::configured(&backend::data_dir())?;
-        let played: HashSet<_> = instances::list_with_removed()
-            .into_iter()
-            .filter_map(|instance| instance.resolve_version(None).ok())
+        let installed = backend::installed_checked().map_err(std::io::Error::other)?;
+        let settings = backend::Settings::load_checked().map_err(std::io::Error::other)?;
+        let retained: HashSet<_> = instances::used_versions(&installed, &settings)
+            .map_err(std::io::Error::other)?
+            .map(|(tag, _)| tag)
             .collect();
-        for version in backend::installed() {
+        for version in installed {
             if native_mods::is_native(&version)
-                && !played.contains(&version)
+                && !retained.contains(&version)
                 && !native_mods::resource_dependents(&version)
                 && !backend::in_use(&version)
             {

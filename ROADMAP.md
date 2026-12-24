@@ -214,7 +214,7 @@ Smoother hosting: a real Windows service, a backup before every update, backups 
 
 <details><summary>Technical</summary>
 
-Left: a Windows service wrapper instead of the logon scheduled task; backups that keep world and player state ([#1808](https://github.com/horizon-rust/horizon/issues/1808), a contributor's draft, in review). Done: an update always backs up the world first, and `config set` changes the view distance, the simulation distance and the message of the day on a running server. [docs/hosting.md](docs/hosting.md), docs/server.md.
+A Windows service wrapper would replace the logon scheduled task. The draft to keep world and player state in backups closed without merging ([#1808](https://github.com/horizon-rust/horizon/issues/1808)). An update always backs up the world first, and `config set` changes the view distance, the simulation distance and the message of the day on a running server. [docs/hosting.md](docs/hosting.md), docs/server.md.
 
 </details>
 
@@ -262,9 +262,9 @@ Shader packs were removed and are being rebuilt from scratch. They come back, of
 
 <details><summary>Technical</summary>
 
-A clean-room rewrite in `horizon-shaderpack`, from the packs' public format documentation only: reading packs, the preprocessor and `.properties` files are merged ([#1584](https://github.com/horizon-rust/horizon/issues/1584), [#1585](https://github.com/horizon-rust/horizon/issues/1585), [#1586](https://github.com/horizon-rust/horizon/issues/1586)); translating programs to WGSL through naga, buffers, uniforms and the terrain, entity, sky, weather and hand stages are in review ([#1698](https://github.com/horizon-rust/horizon/issues/1698) to [#1801](https://github.com/horizon-rust/horizon/issues/1801)).
+A clean-room rewrite in `horizon-shaderpack`, from the packs' public format documentation only. Pack reading, preprocessing and `.properties` support have merged ([#1584](https://github.com/horizon-rust/horizon/issues/1584), [#1585](https://github.com/horizon-rust/horizon/issues/1585), [#1586](https://github.com/horizon-rust/horizon/issues/1586)). Merged rendering stages include terrain ([#1698](https://github.com/horizon-rust/horizon/issues/1698)), entities and block entities ([#1771](https://github.com/horizon-rust/horizon/issues/1771)), rain and snow ([#1786](https://github.com/horizon-rust/horizon/issues/1786)), and hands ([#1801](https://github.com/horizon-rust/horizon/issues/1801)).
 
-More: [#1561](https://github.com/horizon-rust/horizon/issues/1561) · [#1771](https://github.com/horizon-rust/horizon/issues/1771) · [#1786](https://github.com/horizon-rust/horizon/issues/1786) · [#9045](https://github.com/horizon-rust/horizon/issues/9045) · [#6233](https://github.com/horizon-rust/horizon/issues/6233) · [#6485](https://github.com/horizon-rust/horizon/issues/6485) · [#3734](https://github.com/horizon-rust/horizon/issues/3734) · [#3125](https://github.com/horizon-rust/horizon/issues/3125)
+More: [#1561](https://github.com/horizon-rust/horizon/issues/1561) · [#9045](https://github.com/horizon-rust/horizon/issues/9045) · [#6233](https://github.com/horizon-rust/horizon/issues/6233) · [#6485](https://github.com/horizon-rust/horizon/issues/6485) · [#3734](https://github.com/horizon-rust/horizon/issues/3734) · [#3125](https://github.com/horizon-rust/horizon/issues/3125)
 
 </details>
 

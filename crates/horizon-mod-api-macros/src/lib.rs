@@ -1,4 +1,5 @@
 //! Derive hook subscriptions from a trait implementation.
+mod extension;
 mod payload;
 mod wire;
 
@@ -24,6 +25,19 @@ pub fn derive_payload_codec(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Wire, attributes(wire))]
 pub fn derive_wire(input: TokenStream) -> TokenStream {
     wire::expand(syn::parse_macro_input!(input as syn::DeriveInput))
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Mark a mod's own capability handler trait so its capability is answered across native and
+/// wasm mods: see `mod_api::extension`.
+///
+/// `#[extension(crate = ::mod_vocab)]` selects the contract crate for lower-layer crates. The
+/// default is `::mod_api`.
+#[proc_macro_attribute]
+pub fn extension(attribute: TokenStream, input: TokenStream) -> TokenStream {
+    let item = syn::parse_macro_input!(input as syn::ItemTrait);
+    extension::expand(attribute.into(), item)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

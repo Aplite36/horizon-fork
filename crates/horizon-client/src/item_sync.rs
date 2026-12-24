@@ -776,6 +776,22 @@ fn components_tag(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> Option<Tag>
                 };
                 tag
             }
+            // `FoodProperties`: whether a full player may use the stack
+            // (`Consumable.canConsume`), and what eating it restores.
+            Component::Raw(bytes) if *kind == component::FOOD => {
+                let Some(tag) = food_tag(bytes) else {
+                    continue;
+                };
+                tag
+            }
+            // `UseCooldown`: the group a cooldown of the stack is filed under,
+            // which a use asks first and its slot is shaded by.
+            Component::Raw(bytes) if *kind == component::USE_COOLDOWN => {
+                let Some(tag) = use_cooldown_tag(bytes) else {
+                    continue;
+                };
+                tag
+            }
             // Read past, not decoded: the item keeps its prototype's value.
             Component::Raw(_) => continue,
             // Trim materials and patterns are synced registries, as enchantments are.
@@ -1022,6 +1038,9 @@ fn components_tag(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> Option<Tag>
                     | component::TOOLTIP_STYLE
                     | component::EQUIPPABLE
                     | component::TOOL
+                    | component::CONSUMABLE
+                    | component::FOOD
+                    | component::USE_COOLDOWN
             ) && let Some(name) = name(*id)
             {
                 map.insert(
@@ -1389,6 +1408,30 @@ fn consumable_tag(bytes: &[u8], builtin: &Builtin) -> Option<Tag> {
     fields.push(("has_consume_particles", Tag::Byte(i8::from(particles))));
     if !effects.is_empty() {
         fields.push(("on_consume_effects", Tag::List(effects)));
+    }
+    Some(Tag::compound(fields))
+}
+
+/// `FoodProperties.DIRECT_STREAM_CODEC` as `FoodProperties.DIRECT_CODEC` saves it.
+fn food_tag(bytes: &[u8]) -> Option<Tag> {
+    let mut r = Reader::new(bytes);
+    let mut fields = vec![
+        ("nutrition", Tag::Int(r.varint().ok()?)),
+        ("saturation", Tag::Float(r.f32().ok()?.to_bits())),
+    ];
+    if r.bool().ok()? {
+        fields.push(("can_always_eat", Tag::Byte(1)));
+    }
+    Some(Tag::compound(fields))
+}
+
+/// `UseCooldown.STREAM_CODEC` as `UseCooldown.CODEC` saves it.
+fn use_cooldown_tag(bytes: &[u8]) -> Option<Tag> {
+    let mut r = Reader::new(bytes);
+    let mut fields = vec![("seconds", Tag::Float(r.f32().ok()?.to_bits()))];
+    if r.bool().ok()? {
+        let group = namespaced(r.string(32767).ok()?);
+        fields.push(("cooldown_group", Tag::String(group.as_str().into())));
     }
     Some(Tag::compound(fields))
 }
@@ -3652,6 +3695,48 @@ mod tests {
                 .is_some_and(|d| d.other("!minecraft:tool").is_some()),
             "{back:?}"
         );
+    }
+
+    /// A server's `food` and `use_cooldown` are the stack's own, and taking them away leaves
+    /// none, not the item's: who may eat it and its cooldown group follow what was sent.
+    #[test]
+    fn a_servers_food_and_use_cooldown_reach_the_decoded_stack() {
+        use crate::cooldowns::{self, UseCooldown};
+        use horizon_protocol::item::Slot;
+        let mut components = vec![String::new(); component::USE_COOLDOWN as usize + 1];
+        components[component::FOOD as usize] = "minecraft:food".into();
+        components[component::USE_COOLDOWN as usize] = "minecraft:use_cooldown".into();
+        let builtin = item_registries(&["minecraft:air", "minecraft:apple"], components);
+        let received = |bytes: &[u8]| {
+            let mut r = Reader::new(bytes);
+            let wire = Slot::read(&mut r).unwrap().unwrap();
+            assert_eq!(r.remaining(), 0);
+            from_network(&wire, &builtin, &Dynamic::default())
+        };
+        let (food_id, cooldown_id) = (component::FOOD as u8, component::USE_COOLDOWN as u8);
+
+        // One apple, two components added, none removed.
+        let mut bytes = vec![1, 1, 2, 0];
+        // FoodProperties: nutrition 3, saturation 0.5, canAlwaysEat.
+        bytes.extend([food_id, 3, 0x3F, 0, 0, 0, 1]);
+        // UseCooldown: 2 seconds, and a group without a namespace.
+        bytes.extend([cooldown_id, 0x40, 0, 0, 0, 1, 4]);
+        bytes.extend(b"dash");
+        let own = received(&bytes);
+        assert_eq!(food(&own, None), Some((3, 0.5)));
+        assert!(can_always_eat(&own, false));
+        let cooldown = cooldowns::component(&own, None).unwrap();
+        assert_eq!(cooldown.ticks(), 40);
+        assert_eq!(cooldown.group.as_deref(), Some("minecraft:dash"));
+
+        let taken = received(&[1, 1, 0, 2, food_id, cooldown_id]);
+        assert_eq!(food(&taken, Some((4, 2.4))), None);
+        assert!(!can_always_eat(&taken, true));
+        let items_own = UseCooldown {
+            seconds: 1.0,
+            group: None,
+        };
+        assert_eq!(cooldowns::component(&taken, Some(&items_own)), None);
     }
 
     #[test]

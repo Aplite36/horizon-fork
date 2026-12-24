@@ -280,31 +280,16 @@ struct TerrainWire {
     // `layer`, `emission`, `fade` and `emissive_layer`.
     @location(4) @interpolate(flat) e: vec4<u32>,
 }
+// Construct both stage records directly. Naga decorates their fields with Offset,
+// forbidden on function-local variables in SPIR-V 1.5+ (gfx-rs/wgpu#7696).
 fn to_wire(o: TerrainOut) -> TerrainWire {
-    var w: TerrainWire;
-    w.clip = o.clip;
-    w.a = o.color;
-    w.b = vec4(o.local, o.visibility);
-    w.c = vec4(o.uv, o.spherical, o.cylindrical);
-    w.d = o.height;
-    w.e = vec4(o.layer, o.emission, o.fade, o.emissive_layer);
-    return w;
+    return TerrainWire(o.clip, o.color, vec4(o.local, o.visibility),
+        vec4(o.uv, o.spherical, o.cylindrical), o.height,
+        vec4(o.layer, o.emission, o.fade, o.emissive_layer));
 }
 fn from_wire(w: TerrainWire) -> TerrainOut {
-    var o: TerrainOut;
-    o.clip = w.clip;
-    o.color = w.a;
-    o.local = w.b.xyz;
-    o.visibility = w.b.w;
-    o.uv = w.c.xy;
-    o.spherical = w.c.z;
-    o.cylindrical = w.c.w;
-    o.height = w.d;
-    o.layer = w.e.x;
-    o.emission = w.e.y;
-    o.fade = w.e.z;
-    o.emissive_layer = w.e.w;
-    return o;
+    return TerrainOut(w.clip, w.c.xy, w.e.x, w.a, w.c.z, w.c.w, w.e.y, w.e.z,
+        w.b.xyz, w.b.w, w.d, w.e.w);
 }
 // Whether a fading tile or section leaves this pixel out (gfx/lod.rs's
 // `fade_code`, `fade_out_code`). It fades in, or out, chunk by chunk: each
@@ -451,9 +436,8 @@ fn opaque_quad(layer: u32, w: f32) -> bool {
     return (layer & 0x8000u) != 0u && fade_code(w) == 0u;
 }
 fn left_out() -> TerrainOut {
-    var out: TerrainOut;
-    out.clip = vec4(2.0, 2.0, 2.0, 1.0);
-    return out;
+    return TerrainOut(vec4(2.0, 2.0, 2.0, 1.0), vec2(0.0), 0u, vec4(0.0), 0.0, 0.0,
+        0u, 0u, vec3(0.0), 0.0, 0.0, 0u);
 }
 @vertex fn vs_terrain_opaque(
     @location(0) position: vec3<f32>, @location(1) uv: vec2<u32>,
@@ -898,18 +882,14 @@ fn corner_vertex(c: ArenaCorner, origin: vec4<f32>) -> TerrainOut {
 fn terrain_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f32>,
     light: vec2<u32>, origin: vec3<f32>, w: f32) -> TerrainOut {
     let pos = position + origin;
-    var out: TerrainOut;
-    out.clip = fade_depth(globals.view_proj * vec4(world_warp_point(pos), 1.0), w);
-    out.local = position;
-    out.uv = uv;
-    out.layer = layer;
-    out.emissive_layer = 0xffffffffu;
+    let clip = fade_depth(globals.view_proj * vec4(world_warp_point(pos), 1.0), w);
+    var emissive_layer = 0xffffffffu;
     // The pairs are sorted by base layer: stop at the first past this one.
     let sprite_layer = layer & 0x7fffu;
     for (var i = 0u; i < min(globals.emissive_count.x, 128u); i++) {
         let pair = globals.emissive_layers[i];
         if pair.x == sprite_layer {
-            out.emissive_layer = pair.y;
+            emissive_layer = pair.y;
             break;
         }
         if pair.x > sprite_layer {
@@ -917,25 +897,21 @@ fn terrain_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f3
         }
     }
     let block = max(f32(light.y), dynamic_block_light(pos));
-    out.color = vec4(color.rgb, 1.0) * sample_lightmap(f32(light.x) / 16.0, block / 16.0);
+    var lit = vec4(color.rgb, 1.0) * sample_lightmap(f32(light.x) / 16.0, block / 16.0);
     if globals.colored_count.x > 0u {
-        out.color = vec4(min(out.color.rgb + color.rgb * native_colored_light(pos), vec3(1.0)), out.color.a);
+        lit = vec4(min(lit.rgb + color.rgb * native_colored_light(pos), vec3(1.0)), lit.a);
     }
-    out.emission = 7u - (u32(round(color.a * 255.0)) & 7u);
-    out.height = pos.y;
+    let emission = 7u - (u32(round(color.a * 255.0)) & 7u);
     let eye = pos - globals.view_origin.xyz;
-    out.spherical = length(eye);
-    out.cylindrical = max(length(eye.xz), abs(eye.y));
-    out.fade = fade_code(w);
     const CHUNK_FULLY_VISIBLE_RANGE: f32 = 16.0;
     let vis = instance_visibility(w);
+    var visibility = 1.0;
     if vis < 1.0 {
-        out.visibility = mix(1.0, vis,
+        visibility = mix(1.0, vis,
             clamp((length(pos) - CHUNK_FULLY_VISIBLE_RANGE) / CHUNK_FULLY_VISIBLE_RANGE, 0.0, 1.0));
-    } else {
-        out.visibility = 1.0;
     }
-    return out;
+    return TerrainOut(clip, uv, layer, lit, length(eye), max(length(eye.xz), abs(eye.y)),
+        emission, fade_code(w), position, visibility, pos.y, emissive_layer);
 }
 fn linear_fog(d: f32, start: f32, end: f32) -> f32 {
     if d <= start { return 0.0; }

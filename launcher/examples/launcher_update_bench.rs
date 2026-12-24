@@ -353,6 +353,7 @@ fn build_releases(dist: &Releases, asset_name: &str, game: bool) -> Vec<Release>
                 let base = dist.bases.first()?;
                 Some((dist::fill(base, &t.tag, &f.name), f.size))
             }),
+            withdrawn: false,
             prerelease: false,
             nightly: None,
             minecraft: None,

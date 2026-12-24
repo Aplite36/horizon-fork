@@ -80,6 +80,8 @@ impl Game<'_> {
             ])
         });
         tag = horizon_client::block_entity_nbt::canonical(&tag)?;
+        // A pot from a loaded chunk keeps its compound as saved until it is used.
+        self.clean_saved_stack(&mut tag, "item");
         if let Tag::Compound(map) = &mut tag {
             map.remove(&"keepPacked".into());
         }
@@ -96,6 +98,7 @@ impl Game<'_> {
             }
         }
         let mut tag = horizon_client::block_entity_nbt::canonical(&input)?;
+        self.clean_saved_stack(&mut tag, "item");
         if let Tag::Compound(map) = &mut tag {
             map.remove(&"keepPacked".into());
         }
@@ -297,6 +300,34 @@ mod provenance_tests {
                     StackId::NONE
                 }));
             }
+        });
+    }
+}
+
+#[cfg(test)]
+mod saved_stack_tests {
+    /// Vanilla 26.4.1: `/setblock ~ ~ ~ decorated_pot{item:{id:"minecraft:stone",count:2,
+    /// components:{"minecraft:max_stack_size":64,"minecraft:custom_data":{keep:881}}}}`, then
+    /// `/data get block ~ ~ ~ item` shows only the `custom_data` component.
+    #[test]
+    #[ignore = "daily"]
+    fn a_pots_loaded_stack_drops_the_components_its_items_prototype_has() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.build_registries();
+            game.set_allow_commands(true);
+            let chunk = horizon_client::chunk::Chunk::empty(0, 0);
+            game.world.chunks.insert((0, 0), std::sync::Arc::new(chunk));
+            game.block_ticks
+                .add_empty_chunk(horizon_core::position::ChunkPos::new(0, 0))
+                .unwrap();
+            assert!(game.run_command("setblock 1 64 1 minecraft:decorated_pot"));
+            let parse = |snbt: &str| horizon_core::nbt::parse_snbt(snbt).unwrap().0;
+            game.set_pot_data([1, 64, 1], &parse(r#"{item:{id:"minecraft:stone",count:2,components:{"minecraft:max_stack_size":64,"minecraft:custom_data":{keep:881}}}}"#)).unwrap();
+            let pot = game.pot_data([1, 64, 1]).unwrap();
+            assert_eq!(
+                pot.get("item").and_then(|item| item.get("components")),
+                Some(&parse(r#"{"minecraft:custom_data":{keep:881}}"#))
+            );
         });
     }
 }

@@ -83,8 +83,8 @@ REGISTRY_PUBLIC_URL=http://localhost:4173 REGISTRY_SESSION_KEY=... GITHUB_CLIENT
 | `REGISTRY_UPDATE_KEY` | Optional, random, 32 characters or more: signs owner updates' trailers (below). Unset: every update waits for a reviewer. The same value is the secret `REGISTRY_UPDATE_KEY` of horizon-mods |
 | `REGISTRY_REPO` | Default `horizon-rust/horizon-mods` |
 | `REGISTRY_DB` | SQLite file for ratings and the last accepted catalogue version. Defaults to `/data/registry.sqlite3`. |
-| `PORT` | Default 8080 |
-| `HOST` | Default `0.0.0.0` |
+| `PORT` | Default 8080. A value that isn't a port stops the service at start |
+| `HOST` | The IP address to listen on, default `0.0.0.0` (every interface). A value that isn't an IP address (`localhost`, an address with its port) stops the service at start; the start line names the address bound |
 | `REGISTRY_TRUST_PROXY` | `1` behind a proxy that overwrites `CF-Connecting-IP` (the Cloudflare Tunnel): the per-address limits then count that header (else the last `X-Forwarded-For` hop). Unset, the TCP peer counts and the headers are ignored, so a service reachable directly can't have its limits dodged. Behind a proxy without it, every client shares the proxy's address |
 
 ### The bot: a GitHub App or a token

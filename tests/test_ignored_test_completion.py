@@ -25,9 +25,27 @@ def summary(passed=0, failed=0, ignored=0):
 
 class IgnoredTests(unittest.TestCase):
     def run_output(self, output, code=0):
-        with patch.object(ignored_tests.subprocess, "run", return_value=subprocess.CompletedProcess([], code, output)), contextlib.redirect_stdout(io.StringIO()) as log:
+        # Synthetic Cargo output must not become a cached result of a Git source lookup.
+        with patch.object(ignored_tests.subprocess, "run", return_value=subprocess.CompletedProcess([], code, output)), \
+                patch.object(ignored_tests, "tracked_rust_paths", return_value=set()), \
+                patch.object(ignored_tests, "source_lines", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()) as log:
             result = ignored_tests.run("example", [])
         return result, log.getvalue()
+
+    def test_mocked_run_does_not_hide_a_later_tracked_panic_location(self):
+        ignored_tests.tracked_rust_paths.cache_clear()
+        ignored_tests.source_lines.cache_clear()
+        self.addCleanup(ignored_tests.tracked_rust_paths.cache_clear)
+        self.addCleanup(ignored_tests.source_lines.cache_clear)
+        self.run_output(target(1, "test broken ... FAILED\n"
+                               "thread 'broken' panicked at src/lib.rs:12:3:\n",
+                               summary(failed=1)), 101)
+        location = "crates/horizon-client-core/src/lib.rs:1:1"
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            ignored_tests.failure_diagnostics("test actual ... FAILED\n"
+                                              f"thread 'actual' panicked at {location}:\n")
+        self.assertIn(f"panicked at {location}", log.getvalue())
 
     def test_success_and_multiple_targets(self):
         output = target(1, "test first ... ok\n", summary(passed=1))

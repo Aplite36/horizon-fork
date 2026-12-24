@@ -1198,7 +1198,7 @@ macro_rules! entity_lists {
             Cart(Minecart) carts: carts,
             ArmorStand(ArmorStand) armor_stands: armor_stands,
             Tnt(PrimedTnt) tnts: tnts,
-            Falling(FallingBlock) falling: falling,
+            Falling(Box<FallingBlock>) falling: falling,
             Orb(ExperienceOrb) orbs: orbs,
             Projectile(Projectile) projectiles: creatures.projectiles,
             Rocket(Rocket) rockets: rockets,
@@ -2942,7 +2942,8 @@ impl Entity for PrimedTnt {
     }
 }
 
-impl Entity for FallingBlock {
+/// The listed row is boxed (`Game::falling`), so the row is the entity.
+impl Entity for Box<FallingBlock> {
     nonliving_ground!();
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
@@ -3349,6 +3350,15 @@ impl Entity for ThrownTrident {
     /// `GameLevel::tick_blocks` sweeps tridents itself.
     fn sweeps_blocks_inside(&self) -> bool {
         false
+    }
+}
+
+impl EntityRules for Box<FallingBlock> {
+    fn is_no_gravity(&self) -> bool {
+        (**self).is_no_gravity()
+    }
+    fn get_default_gravity(&self) -> f64 {
+        (**self).get_default_gravity()
     }
 }
 

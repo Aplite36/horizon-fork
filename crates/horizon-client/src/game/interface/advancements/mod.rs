@@ -249,6 +249,23 @@ impl TreeLoad {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum InventoryMenu {
+    Guest(i32),
+    Host((i32, i32, i32)),
+}
+
+/// What `inventory_changed` last saw of a player's inventory.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct SeenInventory {
+    /// Last inventory seen by native hooks, including equipment even in a chest.
+    slots: Vec<u64>,
+    /// The player menu's last four armor slots and offhand. `transferState`
+    /// copies only shared slots back from a container, leaving these untouched.
+    equipment: [u64; 5],
+    /// The window of the open container menu, `None` for the player's own.
+    menu: Option<InventoryMenu>,
+}
 #[derive(Default)]
 pub(super) struct AdvState {
     pub(super) tree: Arc<Tree>,
@@ -268,8 +285,8 @@ pub(super) struct AdvState {
     pub(super) toasts: VecDeque<Toast>,
     /// Awards skip the toast (`/advancement grant ... everything`).
     pub(super) quiet: bool,
-    /// The inventory last seen by `inventory_changed`.
-    pub(super) last_inventory: Option<u64>,
+    /// The inventory last seen by `inventory_changed`; `None` before the first look.
+    pub(super) last_inventory: Option<SeenInventory>,
     /// Components hashed for `last_inventory`, with their hash: a few per slot, most recent first, so the
     /// stacks of the players a LAN host acts for in turn each keep theirs. The `Weak` keeps the allocation
     /// alive, so a matching address names those exact components: while a `Weak` is held, `Arc::make_mut`
@@ -2065,8 +2082,25 @@ impl Game<'_> {
     /// `InventoryChangeTrigger`, checked when the inventory changes.
     pub(super) fn check_inventory_trigger(&mut self) {
         use std::hash::{Hash, Hasher};
-        let mut h = horizon_core::fast_hash::FxHasher::default();
         let memo = &mut self.adv.component_hashes;
+        let first = self.adv.last_inventory.is_none();
+        let menu = match self.lan_acting {
+            Some(conn) => self
+                .lan
+                .as_ref()
+                .and_then(|host| host.hub.guest(conn)?.menu.as_ref())
+                .map(|menu| InventoryMenu::Guest(menu.window)),
+            None => self.container.map(InventoryMenu::Host),
+        };
+        let seen = self.adv.last_inventory.get_or_insert_default();
+        // `ServerPlayer.initMenu`: a new menu's `lastSlots` are empty, so each
+        // stack in the main inventory and hotbar is new to it.
+        let opened = menu.is_some() && seen.menu != menu;
+        seen.menu = menu;
+        let last = &mut seen.slots;
+        // The slots `triggerSlotListeners` calls `slotChanged` for.
+        let mut changed: Vec<usize> = Vec::new();
+        let mut heard = first;
         for (i, s) in self
             .inventory
             .iter()
@@ -2080,39 +2114,52 @@ impl Game<'_> {
             // hashed only when their allocation is new to `component_hashes`:
             // unchanged ones cost a pointer comparison, not a walk through a
             // shulker box's contents, every tick.
-            s.as_ref()
-                .map(|s| {
-                    let components = s.extra.as_ref().map(|data| {
-                        const WAYS: usize = 4;
-                        if memo.len() < (i + 1) * WAYS {
-                            memo.resize_with((i + 1) * WAYS, Default::default);
-                        }
-                        let ways = &mut memo[i * WAYS..(i + 1) * WAYS];
-                        let at = ways
-                            .iter()
-                            .position(|(seen, _)| std::ptr::eq(seen.as_ptr(), Arc::as_ptr(data)))
-                            .unwrap_or_else(|| {
-                                let mut c = horizon_core::fast_hash::FxHasher::default();
-                                data.hash(&mut c);
-                                ways[WAYS - 1] = (Arc::downgrade(data), c.finish());
-                                WAYS - 1
-                            });
-                        ways[..=at].rotate_right(1);
-                        ways[0].1
-                    });
-                    (&s.item, s.count, s.damage, components)
-                })
-                .hash(&mut h);
+            let key = s.as_ref().map_or(0, |s| {
+                let components = s.extra.as_ref().map(|data| {
+                    const WAYS: usize = 4;
+                    if memo.len() < (i + 1) * WAYS {
+                        memo.resize_with((i + 1) * WAYS, Default::default);
+                    }
+                    let ways = &mut memo[i * WAYS..(i + 1) * WAYS];
+                    let at = ways
+                        .iter()
+                        .position(|(seen, _)| std::ptr::eq(seen.as_ptr(), Arc::as_ptr(data)))
+                        .unwrap_or_else(|| {
+                            let mut c = horizon_core::fast_hash::FxHasher::default();
+                            data.hash(&mut c);
+                            ways[WAYS - 1] = (Arc::downgrade(data), c.finish());
+                            WAYS - 1
+                        });
+                    ways[..=at].rotate_right(1);
+                    ways[0].1
+                });
+                let mut h = horizon_core::fast_hash::FxHasher::default();
+                (&s.item, s.count, s.damage, components).hash(&mut h);
+                h.finish().max(1)
+            });
+            if last.len() <= i {
+                last.push(0);
+            }
+            let differs = last[i] != key;
+            last[i] = key;
+            heard |= differs;
+            let slot_changed = if i < self.inventory.len() {
+                if opened { key != 0 } else { differs }
+            } else if seen.menu.is_none() {
+                let previous = &mut seen.equipment[i - self.inventory.len()];
+                std::mem::replace(previous, key) != key
+            } else {
+                false
+            };
+            if slot_changed {
+                changed.push(i);
+            }
         }
-        let key = h.finish();
-        if self.adv.last_inventory == Some(key) {
-            return;
-        }
-        self.adv.last_inventory = Some(key);
         // Native mods hear the change before any criterion is looked at, so
         // they do with no `inventory_changed` advancement in the tree too
         // (`native_player_inventory_changed`, API 579).
-        if self.remote.is_none()
+        if heard
+            && self.remote.is_none()
             && !self.no_player_here()
             && mod_api::__private::listened(mod_api::HookId::PlayerInventoryChanged)
         {
@@ -2120,13 +2167,18 @@ impl Game<'_> {
             let player = self.native_acting_id();
             self.native_player_inventory_changed(player, &stacks);
         }
-        let stacks: Vec<ItemView> = self
+        // `ServerPlayer.containerListener` triggers for a changed slot only.
+        if changed.is_empty() {
+            return;
+        }
+        let stacks: Vec<(usize, ItemView)> = self
             .inventory
             .iter()
             .chain(self.armor.iter())
             .chain(std::iter::once(&self.offhand))
-            .flatten()
-            .map(|s| item_view(s, &self.items().component_defaults))
+            .enumerate()
+            .filter_map(|(slot, s)| Some((slot, s.as_ref()?)))
+            .map(|(slot, s)| (slot, item_view(s, &self.items().component_defaults)))
             .collect();
         // InventoryChangeTrigger slots: occupied, full and empty counts.
         let all: Vec<&Option<ItemStack>> = self
@@ -2154,7 +2206,7 @@ impl Game<'_> {
         self.load_advancements();
         let tree = self.adv.tree.clone();
         let index = self.inventory_index();
-        let list = index.candidates(stacks.iter().map(|s| s.id.as_str()));
+        let list = index.candidates(stacks.iter().map(|(_, s)| s.id.as_str()));
         if list.is_empty() {
             return;
         }
@@ -2176,8 +2228,13 @@ impl Game<'_> {
                 .as_array()
                 .map(|a| a.iter().collect())
                 .unwrap_or_default();
-            for s in &stacks {
-                wanted.retain(|p| !adv::item(p, s, w));
+            // `TriggerInstance.matches`: one predicate is tested on the stack
+            // of the changed slot, several on the whole inventory.
+            let changed_only = wanted.len() == 1;
+            for (slot, s) in &stacks {
+                if !changed_only || changed.contains(slot) {
+                    wanted.retain(|p| !adv::item(p, s, w));
+                }
             }
             // `InventoryChangeTrigger.TriggerInstance`'s `player`
             // (`ContextAwarePredicate`), tested by `SimpleCriterionTrigger.trigger`.

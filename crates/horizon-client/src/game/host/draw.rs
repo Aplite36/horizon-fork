@@ -89,6 +89,17 @@ impl DrawContext for GameDrawContext<'_, '_> {
         self.game
             .native_sprite(&mut *self.surface, name, src, dst, tint)
     }
+    fn sprite_quad(
+        &mut self,
+        name: &str,
+        corners: [[f32; 2]; 4],
+        uv: [[f32; 2]; 4],
+        tint: Option<u32>,
+    ) -> bool {
+        let translation = self.translation();
+        self.game
+            .native_sprite_quad(&mut *self.surface, name, corners, uv, tint, translation)
+    }
     fn item(&mut self, item: ItemKey, at: [f32; 2], size: f32) -> bool {
         let Some(item) = mod_api::__private::item_key_id(item) else {
             return false;

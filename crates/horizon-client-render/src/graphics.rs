@@ -1562,7 +1562,7 @@ impl Graphics {
     }
     pub fn try_save(&self, dir: &Path) -> std::io::Result<()> {
         crate::lod::bake::set_client_limit(lod_disk_cache_limit_bytes(self.lod_disk_cache_mib));
-        fs::write(dir.join(FILE), self.serialize())
+        horizon_core::settings_file::write(&dir.join(FILE), &self.serialize())
     }
     /// Paper white, in nits: the player's, or on Auto the desktop's SDR white as the
     /// system `reported` it for the renderer's display, else 203 (BT.2408's reference white).

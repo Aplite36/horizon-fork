@@ -454,7 +454,7 @@ impl Game<'_> {
                 size_answer: None,
             }),
             // FallingBlockEntity.recreateFromPacket: the block state is the data.
-            "minecraft:falling_block" => self.falling.push(FallingBlock {
+            "minecraft:falling_block" => self.falling.push(Box::new(FallingBlock {
                 attachment_lifetime: Default::default(),
                 rotation: [0.0, 0.0],
                 join: Default::default(),
@@ -476,7 +476,7 @@ impl Game<'_> {
                 damage: Default::default(),
                 saved: None,
                 size_answer: None,
-            }),
+            })),
             "minecraft:trident" => {
                 let mut t = super::trident::ThrownTrident::remote(id, at, yaw, pitch);
                 t.velocity = velocity;

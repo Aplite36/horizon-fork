@@ -34,6 +34,7 @@ mod pending_move_tests;
 mod player_override_respawn_tests;
 mod pong_tests;
 mod provenance_tests;
+mod region_player_tests;
 mod shadow_score_tests;
 mod skin_outer_layer_tests;
 mod sound_tests;

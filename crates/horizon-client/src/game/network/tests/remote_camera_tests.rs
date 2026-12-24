@@ -248,7 +248,7 @@ fn a_server_camera_takes_carts_falling_blocks_paintings_and_crystals() {
     cart.previous_yaw = 90.0;
     cart.pitch = -10.0;
     cart.previous_pitch = -5.0;
-    let falling = crate::game::FallingBlock {
+    let falling = Box::new(crate::game::FallingBlock {
         size_answer: None,
         attachment_lifetime: Default::default(),
         rotation: [30.0, -20.0],
@@ -270,7 +270,7 @@ fn a_server_camera_takes_carts_falling_blocks_paintings_and_crystals() {
         touched_water: false,
         damage: horizon_client::falling_block::Damage::default(),
         saved: None,
-    };
+    });
     let painting = Painting {
         size_answer: None,
         attachment_lifetime: Default::default(),

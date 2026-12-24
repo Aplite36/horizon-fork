@@ -421,6 +421,13 @@ pub trait ClientViewClientHost {
     #[access(ClientSetup)]
     fn jumpable_vehicle(&self) -> Option<EntityRef>;
     /// Side: client.
+    /// The stack a dropped item entity holds, as this client holds it from the entity data the
+    /// server sent (`ItemEntity.getItem`), for a loot HUD. `None` for a stale handle, an entity
+    /// this client is not shown, another kind of entity, an empty stack, or a stack this client
+    /// cannot read (components it did not negotiate). Reads only; asks the server for nothing.
+    #[access(ClientSetup)]
+    fn client_item_entity_stack(&self, entity: EntityRef) -> Option<ItemStack>;
+    /// Side: client.
     /// Whether the client's locator bar currently tracks any waypoints
     /// (`ClientWaypointManager.hasWaypoints`). False outside a client world.
     #[access(ClientSetup)]

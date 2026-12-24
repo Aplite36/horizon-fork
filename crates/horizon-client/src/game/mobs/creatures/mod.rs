@@ -6229,7 +6229,7 @@ impl Game<'_> {
         here.owner = None;
         here.guest = None;
         self.projectile_hit(&here, hit)?;
-        self.send_far_pearl(uuid, p.previous);
+        self.send_far_pearl(uuid, p.previous, self.pearl_portal_cooldown(p.id) > 0);
         Ok(())
     }
     /// `projectile_hit` for a projectile the guest `conn` shot, run as them;
@@ -7634,15 +7634,7 @@ impl Game<'_> {
                     // ThrownEnderpearl: a pearl still on its own portal
                     // cooldown leaves it on its owner
                     // (`owner.setPortalCooldown()`, the player's delay).
-                    let pearl_on_cooldown = self.end.gateways.get(&p.id).map_or_else(
-                        || {
-                            self.portals
-                                .entities
-                                .get(&p.id)
-                                .is_some_and(|state| state.cooldown > 0)
-                        },
-                        |traveller| traveller.cooldown() > 0,
-                    );
+                    let pearl_on_cooldown = self.pearl_portal_cooldown(p.id) > 0;
                     if pearl_on_cooldown {
                         // A pearl lands in the level tick, outside any guest
                         // turn, where `portals.player` is only the transit

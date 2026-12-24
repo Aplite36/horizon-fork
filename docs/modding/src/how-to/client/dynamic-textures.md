@@ -65,6 +65,9 @@ A live dynamic texture can be drawn in the HUD, on player models, and in world e
 
 - `DrawContext::sprite(id, src, dst, tint)` binds the standalone texture directly; `src` is in the image's own
   pixels.
+- `DrawContext::sprite_quad(id, corners, uv, tint)` binds it as one rotated or skewed quad, with per-corner
+  texture coordinates in sprite units (`0.0` to `1.0` across the image); values outside that range follow
+  the texture's sampler (repeat by default, or as chosen with `create_dynamic_texture_with`).
 - `gui_sprite(&id)` returns the texture's unit UV region `[0.0, 0.0, 1.0, 1.0]` and pixel size.
 - An inline atlas object in text, `TextContent::Object(TextObject::Atlas { atlas: "minecraft:gui".into(), sprite:
   "mymod:emoji/smile".into(), fallback: None })`, draws it in one 8 x 8 glyph cell. That is how a chat emoji works:

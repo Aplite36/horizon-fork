@@ -34,6 +34,7 @@ pub const ENERGY: CapabilityKey<dyn EnergyHandler> = CapabilityKey {
             .map(|_| Box::new(GameEnergy(at)) as Box<dyn EnergyHandler>)
     }),
     fallback: Some(super::long_energy_capability::clamped_block),
+    crossing: None,
     handler: PhantomData,
 };
 
@@ -47,6 +48,7 @@ pub const ITEM_ENERGY: ItemCapabilityKey<dyn EnergyHandler> = ItemCapabilityKey 
     name: "horizon:item_energy",
     default: None,
     fallback: Some(super::long_energy_capability::clamped_item),
+    crossing: None,
     handler: PhantomData,
 };
 

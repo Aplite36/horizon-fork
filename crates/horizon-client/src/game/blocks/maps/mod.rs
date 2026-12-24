@@ -833,6 +833,15 @@ impl Default for Maps {
         }
     }
 }
+impl Maps {
+    /// A login makes a new `ClientLevel`, which holds no map yet: what the last
+    /// world or server sent goes, and the atlas slots showing it.
+    pub(super) fn forget_level(&mut self) {
+        self.data = Default::default();
+        self.missing.clear();
+        self.slots.forget();
+    }
+}
 /// `MapColor.getColorFromPackedId` as RGBA bytes (NONE is transparent).
 fn packed_rgba(packed: u8) -> [u8; 4] {
     horizon_client::blocks::map_color_rgba(packed)

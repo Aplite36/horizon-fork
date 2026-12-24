@@ -692,6 +692,12 @@ pub(super) struct Remote {
     /// teleport, so a prediction made before it keeps its block but not its snap.
     last_teleport_sequence: i32,
     pub(super) position_sender: horizon_client::player_sync::PositionSender,
+    /// Where the server still has the local player after a client mod moved it
+    /// (`set_local_player_position`), until the next position report goes out: the base a
+    /// relative teleport of the server's applies to, since the server's own position is
+    /// the one it moves. Dropped when the server places the player another way (a teleport,
+    /// a seat, a bed, a new level).
+    pub(in crate::game) local_position_base: Option<Vec3>,
     last_input: u8,
     was_sprinting: bool,
     /// The slot the server last heard (`MultiPlayerGameMode.carriedIndex`): a cell, so `send` can
@@ -1131,7 +1137,7 @@ impl Game<'_> {
     fn item_id(&self, name: &str) -> i32 {
         self.item_id_body(name)
     }
-    pub(super) fn to_stack(&self, s: &Option<Stack>) -> Option<ItemStack> {
+    pub(in crate::game) fn to_stack(&self, s: &Option<Stack>) -> Option<ItemStack> {
         self.to_stack_body(s)
     }
     pub(super) fn to_network(&self, s: &Option<ItemStack>) -> Option<Stack> {
@@ -2878,6 +2884,8 @@ mod native_entity_tests;
 #[cfg(test)]
 mod dimension_transition_tests;
 #[cfg(test)]
+mod map_session_tests;
+#[cfg(test)]
 mod previous_game_mode_tests;
 
 #[cfg(test)]
@@ -2885,6 +2893,9 @@ mod respawn_cooldown_tests;
 
 #[cfg(test)]
 mod unpredicted_use_tests;
+
+#[cfg(test)]
+mod server_item_use_tests;
 
 #[cfg(test)]
 mod effect_blend_tests;

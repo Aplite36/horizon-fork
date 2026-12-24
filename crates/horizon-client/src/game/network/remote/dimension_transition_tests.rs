@@ -2,6 +2,7 @@ use crate::game::{Game, native_entity_refs::tests::with_client_game};
 use horizon_client::hud::HudBatch;
 use horizon_protocol::{
     connection::Pipe,
+    entity_data::{Value, serializer},
     packets::play::{self, Clientbound},
 };
 use mod_api::{
@@ -210,5 +211,62 @@ fn dimension_transition_draw_distinguishes_login_death_respawn_and_travel() {
             .unwrap();
             check_packet_transitions(game, &probe);
         });
+    });
+}
+
+/// A proxy's next server starts its level without the last one's entities being removed, and both
+/// number their entities from 1 (#27992).
+#[test]
+#[ignore = "daily"]
+fn a_glow_ends_with_the_entity_that_had_it() {
+    with_client_game(|game| {
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "GlowTest").unwrap();
+        login(game);
+        let builtin = &game.remote.as_ref().unwrap().builtin;
+        let kinds = builtin.get("minecraft:entity_type").unwrap();
+        let kind = kinds.id("minecraft:armor_stand").unwrap();
+        let add = |game: &mut Game<'_>| {
+            game.handle_packet(Clientbound::AddEntity(play::AddEntity {
+                id: 57,
+                uuid: 57,
+                kind,
+                position: [0.5, 70.0, 0.5],
+                velocity: [0.0; 3],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            }))
+            .unwrap();
+            game.tracked_entity_glowing(57)
+        };
+        let set_glowing = |game: &mut Game<'_>| {
+            game.handle_packet(Clientbound::SetEntityData(play::SetEntityData {
+                id: 57,
+                values: vec![(0, serializer::BYTE, Value::Byte(0x40))],
+            }))
+            .unwrap();
+            game.tracked_entity_glowing(57)
+        };
+
+        assert!(!add(game));
+        assert!(set_glowing(game));
+        assert!(!add(game), "another entity took the id");
+
+        assert!(set_glowing(game));
+        login(game);
+        assert!(!game.tracked_entity_glowing(57), "level reset");
+        assert!(!add(game), "another server's entity has the id");
+        assert!(set_glowing(game));
+        game.handle_packet(Clientbound::RemoveEntities(play::RemoveEntities {
+            ids: vec![57],
+        }))
+        .unwrap();
+        assert!(!game.tracked_entity_glowing(57), "removed entity");
+
+        login(game);
+        assert!(!set_glowing(game), "no entity has the id");
+        assert!(!add(game), "the data came before the entity");
     });
 }

@@ -1817,6 +1817,7 @@ impl Item {
                         | H::GraphicsApi
                         | H::TerrainPipeline
                         | H::TranslucentBatching
+                        | H::SimpleDistantDecorations
                         | H::SimpleDistantMobs
                 )
                 | Item::Vanilla(
@@ -3725,6 +3726,8 @@ mod tests {
         // Changing a presetless setting keeps the preset; a preset-controlled one marks Custom.
         set_key(&mut s, "shadowCache", "false").unwrap();
         assert!(!s.horizon.shadow_cache);
+        set_key(&mut s, "simpleDistantDecorations", "16").unwrap();
+        assert_eq!(s.horizon.simple_distant_decorations, 16);
         assert_eq!(s.horizon.preset, Preset::Performance);
         set_key(&mut s, "fog", "false").unwrap();
         assert!(!s.horizon.fog);

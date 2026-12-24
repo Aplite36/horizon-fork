@@ -274,7 +274,7 @@ impl Game<'_> {
                     f.bounds()
                 };
                 let distance = ray_box(eye, direction, reach, bounds)?;
-                (distance < reach).then_some((f, distance))
+                (distance < reach).then_some((&**f, distance))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }

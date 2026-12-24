@@ -552,7 +552,8 @@ impl Game<'_> {
         self.hook.begin_loan();
         std::mem::swap(&mut self.hook, &mut play.hook);
         let adv_loaded = std::mem::replace(&mut self.adv.loaded, true);
-        let last_inventory = std::mem::replace(&mut self.adv.last_inventory, play.last_inventory);
+        let last_inventory =
+            std::mem::replace(&mut self.adv.last_inventory, play.last_inventory.take());
         let levitation = std::mem::replace(&mut self.adv.levitation, play.levitation);
         let marks = std::mem::replace(&mut self.adv.marks, std::mem::take(&mut play.marks));
         // `ServerPlayer.readAdditionalSaveData`: the Nether entry and the last blast's

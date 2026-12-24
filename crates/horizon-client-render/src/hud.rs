@@ -2694,7 +2694,15 @@ fn clip_quad(q: [HudVertex; 6], [x0, y0, x1, y1]: [f32; 4], out: &mut Vec<HudVer
         find(x_hi, y_hi),
         find(x_lo, y_hi),
     );
-    let (Some(tl), Some(tr), Some(br), Some(bl)) = rect else {
+    let rect = match rect {
+        (Some(tl), Some(tr), Some(br), Some(bl))
+            if (0..2).all(|i| ((tl.uv[i] + br.uv[i]) - (tr.uv[i] + bl.uv[i])).abs() <= 1e-5) =>
+        {
+            Some((tl, tr, br, bl))
+        }
+        _ => None,
+    };
+    let Some((tl, tr, br, bl)) = rect else {
         for tri in [[q[0], q[1], q[2]], [q[3], q[4], q[5]]] {
             let area = (tri[1].pos[0] - tri[0].pos[0]) * (tri[2].pos[1] - tri[0].pos[1])
                 - (tri[2].pos[0] - tri[0].pos[0]) * (tri[1].pos[1] - tri[0].pos[1]);

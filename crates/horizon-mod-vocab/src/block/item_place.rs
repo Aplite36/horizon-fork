@@ -343,16 +343,36 @@ pub struct ItemCapabilityKey<T: ?Sized + 'static> {
     /// Asked only when neither a provider nor the game answered: another key's answer, adapted
     /// to this one (the 32-bit and 64-bit item energy keys' views of each other).
     pub(crate) fallback: Option<fn(&mut dyn ServerHost, &ItemPlace) -> Option<Capability<T>>>,
+    /// For a key made with [`Self::extension`]: how its providers cross between native and wasm
+    /// mods.
+    pub(crate) crossing: Option<crate::parts::ItemCrossing<T>>,
     pub(crate) handler: PhantomData<fn() -> Box<T>>,
 }
 
+impl<T: ?Sized + crate::Extension> ItemCapabilityKey<T> {
+    /// A mod's own item capability whose handler trait is marked `#[mod_api::extension]`,
+    /// answered across native and wasm mods as
+    /// [`CapabilityKey::extension`](crate::CapabilityKey::extension) is.
+    pub const fn extension(name: &'static str) -> Self {
+        Self {
+            name,
+            default: None,
+            fallback: None,
+            crossing: Some(crate::parts::ItemCrossing::item()),
+            handler: PhantomData,
+        }
+    }
+}
+
 impl<T: ?Sized + 'static> ItemCapabilityKey<T> {
-    /// A mod's own item capability, answered only by the parts registered for it.
+    /// A mod's own item capability, answered only by the parts registered for it, for mods of
+    /// their own target and wasm group ([`Self::extension`] for one answered across them).
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,
             default: None,
             fallback: None,
+            crossing: None,
             handler: PhantomData,
         }
     }
@@ -396,6 +416,7 @@ pub const ITEM_ITEMS: ItemCapabilityKey<dyn ResourceHandler<ItemResource>> = Ite
         }
     }),
     fallback: None,
+    crossing: None,
     handler: PhantomData,
 };
 
@@ -1005,7 +1026,7 @@ impl ItemPlace {
                         .then(|| table.item_provider(key.name, stack.item(), index))
                         .flatten()
                 },
-                crate::ItemProviderOf::get::<T>,
+                |provider| provider.get::<T>(key.crossing.as_ref()),
                 |provider, host| provider.provide(host, self),
                 |host| {
                     game = key.default.and_then(|default| default(host, self, &stack));

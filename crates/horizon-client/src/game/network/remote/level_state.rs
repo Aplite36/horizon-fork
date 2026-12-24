@@ -236,6 +236,7 @@ impl Game<'_> {
         r.creative_drops = 0;
         self.ambience.moodiness = 0.0;
         r.position_sender = Default::default();
+        r.local_position_base = None;
         r.predictions.clear();
         self.set_mode_id(spawn.game_type);
         // handleLogin / handleRespawn: `MultiPlayerGameMode.setLocalMode(gameType,
@@ -279,6 +280,7 @@ impl Game<'_> {
             self.clear_client_particles();
             if let Some(r) = self.remote.as_mut() {
                 r.entities.clear();
+                r.glowing.clear();
                 r.general_entities.clear();
                 r.entity_mirror.clear();
                 r.passenger_vehicles.clear();

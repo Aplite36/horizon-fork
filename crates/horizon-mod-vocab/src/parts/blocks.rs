@@ -84,7 +84,12 @@ impl dyn Registrar + '_ {
         + Sync
         + 'static,
     ) {
-        self.provide_block_capability(key.name, block, false, acquiring_block(*block, provider));
+        self.provide_block_capability(
+            key.name,
+            block,
+            false,
+            acquiring_block(*block, provider).crossing(key.crossing.as_ref()),
+        );
     }
     /// `block_capability`, asked ahead of the game's own provider.
     pub fn block_capability_before_game<T: ?Sized + 'static>(
@@ -101,7 +106,12 @@ impl dyn Registrar + '_ {
         + Sync
         + 'static,
     ) {
-        self.provide_block_capability(key.name, block, true, acquiring_block(*block, provider));
+        self.provide_block_capability(
+            key.name,
+            block,
+            true,
+            acquiring_block(*block, provider).crossing(key.crossing.as_ref()),
+        );
     }
     /// Answer capability `key` for block `block` with `provider`, as [`Self::block_capability`]
     /// does, for a provider that also answers
@@ -124,6 +134,7 @@ impl dyn Registrar + '_ {
         + 'static,
     ) {
         let (provider, discovery) = block_provider(*block, provider);
+        let provider = provider.crossing(key.crossing.as_ref());
         self.discoverable_block_capability(key.name, block, false, provider, discovery);
     }
     /// `block_capability_offer`, asked ahead of the game's own provider.
@@ -143,6 +154,7 @@ impl dyn Registrar + '_ {
         + 'static,
     ) {
         let (provider, discovery) = block_provider(*block, provider);
+        let provider = provider.crossing(key.crossing.as_ref());
         self.discoverable_block_capability(key.name, block, true, provider, discovery);
     }
 }

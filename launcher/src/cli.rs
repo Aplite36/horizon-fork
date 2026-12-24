@@ -1407,9 +1407,12 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             let installed = backend::installed();
             for r in &releases {
                 let state = match (installed.contains(&r.tag), r.asset.is_some()) {
-                    (true, _) => "installed",
+                    (true, _) => tr("installed"),
                     (false, true) => "",
-                    (false, false) => "no build for this platform",
+                    (false, false) if r.withdrawn => {
+                        tr("This version can no longer be downloaded.")
+                    }
+                    (false, false) => tr("No build for this platform"),
                 };
                 println!("{:<15} {}  {}", r.tag, r.date, state);
             }

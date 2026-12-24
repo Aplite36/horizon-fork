@@ -361,6 +361,34 @@ Native and wasm mods can't call each other's functions: they live in different a
 
 **What a cross-target addon compiles against.** It needs the library's types and keys without its code. That means the library publishes them in a crate that holds no state (types, keys, traits, Wire derives). Whether that becomes a declared part of the package model, or mixed targets are refused outright, is question 1. The existing rule *one dependency model, two build targets* means whichever is chosen has to hold for both targets.
 
+### Capabilities across targets: `#[mod_api::extension]` (horizon-rust/horizon#27537, second part)
+
+This is stage 7 for capabilities, the one a real library needs now (an AE2 add-on, wasm, using Mekanism's chemical capability, native). It needs none of stages 1 to 6: a capability's names, order, owner and refusals are the game's already, and only the handler's calls have to cross.
+
+```rust
+// the library (or a types crate both mods depend on)
+#[mod_api::extension]
+pub trait ChemicalHandler: Send + Sync {
+    fn tanks(&self, host: &mut dyn ServerHost) -> usize;
+    fn insert(&self, host: &mut dyn ServerHost, tx: &Transaction, chemical: &str, amount: u64) -> u64;
+    fn contents(&self, host: &mut dyn ServerHost, tank: usize) -> Option<ChemicalStack>; // ChemicalStack: #[derive(Wire)]
+}
+pub const CHEMICAL: CapabilityKey<dyn ChemicalHandler> = CapabilityKey::extension("mekanism:chemical");
+```
+
+| Point | Rule |
+|---|---|
+| Opt-in | `#[mod_api::extension]` on the trait, and the key made with `CapabilityKey::extension`, `ItemCapabilityKey::extension` or `EntityCapabilityKey::extension` (whose context `C` must be `Wire`; its layout is mixed into the identity). A key made with `new` stays as it is: its providers answer only their own target and group. |
+| Methods | Each takes `&self`, then `host: &mut dyn ServerHost`, then arguments that are `Wire` values, `&T` of one, `&str`, `&[T]`, or an `Option` of those borrows; it returns a `Wire` value that is also `Default`. Anything else (generic methods, `&mut` arguments, other hosts, returned trait objects) fails to compile, naming the method. |
+| What the macro writes | `mod_api::Extension` for `dyn ChemicalHandler`: the trait's identity (the protocol version `extension/v1`, its unqualified name, each method's name, and the Wire layout of each argument and return, in order), a proxy that implements the trait by encoding each call, and a server that decodes a call and makes it on a real handler. |
+| Registration | A provider registered with an extension key is kept twice: as itself, so lookups on its own target and in its own wasm group still call it directly (no encoding, as today), and as a crossing provider (`BlockExtensionProvider`, `ItemExtensionProvider`, `EntityExtensionProvider`, whose entity context comes encoded) that gives the hidden `ExtensionHandler` (`call(host, method, args) -> Option<Vec<u8>>`, with `Some` for success even when the answer is empty and `None` for failure). These are exported handler traits, so they cross the boundary as a `mod_api` capability handler does (a host-held object for a native provider, a wasm handler for a wasm one). The provider enums get one `Extension` case for it, holding a derived record per kind (`BlockExtension`, `ItemExtension`, `EntityExtension`: the trait's name and identity, the provider as itself and its crossing form). It has no hand-written codec, so no existing call's codec hash moves, and the surface report can read its shape. |
+| Lookup | Asked by a mod that can't take the provider as itself (the other target, or another wasm group), the lookup takes the crossing provider if its identity is the key's handler's. The handler it gets is the macro's proxy: each call is the method's index and its encoded arguments, served on the provider's target with the host of the call, and its encoded answer comes back. The game forwards bytes; it never decodes a mod's type. Order, `before_game`, the player's switch and a disabled provider follow the one list, as for any provider. |
+| Identity | Two mods may each write the trait (a shared types crate, or the addon's own copy): what makes them one capability is the identity. Registering one capability name with two identities is refused as two handler types, naming both mods. A lookup whose handler's identity differs from a provider's passes it over and warns once, naming the trait and both mods. |
+| A call that can't complete | The other target's mod stopped (a trap) or let go of the handler. Outside a transaction the call answers the return type's `Default`, and the stop is reported as for any wasm handler. In an open transaction it panics (`extension_unanswered`), as the handler's own panic would on one target: `host.transaction` aborts as the panic passes, so a caller can't take the default for a no-op and commit what the provider wrote before it stopped. |
+| Older mods | A mod built with an SDK before this one gets an `Extension` case as an own provider it passes over (`#[wire(since)]`), so nothing it does changes. |
+
+Part kinds and service interfaces would cross the same way once they exist (stages 4 and 5). Mod hooks and mod registries (stages 2 and 3) don't exist yet, so they don't cross yet either.
+
 ## Library extension points
 
 A library mod publishes its own hooks and functions for other mods to use.

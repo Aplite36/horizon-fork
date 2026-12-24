@@ -261,9 +261,12 @@ pub(crate) fn installed_block_providers(
 /// continuing to the next candidate.
 pub(crate) fn ask_block_providers_ref<T: ?Sized + 'static>(
     host: &mut dyn ServerHost,
-    entity_parts: &[CapabilityPart<BlockProviderOf>],
-    block_parts: &[CapabilityPart<BlockProviderOf>],
+    (entity_parts, block_parts): (
+        &[CapabilityPart<BlockProviderOf>],
+        &[CapabilityPart<BlockProviderOf>],
+    ),
     at: BlockSide,
+    crossing: Option<&super::BlockCrossing<T>>,
     game: impl FnOnce(&mut dyn ServerHost) -> bool,
 ) -> Answer<T> {
     let mut game = Some(game);
@@ -275,7 +278,7 @@ pub(crate) fn ask_block_providers_ref<T: ?Sized + 'static>(
         {
             return Answer::Game;
         }
-        let Some(provider) = part.provider.get::<T>() else {
+        let Some(provider) = part.provider.get::<T>(crossing) else {
             continue;
         };
         let _guard = crate::mark_mod(part.mod_id, "block_capability");
@@ -343,7 +346,7 @@ pub fn has_block_capability<T: ?Sized + 'static>(
         let Some(provider) = &part.discovery else {
             continue;
         };
-        if part.provider.get::<T>().is_none() {
+        if part.provider.get::<T>(key.crossing.as_ref()).is_none() {
             continue;
         }
         let _guard = crate::mark_mod(part.mod_id, "block_capability");

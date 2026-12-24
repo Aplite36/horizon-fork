@@ -2187,6 +2187,53 @@ mod tests {
     use super::*;
     use crate::buf::Codec;
 
+    /// `ClientboundTransferPacket` gained its properties map in 26.4: a 26.3 client gets the host
+    /// and port alone, and a 26.3 server's packet reads as one with no properties.
+    #[test]
+    fn a_transfer_has_properties_from_26_4_on() {
+        use crate::packets::configuration::Transfer;
+        let transfer = Transfer {
+            host: "a.example".into(),
+            port: 25566,
+            properties: vec![("_id".into(), "x".into())],
+        };
+        let mut old = Writer::new();
+        old.string("a.example");
+        old.varint(25566);
+        for (state, id, body) in [
+            (
+                State::Configuration,
+                packet_ids::configuration::clientbound::TRANSFER,
+                configuration::Clientbound::Transfer(transfer.clone()).encode(),
+            ),
+            (
+                State::Play,
+                packet_ids::play::clientbound::TRANSFER,
+                play::Clientbound::Transfer(transfer.clone()).encode(),
+            ),
+        ] {
+            let older = ServerVersion::V26_3.clientbound_id_down(state, id).unwrap();
+            let s = ClientSession::new(ServerVersion::V26_3);
+            s.writing.store(to_u8(state), Ordering::Release);
+            let sent = s.clientbound(&body).unwrap().unwrap();
+            let mut r = Reader::new(&sent);
+            assert_eq!(r.varint().unwrap(), older);
+            assert_eq!(r.rest(), old.data);
+
+            let session = crate::adapter::session::Session::new(ServerVersion::V26_3);
+            let (up, payload) =
+                crate::adapter::translate::clientbound(&session, state, id, &old.data)
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(up, id);
+            let payload = payload.expect("rewritten");
+            let mut r = Reader::new(&payload);
+            assert_eq!(r.string(32767).unwrap(), "a.example");
+            assert_eq!(r.varint().unwrap(), 25566);
+            assert_eq!(r.rest(), [0]);
+        }
+    }
+
     #[test]
     fn registry_entry_text_takes_the_1_21_4_compound_form() {
         use horizon_core::nbt::Tag;

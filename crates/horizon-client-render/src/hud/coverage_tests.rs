@@ -58,7 +58,7 @@ fn dynamic_texture_sampler_options_filter_and_clamp() {
         eprintln!("no HUD adapter: skipped");
         return;
     };
-    let mut batch = HudBatch::scratch([6, 2]);
+    let mut batch = HudBatch::scratch([4, 2]);
     batch.dynamic_store = Some(Default::default());
     let commands = [
         DynamicTextureCommand::Create {
@@ -94,18 +94,19 @@ fn dynamic_texture_sampler_options_filter_and_clamp() {
     quad(&mut batch, Blend::DynamicTexture(1), u32::MAX, 0.0, 2.25);
     // u = 0.5 is halfway between the two texels, so linear filtering blends red and green.
     quad(&mut batch, Blend::DynamicTexture(2), u32::MAX, 2.0, 0.5);
-    // u = 0.4 with nearest filtering picks the red texel instead of blending with green.
-    quad(&mut batch, Blend::DynamicTexture(1), u32::MAX, 4.0, 0.4);
+    // u = 0.4 with nearest filtering picks the red texel instead of blending with green. Over the
+    // inner half of the other two, as the target is four pixels wide.
+    quad(&mut batch, Blend::DynamicTexture(1), u32::MAX, 1.0, 0.4);
     gpu.prepare(&batch);
     let (pixels, _) = gpu.draw(&batch, 0.0, 0.0, false);
     assert_eq!(&pixels[..4], &[0, 255, 0, 255], "clamp-to-edge");
-    let filtered = &pixels[8..12];
+    let filtered = &pixels[12..16];
     assert!(
         (100..=155).contains(&filtered[0]) && (100..=155).contains(&filtered[1]),
         "linear filtering blended {filtered:?}"
     );
     assert_eq!(
-        &pixels[16..20],
+        &pixels[4..8],
         &[255, 0, 0, 255],
         "nearest filtering keeps the red texel"
     );

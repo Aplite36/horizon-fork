@@ -3897,6 +3897,9 @@ mod commands;
 #[path = "region_teleport_tests/block_entities.rs"]
 mod block_entities;
 
+#[path = "region_teleport_tests/queued_entities.rs"]
+mod queued_entities;
+
 #[path = "region_teleport_tests/region_pearls.rs"]
 mod region_pearls;
 

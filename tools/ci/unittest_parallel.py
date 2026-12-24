@@ -150,9 +150,10 @@ def child(arguments, output):
         os.dup2(output.fileno(), 2)
         # Subprocess workloads start in ROOT. A fork keeps the original working directory.
         os.chdir(ROOT)
-        # A script's sys.path starts with its own directory; `python -c` starts with the working directory (ROOT).
-        here = os.path.dirname(os.path.abspath(__file__))
-        sys.path[:] = ["" if entry == here else entry for entry in sys.path]
+        # A script's sys.path starts with its own directory, links resolved; `python -c` starts with the working
+        # directory (ROOT). Only that entry: PYTHONPATH may name the same directory.
+        if sys.path[0] == os.path.dirname(os.path.realpath(__file__)):
+            sys.path[0] = ""
         # The namespace `python -c` hands the module: __main__ holds only what LOAD imports, argv is its own.
         main = types.ModuleType("__main__")
         sys.modules["__main__"] = main

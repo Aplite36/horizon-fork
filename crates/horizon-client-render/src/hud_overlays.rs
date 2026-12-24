@@ -871,6 +871,9 @@ pub struct ItemDecorations {
     pub count_text: Option<String>,
     /// The count's ARGB colour, if not vanilla's white.
     pub count_color: Option<u32>,
+    /// Draw a count of three digits and more smaller, to fit the slot: for a Horizon server's menu icons
+    /// ([`item_decorations`]).
+    pub shrink_wide_count: bool,
     /// `isBarVisible`: `getBarWidth` and `getBarColor` (RGB).
     pub bar: Option<(i32, u32)>,
     /// `ItemCooldowns.getCooldownPercent` of the stack.
@@ -900,9 +903,9 @@ pub fn item_decorations(x: i32, y: i32, d: &ItemDecorations, font: &Font) -> Vec
         let amount = d.count_text.clone().unwrap_or_else(|| d.count.to_string());
         let w = font.width(&amount) as i32;
         let color = d.count_color.unwrap_or(crate::hud_layout::WHITE);
-        // Three digits and more (a menu's shown count) shrink into the slot, towards its
-        // corner; vanilla's counts stop at two.
-        let shrink = d.count_text.is_none() && d.count >= 100 && w > 16;
+        // Three digits and more (a Horizon mod menu's shown count) shrink into the slot, towards its
+        // corner. Vanilla draws such a count full size, so other servers' counts stay that way.
+        let shrink = d.shrink_wide_count && d.count_text.is_none() && d.count >= 100 && w > 16;
         let (mut left, mut top) = (x + 19 - 2 - w, y + 6 + 3);
         if shrink {
             let scale = 16.0 / w as f32;

@@ -492,7 +492,7 @@ pub(super) struct CameraEntities<'a> {
     pub displays: &'a std::collections::HashMap<i32, super::text_displays::RemoteTextDisplay>,
     pub dropped: &'a [ItemEntity],
     pub orbs: &'a [ExperienceOrb],
-    pub falling: &'a [super::FallingBlock],
+    pub falling: &'a [Box<super::FallingBlock>],
     pub paintings: &'a [Painting],
     pub cushions: &'a [Cushion],
     pub others: &'a [super::commands::OtherEntity],

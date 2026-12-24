@@ -22,7 +22,7 @@ fn a_falling_part_hears_each_airborne_tick_and_not_the_landing() {
         game.world.set(0, 60, 0, stone).unwrap();
         let sand = registry.default_state("minecraft:sand").unwrap();
         let at = Vec3::new(0.5, 70.0, 0.5);
-        game.falling.push(FallingBlock {
+        game.falling.push(Box::new(FallingBlock {
             on_ground: false,
             support: Default::default(),
             attachment_lifetime: Default::default(),
@@ -44,7 +44,7 @@ fn a_falling_part_hears_each_airborne_tick_and_not_the_landing() {
             damage: Default::default(),
             saved: None,
             size_answer: None,
-        });
+        }));
         let mut ticks = 0;
         while !game.falling.is_empty() {
             assert!(ticks < 200, "the sand never landed");
@@ -120,7 +120,7 @@ fn sand_at(game: &mut crate::game::Game<'_>, id: u32) {
         .default_state("minecraft:sand")
         .unwrap();
     let at = Vec3::new(0.5, 70.0, 0.5);
-    game.falling.push(FallingBlock {
+    game.falling.push(Box::new(FallingBlock {
         on_ground: false,
         support: Default::default(),
         attachment_lifetime: Default::default(),
@@ -142,7 +142,7 @@ fn sand_at(game: &mut crate::game::Game<'_>, id: u32) {
         damage: Default::default(),
         saved: None,
         size_answer: None,
-    });
+    }));
 }
 
 fn with_recorder(check: impl FnOnce(&mut crate::game::Game<'_>, &Heard)) {

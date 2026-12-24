@@ -36,9 +36,11 @@ pub(super) fn references<'a>(
     value: &Value,
     registry: Registry,
     visitor: &'a mut Fields,
+    warnings: &mut Vec<(String, String)>,
 ) -> Result<std::vec::Drain<'a, Reference>, Vec<String>> {
     visitor.follow = true;
     visitor.value(value, registry, "");
+    warnings.append(&mut visitor.warnings);
     if visitor.errors.is_empty() {
         Ok(visitor.references.drain(..))
     } else {
@@ -54,6 +56,8 @@ pub(super) struct Fields {
     registries: Option<Registries>,
     references: Vec<Reference>,
     errors: Vec<String>,
+    /// What vanilla refuses and Horizon only warns of, as `(path, problem)`.
+    warnings: Vec<(String, String)>,
     follow: bool,
 }
 
@@ -223,6 +227,7 @@ impl Fields {
             _ => &[],
         };
         self.require(value, path, required);
+        self.warn_condition(value, path);
         match value_kind(value) {
             "all_of" | "any_of" => self.set(
                 &value["terms"],
@@ -249,6 +254,34 @@ impl Fields {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The rest of `LootItemConditionTypes`' decoding. It only warns: singleplayer has no
+    /// safe mode to offer a world whose pack this would newly refuse.
+    fn warn_condition(&mut self, value: &Value, path: &str) {
+        let kind = value_kind(value);
+        let required: &[&str] = match kind {
+            "environment_attribute_check" => &["attribute", "value"],
+            "enchantment_active_check" => &["active"],
+            // A mod's own kind, or a missing type, which already refuses.
+            _ if kind.is_empty() || kind.contains(':') => &[],
+            "all_of" | "any_of" | "inverted" | "random_chance"
+            | "random_chance_with_enchanted_bonus" | "entity_properties" | "entity_scores"
+            | "killed_by_player" | "match_block" | "match_tool" | "table_bonus"
+            | "survives_explosion" | "damage_source_properties" | "location_check"
+            | "weather_check" | "time_check" | "int_value_check" | "float_value_check" => &[],
+            _ => {
+                let problem = format!("Unknown loot condition type {kind}");
+                self.warnings.push((path.to_owned(), problem));
+                return;
+            }
+        };
+        for key in required {
+            if value.get(*key).is_none_or(Value::is_null) {
+                let problem = format!("No key {key} in loot condition {kind}");
+                self.warnings.push((path.to_owned(), problem));
+            }
         }
     }
 

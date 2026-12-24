@@ -120,6 +120,15 @@ impl<'a> Context<'a> {
 
         this.emit_start();
 
+        let globals = u32::try_from(frontend.global_variables.len()).unwrap_or(u32::MAX);
+        let taken = frontend.function_globals.get().saturating_add(globals);
+        frontend.function_globals.set(taken);
+        if taken > super::FUNCTION_GLOBALS_LIMIT {
+            return Err(Error {
+                kind: ErrorKind::FunctionGlobalsLimitExceeded,
+                meta: Span::default(),
+            });
+        }
         for &(ref name, lookup) in frontend.global_variables.iter() {
             this.add_global(name, lookup)?
         }

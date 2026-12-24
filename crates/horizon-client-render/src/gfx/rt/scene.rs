@@ -106,6 +106,7 @@ impl Renderer {
         // A frame still on the submit thread binds the kept resources `take_over` or `retire`
         // destroys: its submission would fail on them.
         self.land_frame();
+        self.pack_loads = self.pack_loads.wrapping_add(1);
         let capabilities = pack.as_ref().and_then(|p| p.capabilities());
         // The size the pack's frames draw at (`NativePack::start_frame`), before its first.
         let window = [self.config.width, self.config.height];

@@ -89,6 +89,11 @@
     "category": "immutable cache",
     "reason": "Empty or set-once resolved registry lookup returned when no installed Parts inventory supplies one."
   },
+  "parts/extension.rs::warn_identity::WARNED": {
+    "type": "std::sync::Mutex<Option<HashSet<(String,String)>>>",
+    "category": "diagnostic latch",
+    "reason": "Pairs of extension trait names already warned about (a provider of another version of the trait passed over by a lookup), so each pair is logged once per process. It only gates the log line, never which provider a lookup takes."
+  },
   "parts/fluids.rs::resolved_fluids::EMPTY": {
     "type": "OnceLock<horizon_mod_runtime::registry_keys::Names>",
     "category": "immutable cache",

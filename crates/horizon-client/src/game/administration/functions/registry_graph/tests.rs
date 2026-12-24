@@ -35,6 +35,49 @@ fn shared_targets_and_unknown_fields_are_not_cycles_or_references() {
 }
 
 #[test]
+fn conditions_vanilla_cannot_decode_are_warned_of_and_not_refused() {
+    let mut fields = fields::Fields::default();
+    for (condition, warned) in [
+        (
+            json!({"type":"inverted", "term":{"type":"no_such"}}),
+            Some((".term", "Unknown loot condition type no_such")),
+        ),
+        (
+            json!({"type":"minecraft:environment_attribute_check", "value":1}),
+            Some((
+                "",
+                "No key attribute in loot condition environment_attribute_check",
+            )),
+        ),
+        (
+            json!({"type":"enchantment_active_check"}),
+            Some((
+                "",
+                "No key active in loot condition enchantment_active_check",
+            )),
+        ),
+        (json!({"type":"mymod:anything"}), None),
+        (json!({"type":"random_chance", "chance":1}), None),
+    ] {
+        let mut warnings = Vec::new();
+        let checked =
+            fields::references(&condition, Registry::Predicate, &mut fields, &mut warnings);
+        assert!(checked.is_ok(), "{condition}");
+        let expected = warned.map(|(at, problem)| (at.to_owned(), problem.to_owned()));
+        assert_eq!(warnings, Vec::from_iter(expected), "{condition}");
+    }
+}
+
+#[test]
+fn a_loads_condition_warnings_stop_at_twenty() {
+    let warnings: BTreeSet<String> = (10..35).map(|i| i.to_string()).collect();
+    let lines = warning_lines(&warnings);
+    assert_eq!(lines.len(), 21);
+    assert_eq!(lines[19], "29");
+    assert_eq!(lines[20], "Horizon: and 5 more");
+}
+
+#[test]
 fn binding_errors_precede_cycles_and_include_inline_holders() {
     let mut graph = Graph::default();
     predicate(
@@ -374,7 +417,7 @@ fn only_the_highest_resource_and_replaced_tag_entries_are_admitted() {
     let conditions = LoadConditions::default();
     let check = |packs: &[&DataPack]| {
         let none = BTreeMap::new();
-        check(packs, Registries::default(), &conditions, &mod_data, &none)
+        check(packs, Registries::default(), &conditions, &mod_data, &none, &mut Default::default())
     };
     assert!(check(&[&low, &high]).is_ok());
     assert!(check(&[&high, &low]).is_err());
@@ -401,15 +444,23 @@ fn a_mods_bad_files_are_skipped_and_a_world_packs_refuse_the_load() {
     use horizon_assets::resource_source::Resource;
     let vanilla = tempfile::tempdir().unwrap();
     let truth = r#"{"type":"minecraft:all_of","terms":[]}"#;
-    let replaced = vanilla.path().join("data/minecraft/predicate/replaced.json");
+    let replaced = vanilla
+        .path()
+        .join("data/minecraft/predicate/replaced.json");
     std::fs::create_dir_all(replaced.parent().unwrap()).unwrap();
     std::fs::write(&replaced, truth).unwrap();
     let files = [
         ("p/predicate/good", truth),
         ("p/predicate/no_type", r#"{"terms":[]}"#),
-        ("p/predicate/unbound", r#"{"type":"inverted","term":"p:no_type"}"#),
+        (
+            "p/predicate/unbound",
+            r#"{"type":"inverted","term":"p:no_type"}"#,
+        ),
         ("p/predicate/loop", r#"{"type":"inverted","term":"p:loop"}"#),
-        ("p/tags/predicate/yes", r#"{"values":["p:good","p:missing"]}"#),
+        (
+            "p/tags/predicate/yes",
+            r#"{"values":["p:good","p:missing"]}"#,
+        ),
         ("p/loot_table/no_rolls", r#"{"pools":[{"entries":[]}]}"#),
         ("minecraft/predicate/replaced", "[]"),
     ];
@@ -433,12 +484,19 @@ fn a_mods_bad_files_are_skipped_and_a_world_packs_refuse_the_load() {
             &LoadConditions::default(),
             &mod_data,
             &BTreeMap::new(),
+            &mut Default::default(),
         )
     };
     let (_, skipped) = check("vanilla").unwrap();
     let mut predicates = BTreeMap::from(
-        ["p:good", "p:no_type", "p:loop", "p:unbound", "minecraft:replaced"]
-            .map(|id| (id.to_owned(), Value::Null)),
+        [
+            "p:good",
+            "p:no_type",
+            "p:loop",
+            "p:unbound",
+            "minecraft:replaced",
+        ]
+        .map(|id| (id.to_owned(), Value::Null)),
     );
     skipped.restore("predicate", &mut predicates);
     let truth = serde_json::from_str(truth).unwrap();
@@ -451,6 +509,14 @@ fn a_mods_bad_files_are_skipped_and_a_world_packs_refuse_the_load() {
     );
     assert!(skipped.contains("loot_table/p:no_rolls"));
     assert!(check("world").is_err());
+    // A data pack a mod registered is no part of the content mods' data, and is a mod's all the same.
+    assert!(
+        check("mod/p:datapack")
+            .unwrap()
+            .1
+            .contains("loot_table/p:no_rolls")
+    );
+    assert!(check("file/p").is_err());
 }
 
 /// Vanilla's file of a tag and the mods' reach the check as one. Only the entries that name nothing
@@ -496,7 +562,7 @@ fn a_mods_tag_entries_that_name_nothing_leave_the_others() {
     let conditions = LoadConditions::default();
     let check = |packs: &[&DataPack]| {
         let none = BTreeMap::new();
-        check(packs, Registries::default(), &conditions, &mod_data, &none)
+        check(packs, Registries::default(), &conditions, &mod_data, &none, &mut Default::default())
     };
     let user = || json!({"type":"minecraft:any_of","terms":"#minecraft:t"});
     let (tags, skipped) = check(&[&content]).unwrap();
@@ -508,15 +574,34 @@ fn a_mods_tag_entries_that_name_nothing_leave_the_others() {
     );
     assert!(skipped.contains("predicate/two:broken"));
     assert!(!skipped.contains("predicate/one:user"));
+    let (append, _) = pack(
+        "mod/three:pack",
+        &[(
+            "minecraft/tags/predicate/t",
+            r#"{"values":["three:missing","two:good"]}"#,
+        )],
+    );
+    let (tags, _) = check(&[&content, &append]).unwrap();
+    let mut predicates = BTreeMap::from([("one:user".to_owned(), user())]);
+    tags.expand_predicates(&mut predicates);
+    assert_eq!(
+        predicates["one:user"]["terms"],
+        json!(["minecraft:x", "one:good", "two:good"])
+    );
+
     let (world, _) = pack(
         "world",
-        &[("minecraft/tags/predicate/t", r#"{"values":["one:missing"]}"#)],
+        &[(
+            "minecraft/tags/predicate/t",
+            r#"{"values":["one:missing"]}"#,
+        )],
     );
     let error = check(&[&content, &world]).err().unwrap();
     assert!(error.to_string().contains("one:missing"), "{error}");
 
     // A pack hides the predicate vanilla's own entry names: refused, though the mods name it too.
-    let filter = r#"{"pack":{},"filter":{"block":[{"namespace":"minecraft","path":"predicate/x.json"}]}}"#;
+    let filter =
+        r#"{"pack":{},"filter":{"block":[{"namespace":"minecraft","path":"predicate/x.json"}]}}"#;
     let filter = [("pack.mcmeta".to_owned(), Resource::bytes(filter.into()))];
     let hides = DataPack::from_source("world".into(), ResourceSource::indexed(filter.into()));
     let error = check(&[&content, &hides]).err().unwrap();
@@ -559,4 +644,43 @@ fn a_modifier_or_slot_source_field_takes_a_tag() {
         assert!(!accepts(json!("#p:absent")));
         assert!(!accepts(json!(["#p:all"])));
     }
+}
+
+#[test]
+fn a_skipped_registered_override_respects_the_packs_filter() {
+    use horizon_assets::resource_source::Resource;
+    let root = tempfile::tempdir().unwrap();
+    let path = "data/minecraft/predicate/x.json";
+    let file = root.path().join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, r#"{"type":"all_of","terms":[]}"#).unwrap();
+    let vanilla = DataPack::builtin(root.path());
+    let filter =
+        r#"{"pack":{},"filter":{"block":[{"namespace":"minecraft","path":"predicate/x.json"}]}}"#;
+    let upper = DataPack::from_source(
+        "mod/p:pack".into(),
+        ResourceSource::indexed(
+            [
+                ("pack.mcmeta".to_owned(), Resource::bytes(filter.into())),
+                (path.to_owned(), Resource::bytes(b"{}".to_vec())),
+            ]
+            .into(),
+        ),
+    );
+    let data = ModData {
+        source: &ResourceSource::default(),
+        root: root.path(),
+    };
+    let (_, skipped) = check(
+        &[&vanilla, &upper],
+        Registries::default(),
+        &LoadConditions::default(),
+        &data,
+        &BTreeMap::new(),
+        &mut Default::default(),
+    )
+    .unwrap();
+    let mut predicates = BTreeMap::from([("minecraft:x".to_owned(), Value::Null)]);
+    skipped.restore("predicate", &mut predicates);
+    assert!(predicates.is_empty());
 }

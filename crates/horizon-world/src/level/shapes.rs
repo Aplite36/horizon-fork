@@ -11,7 +11,7 @@ use horizon_core::{
 };
 use {
     super::{
-        LevelAccess, Sim,
+        Behaviours, LevelAccess, Sim,
         classes::Class,
         query::{axis_of, clockwise, counter_clockwise, is_horizontal},
         states::BlockId,
@@ -24,6 +24,24 @@ use {
 const GEYSER_ERUPTION_START: &str = "minecraft:block.potent_sulfur.geyser_eruption";
 /// `SoundEvents.GEYSER_CONTINUOUS_START`.
 const GEYSER_CONTINUOUS_START: &str = "minecraft:block.potent_sulfur.geyser_continuous_eruption";
+
+impl Behaviours {
+    /// `JukeboxBlockEntity.isInPlaylistMode`: the block above is a
+    /// `JUKEBOX_CONTAINERS` tag member holding a container block entity,
+    /// except a chest that is one half of a double chest.
+    pub fn jukebox_is_in_playlist_mode<L: LevelAccess + ?Sized>(
+        &self,
+        level: &L,
+        pos: BlockPos,
+    ) -> bool {
+        let above_pos = above(pos);
+        let above_state = level.block_state(above_pos);
+        self.in_set(above_state, &self.tags.jukebox_containers)
+            && level.block_entity_is_container(above_pos)
+            && !(self.instance_of(above_state, Class::Chest)
+                && self.table.text(above_state, self.props.kind) != "single")
+    }
+}
 
 impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     /// `BlockState.updateShape(level, ticks, pos, direction, neighbourPos, neighbourState, random)`.
@@ -628,7 +646,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             Class::Jukebox => table.set_bool(
                 state,
                 p.playlist_mode,
-                self.jukebox_is_in_playlist_mode(pos),
+                b.jukebox_is_in_playlist_mode(&*self.level, pos),
             ),
             Class::Ladder => {
                 if dir.opposite() == b.facing(state) && !self.can_survive(state, pos) {
@@ -934,19 +952,6 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         self.block_event(pos, b.block(state), 0, 0);
         self.sound(pos, &sound.into(), 1.0, 1.0);
         self.game_event_state(pos, "minecraft:block_activate", state);
-    }
-
-    /// `JukeboxBlockEntity.isInPlaylistMode`: the block above is a
-    /// `JUKEBOX_CONTAINERS` tag member holding a container block entity,
-    /// except a chest that is one half of a double chest.
-    pub(crate) fn jukebox_is_in_playlist_mode(&self, pos: BlockPos) -> bool {
-        let b = self.b;
-        let above_pos = above(pos);
-        let above_state = self.above_state(pos);
-        b.in_set(above_state, &b.tags.jukebox_containers)
-            && self.level.block_entity_is_container(above_pos)
-            && !(b.instance_of(above_state, Class::Chest)
-                && b.table.text(above_state, b.props.kind) != "single")
     }
     fn bed_neighbour_direction(&self, state: BlockStateId) -> Direction {
         let facing = self.b.facing(state);

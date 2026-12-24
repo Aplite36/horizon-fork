@@ -101,6 +101,23 @@ pub trait Joined {
     fn touch(&mut self) {}
 }
 
+/// A boxed entity joins as what it holds: a list that takes rows out of its middle moves one
+/// pointer a row for a large kind.
+impl<T: Joined + ?Sized> Joined for Box<T> {
+    fn join_seq(&self) -> JoinSeq {
+        (**self).join_seq()
+    }
+    fn set_join_seq(&mut self, seq: JoinSeq) {
+        (**self).set_join_seq(seq);
+    }
+    fn grid_point(&self) -> Option<[f64; 3]> {
+        (**self).grid_point()
+    }
+    fn touch(&mut self) {
+        (**self).touch();
+    }
+}
+
 /// The existing pass-specific order of survivors and nested spawns.
 #[derive(Clone, Copy, Debug)]
 pub enum RestoreOrder {

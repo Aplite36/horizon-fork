@@ -619,10 +619,9 @@ impl Game<'_> {
                 return true;
             }
             if item_used && held_block {
-                let consumable = held
+                let info = held
                     .as_ref()
-                    .and_then(|stack| self.items().get(&stack.item).cloned())
-                    .filter(|info| info.consumable.is_some());
+                    .and_then(|stack| self.items().get(&stack.item).cloned());
                 let placed = if reacts {
                     None
                 } else {
@@ -632,11 +631,12 @@ impl Game<'_> {
                 // BlockItem.useOn: a consumable that could not be placed is used
                 // (Item.use), which the server does for this same packet. CONSUME
                 // does not swing, and a full player's FAIL still ends the click.
-                // Adventure's can_place_on leaves the placing to the server.
+                // `start_eating` asks the stack, so a head the server made edible is
+                // eaten too. Adventure's can_place_on leaves the placing to the server.
                 if !reacts
                     && placed.is_none()
                     && self.may_build()
-                    && let Some(info) = &consumable
+                    && let Some(info) = &info
                 {
                     self.with_hand(hand, |g| g.start_eating(info));
                 }

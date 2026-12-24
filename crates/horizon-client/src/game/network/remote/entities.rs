@@ -94,6 +94,7 @@ impl Game<'_> {
                 );
             }
 
+            r.glowing.remove(&id);
             r.entities.insert(
                 id,
                 Tracked {

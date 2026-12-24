@@ -870,6 +870,7 @@ impl Game<'_> {
         }
         self.sync_dirty_tick_chunks();
         self.restore_failed_chunks();
+        self.save_moved_items(|_, _, _| true);
         let owed = if drain {
             self.mark_owed_light()
         } else {
@@ -920,6 +921,9 @@ impl Game<'_> {
         }
         if !region {
             self.save_raids();
+        }
+        if terminal_shutdown && !region {
+            self.save.write_refused(durable)?;
         }
         if durable || census.is_some() {
             if !self.region_write_allowed() {

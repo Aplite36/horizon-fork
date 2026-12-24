@@ -56,3 +56,32 @@ pub use horizon_mod_api_macros::__subscriptions;
 /// #[mod_api::horizon_mod] impl Hooks for B {}
 /// ```
 pub use horizon_mod_api_macros::{horizon_mod, horizon_part, if_installed};
+
+/// Mark a mod's own capability handler trait so that its capability is answered across native
+/// and wasm mods: a wasm mod looks up a native mod's handler, and the reverse
+/// (`docs/modding/src/concepts/capabilities/own-capability.md`).
+///
+/// Make the capability's key with `CapabilityKey::extension` (or `ItemCapabilityKey::extension`,
+/// `EntityCapabilityKey::extension`). Each method takes `&self`, then
+/// `host: &mut dyn ServerHost`, then Wire values (by value, `&T`, `&str`, `&[T]` or an `Option`
+/// of one of those borrows), and answers a Wire value that is also `Default`: the answer when the
+/// other side can't complete the call (its mod stopped).
+///
+/// ```ignore
+/// #[mod_api::extension]
+/// pub trait ChemicalHandler: Send + Sync {
+///     fn tanks(&self, host: &mut dyn mod_api::ServerHost) -> usize;
+///     fn insert(&self, host: &mut dyn mod_api::ServerHost, tx: &mod_api::Transaction, chemical: &str, amount: u64) -> u64;
+/// }
+/// pub const CHEMICAL: mod_api::CapabilityKey<dyn ChemicalHandler> =
+///     mod_api::CapabilityKey::extension("mekanism:chemical");
+/// ```
+///
+/// A `&mut` argument does not compile:
+/// ```compile_fail
+/// #[mod_api::extension]
+/// pub trait Bad: Send + Sync {
+///     fn fill(&self, host: &mut dyn mod_api::ServerHost, into: &mut Vec<u8>);
+/// }
+/// ```
+pub use horizon_mod_api_macros::extension;

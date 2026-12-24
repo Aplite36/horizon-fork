@@ -20,7 +20,7 @@ serde = { version = "1", features = ["derive"] }
 unicode_names2 = "=2.0.0"
 
 [target.'cfg(unix)'.dependencies]
-# `no_follow::open`: O_NOFOLLOW and ELOOP for the target.
+# `no_follow::open`: O_NOFOLLOW and ELOOP for the target. `settings_file::write`: fsync.
 rustix = { version = "1.1.6", features = ["fs"] }
 
 # The binaries hold no tests (the library does): `cargo test` builds no empty test harness for them, each of which

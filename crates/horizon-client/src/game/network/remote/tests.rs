@@ -2912,6 +2912,7 @@ fn client_handles_reach_a_custom_level() {
         assert_eq!(game.dimension_facts_for(stale_key).coordinate_scale, 1.0);
         let mut registries = (*game.remote.as_ref().unwrap().registries).clone();
         let json = serde_json::json!({"min_y": 0, "height": 256,
+        "logical_height": 256, "has_skylight": true, "has_ceiling": false,
         "coordinate_scale": 4.0, "ambient_light": 0.3,
         "attributes": {"minecraft:gameplay/fast_lava": true},
         "horizon": {"sky": {
@@ -2967,8 +2968,6 @@ fn client_handles_reach_a_custom_level() {
             ("coordinate_scale", serde_json::json!(0.0)),
             ("coordinate_scale", serde_json::json!("NaN")),
             ("coordinate_scale", serde_json::Value::Null),
-            ("ambient_light", serde_json::json!("NaN")),
-            ("ambient_light", serde_json::Value::Null),
             ("monster_spawn_block_light_limit", serde_json::json!(16)),
             ("monster_spawn_block_light_limit", serde_json::json!(-1)),
             ("skybox", serde_json::json!("invalid")),
@@ -2987,6 +2986,21 @@ fn client_handles_reach_a_custom_level() {
             game.enter_remote_dimension(&spawn, false, Reason::Other);
             assert_eq!(game.dimension_type().coordinate_scale, 8.0, "{field}");
             assert!(game.dimension_type().fast_lava);
+        }
+        // An ambient light that is no number refuses the registries, as vanilla's codec does.
+        for value in [serde_json::json!("NaN"), serde_json::Value::Null] {
+            let mut invalid = json.clone();
+            invalid["ambient_light"] = value;
+            let mut registries = (*game.remote.as_ref().unwrap().registries).clone();
+            registries.registries.insert(
+                "minecraft:dimension_type".into(),
+                vec![(
+                    "minecraft:the_nether".into(),
+                    Some(horizon_client::scoreboard::json_to_tag(&invalid)),
+                )],
+            );
+            let why = game.set_registries(Arc::new(registries)).unwrap_err();
+            assert!(why.to_string().contains("ambient_light"), "{why}");
         }
         let min = f64::from(1.0E-5_f32);
         let max = 30_000_000.0_f64;
@@ -8379,6 +8393,127 @@ fn client_chat_clear_can_keep_the_chat() {
 
 #[test]
 #[ignore = "daily"]
+fn a_relative_teleport_after_a_client_position_write_counts_from_the_servers_position() {
+    use super::super::native_entity_refs::tests::with_client_game;
+    use horizon_protocol::packets::play::{self, Clientbound as C, relative as rel};
+    use horizon_protocol::player_displacement::{self, Displacement};
+
+    with_client_game(|game| {
+        let (_reader, _writer) = connect_menu_test(game);
+        spawn_menu_test(game);
+        let stone = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        for x in [0, 1] {
+            game.world.chunks.insert(
+                (x, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(x, 0)),
+            );
+        }
+        // The server's first position packet creates the player.
+        game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+            teleport: 1,
+            position: [8.5, 70.0, 8.5],
+            delta: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            relatives: 0,
+        }))
+        .unwrap();
+        let start = game.player.as_ref().unwrap().position;
+        assert_eq!([start.x, start.y, start.z], [8.5, 70.0, 8.5]);
+        // Feet exactly on the top of stone under the destination, and contacts left from
+        // where the player was.
+        let target = [start.x + 3.0, 70.0, start.z];
+        game.world
+            .set(target[0].floor() as i32, 69, target[2].floor() as i32, stone)
+            .unwrap();
+        {
+            let p = game.player.as_mut().unwrap();
+            p.ground.on_ground = false;
+            p.collision.horizontal = true;
+        }
+
+        assert!(<dyn mod_api::ClientHost>::set_local_player_position(
+            game, target
+        ));
+        let p = game.player.as_ref().unwrap();
+        assert!(p.ground.on_ground, "ground is found at the destination");
+        assert!(!p.collision.horizontal, "the last move's contacts are gone");
+
+        // The server moves the player it has (at `start`) 10 along x, and puts y and z
+        // exactly: x lands 10 from where the server had the player, not from the prediction.
+        game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+            teleport: 2,
+            position: [10.0, 80.0, 3.5],
+            delta: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            relatives: rel::X,
+        }))
+        .unwrap();
+        let at = game.player.as_ref().unwrap().position;
+        assert_eq!([at.x, at.y, at.z], [start.x + 10.0, 80.0, 3.5]);
+        assert_eq!(game.previous_position.x, start.x + 10.0);
+        assert!(game.remote.as_ref().unwrap().local_position_base.is_none());
+
+        // A move of the mod's, then a displacement of the server's before the report: the
+        // server's base moves by the displacement too, and a relative teleport counts from it.
+        assert!(<dyn mod_api::ClientHost>::set_local_player_position(
+            game,
+            [at.x + 4.0, at.y, at.z]
+        ));
+        // Its acknowledgement may not be deliverable in this fixture; the move is what counts.
+        let _ = game.remote_player_displacement(&player_displacement::encode(Displacement {
+            sequence: 1,
+            delta: [2.0, 0.0, 0.0],
+        }));
+        game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+            teleport: 3,
+            position: [10.0, 0.0, 0.0],
+            delta: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            relatives: rel::X | rel::Y | rel::Z,
+        }))
+        .unwrap();
+        let after = game.player.as_ref().unwrap().position;
+        assert_eq!(after.x, at.x + 2.0 + 10.0);
+
+        // A move of the mod's, then the player boards, rides off and gets down before the
+        // report: a relative teleport counts from where the player is, not from before the ride.
+        game.spawn_entity(40, 40, "minecraft:player", [2.0, 70.0, 3.0], [0.0; 3]);
+        assert!(<dyn mod_api::ClientHost>::set_local_player_position(
+            game,
+            [after.x - 4.0, after.y, after.z]
+        ));
+        for passengers in [vec![7], vec![]] {
+            game.handle_packet(C::SetPassengers(play::SetPassengers {
+                vehicle: 40,
+                passengers,
+            }))
+            .unwrap();
+        }
+        assert!(game.riding.is_none());
+        game.player.as_mut().unwrap().position.x = 40.5;
+        game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+            teleport: 4,
+            position: [1.0, 0.0, 0.0],
+            delta: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            relatives: rel::X | rel::Y | rel::Z,
+        }))
+        .unwrap();
+        assert_eq!(game.player.as_ref().unwrap().position.x, 41.5);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn client_menu_contents_synced_fires_once_per_sync_of_the_open_menu() {
     use super::super::native_entity_refs::tests::with_client_game;
     use horizon_core::nbt::Tag;
@@ -8494,4 +8629,75 @@ fn client_menu_contents_synced_fires_once_per_sync_of_the_open_menu() {
             });
         },
     );
+}
+
+/// `ClientHost::client_item_entity_stack` after the server replaces a drawn stack with an empty
+/// one: the item is still drawn, and the read says what was sent.
+#[test]
+#[ignore = "daily"]
+fn an_emptied_dropped_item_reads_no_stack() {
+    use super::super::{execution_role::ExecutionRole, native_entity_refs::tests::with_game};
+    use horizon_client::level_loading::Reason;
+    use horizon_protocol::{
+        connection::Pipe,
+        entity_data::{Value, serializer},
+        item::Stack,
+        packets::play::{self, Clientbound as C, SpawnInfo},
+    };
+
+    with_game(|game| {
+        game.options.execution_role = ExecutionRole::Client;
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "EmptiedDropTest").unwrap();
+        let spawn = SpawnInfo {
+            dimension_type: 0,
+            dimension: "minecraft:overworld".into(),
+            game_type: 0,
+            previous_game_type: None,
+            flat: true,
+            last_death: None,
+            portal_cooldown: 0,
+            sea_level: 63,
+        };
+        game.enter_remote_dimension(&spawn, false, Reason::Other);
+        let remote = game.remote.as_mut().unwrap();
+        remote.logged_in = true;
+        remote.entity_id = 7;
+        let kind = remote
+            .builtin
+            .get("minecraft:entity_type")
+            .unwrap()
+            .id("minecraft:item")
+            .unwrap();
+        let stone = remote
+            .builtin
+            .get("minecraft:item")
+            .unwrap()
+            .id("minecraft:stone")
+            .unwrap();
+        game.handle_packet(C::AddEntity(play::AddEntity {
+            id: 31,
+            uuid: 9,
+            kind,
+            position: [10.0, 64.0, 12.0],
+            velocity: [0.0; 3],
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        }))
+        .unwrap();
+        let item = game.entity(31).unwrap();
+        let mut send = |stack: Option<Stack>| {
+            game.handle_packet(C::SetEntityData(play::SetEntityData {
+                id: 31,
+                values: vec![(8, serializer::ITEM_STACK, Value::Item(stack))],
+            }))
+            .unwrap();
+            let host: &dyn mod_api::ClientHost = game;
+            host.client_item_entity_stack(item).map(|s| s.count())
+        };
+        assert_eq!(send(Some(Stack::new(stone, 5))), Some(5));
+        assert_eq!(send(None), None);
+    });
 }

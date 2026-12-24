@@ -1922,8 +1922,15 @@ def end_portal_entities():
         *setup(f'{end} forceload add 0 0',
                f'{end} fill 2 209 2 6 209 6 minecraft:stone',
                f'{end} fill 2 210 2 6 215 6 minecraft:air',
-               f'{end} setblock 4 210 4 minecraft:end_portal',
-               f'{end} summon minecraft:pig 4.5 210.5 4.5 {{NoAI:1b,NoGravity:1b,Tags:["end_portal_mob"]}}'),
+               f'{end} setblock 4 210 4 minecraft:end_portal'),
+        # An ownerless pearl has no player credits gate. Keep it suspended so that
+        # we observe the arrival before an impact could discard it.
+        *setup(f'{end} summon minecraft:ender_pearl 4.5 210.5 4.5 {{NoGravity:1b}}'),
+        {'op': 'tick', 'n': 10},
+        cmd(f'{end} execute unless entity @e[type=minecraft:ender_pearl,{local}]', expect_result=1),
+        cmd(f'/execute in minecraft:overworld if entity @e[type=minecraft:ender_pearl,{local}]', expect_result=1),
+        *setup(f'/execute in minecraft:overworld run kill @e[type=minecraft:ender_pearl,{local}]'),
+        *setup(f'{end} summon minecraft:pig 4.5 210.5 4.5 {{NoAI:1b,NoGravity:1b,Tags:["end_portal_mob"]}}'),
         {'op': 'tick', 'n': 10},
         cmd(f'{end} execute if entity @e[tag=end_portal_mob,{local}]'),
         cmd(f'/execute in minecraft:overworld if entity @e[tag=end_portal_mob,{local}]'),
@@ -2165,8 +2172,25 @@ def items_and_loot():
         cmd('/item replace entity @s hotbar.0 from entity @e[tag=c,limit=1] container.26'),
         cmd('/data get entity @e[tag=c,limit=1] Items'),
         cmd('/execute if items entity @e[tag=h,limit=1] container.* minecraft:gold_ingot'),
+        # The other names of the same slot ids, on carts, a chest boat and a chest raft, and a counted /loot
+        # replace that goes on by slot id. A plain boat has no slots.
+        *setup('/summon minecraft:oak_chest_boat 8.5 210 4.5 {NoGravity:1b,Tags:["b"]}',
+               '/summon minecraft:bamboo_chest_raft 10.5 210 4.5 {NoGravity:1b,Tags:["r"]}',
+               '/summon minecraft:oak_boat 12.5 210 4.5 {NoGravity:1b,Tags:["p"]}'),
+        *[cmd(f'/item replace entity @e[tag={tag},limit=1] {slot} with minecraft:{item}')
+          for tag in ('c', 'b', 'r', 'h')
+          for slot, item in (('contents', 'stone'), ('hotbar.1', 'dirt'), ('inventory.0', 'sand'),
+                             ('container.26', 'gravel'), ('container.27', 'gravel'), ('weapon.mainhand', 'gravel'))],
+        cmd('/item replace entity @e[tag=p,limit=1] container.0 with minecraft:stone'),
+        *[cmd(f'/execute if items entity @e[tag={tag},limit=1] {slot} minecraft:stone')
+          for tag in ('c', 'b', 'r') for slot in ('contents', 'container.0', 'hotbar.0', 'inventory.*')],
+        *[cmd(f'/loot replace entity @e[tag={tag},limit=1] {slot} {count} loot {{pools:[]}}')
+          for tag in ('c', 'b') for slot, count in (('contents', 2), ('hotbar.8', 2))],
+        cmd('/data get entity @e[tag=c,limit=1] Items'),
+        cmd('/data get entity @e[tag=b,limit=1] Items'),
+        cmd('/data get entity @e[tag=r,limit=1] Items'),
         cmd('/clear @s'),
-        *setup('/kill @e[tag=c]', '/kill @e[tag=h]'),
+        *setup('/kill @e[tag=c]', '/kill @e[tag=h]', '/kill @e[tag=b]', '/kill @e[tag=r]', '/kill @e[tag=p]'),
         *setup('/setblock 3 206 3 minecraft:air', '/setblock 2 205 2 minecraft:air', '/kill @e[type=minecraft:item]', '/gamemode creative'),
     ]
 
@@ -3047,6 +3071,10 @@ def advancement_reward_fixtures(group_names):
         fixtures.update({'h24861:worn': sword({'minecraft:damage': {'damage': 5}}),
                          'h24861:sharp': sword({'minecraft:enchantments': [{'enchantments': 'minecraft:sharpness'}]}),
                          'h24861:smite': sword({'minecraft:enchantments': [{'enchantments': 'minecraft:smite'}]})})
+        fixtures['h12904:both'] = {'criteria': {'held': {'trigger': 'minecraft:inventory_changed',
+            'conditions': {'items': [{'items': 'minecraft:iron_sword'}, {'items': 'minecraft:stone'}]}}}}
+        fixtures['h12904:helmet'] = {'criteria': {'held': {'trigger': 'minecraft:inventory_changed',
+            'conditions': {'items': [{'items': 'minecraft:iron_helmet'}]}}}}
     if 'crafting recipe priority' in group_names:
         fixtures.update({f'h295:{name}': {'criteria': {'crafted': {
                              'trigger': 'minecraft:crafter_recipe_crafted', 'conditions': {'recipes': recipe}}}}
@@ -7329,6 +7357,26 @@ def inventory_changed_components():
         ops += [cmd('/item replace entity @s hotbar.0 with ' + stack), {'op': 'tick', 'n': 2},
                 cmd('/execute if items entity @s hotbar.0 minecraft:iron_sword', expect_result=1),
                 granted('h24861:worn', worn), granted('h24861:sharp', sharp), granted('h24861:smite', False)]
+    # A single predicate sees only the changed stack, multiple predicates see the inventory.
+    ops += setup('/item replace entity @s hotbar.1 with stone')
+    ops += [{'op': 'tick', 'n': 2}, granted('h12904:both', True)]
+    ops += setup('/advancement revoke @s only h24861:worn', '/advancement revoke @s only h12904:both')
+    ops += [cmd('/item replace entity @s hotbar.2 with dirt'), {'op': 'tick', 'n': 2},
+            granted('h24861:worn', False), granted('h12904:both', True),
+            cmd('/item replace entity @s hotbar.3 with iron_sword[damage=5]'), {'op': 'tick', 'n': 2},
+            granted('h24861:worn', True)]
+    # A chest has no armor or offhand slots. The next player menu broadcast
+    # sees both changes against the equipment held before opening the chest.
+    ops += setup('/setblock 8 229 8 stone', '/tp @s 8.5 230 8.5 0 0', '/setblock 10 230 8 chest',
+                 '/advancement revoke @s only h12904:helmet')
+    ops += [{'op': 'use_block', 'pos': [10, 230, 8], 'face': 1, 'sequence': 1},
+            {'op': 'menu_state', 'label': 'inventory-chest', 'expect_observation': {'own_slots': 27}},
+            cmd('/item replace entity @s armor.head with iron_helmet', expect_result=1),
+            cmd('/item replace entity @s weapon.offhand with iron_sword[enchantments={smite:1}]', expect_result=1),
+            {'op': 'tick', 'n': 2}, granted('h12904:helmet', False), granted('h24861:smite', False),
+            {'op': 'close_menu'}, {'op': 'tick', 'n': 2},
+            granted('h12904:helmet', True), granted('h24861:smite', True)]
+    ops += setup('/setblock 10 230 8 air', '/setblock 8 229 8 air')
     return ops + setup('/clear @s')
 
 

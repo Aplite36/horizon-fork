@@ -10,6 +10,18 @@ const FALLING_CACHE_PER_STATE: usize = 16;
 /// cache however many states a server sends falling blocks of.
 const FALLING_CACHE_TOTAL: usize = 2048;
 
+/// The cell under the feet of a box that stands in one column of cells.
+fn one_column(bounds: Aabb) -> Option<BlockPos> {
+    let (min, max) = (bounds.min_position(), bounds.max_position());
+    (min.x.floor() == max.x.floor() && min.z.floor() == max.z.floor()).then(|| {
+        BlockPos::new(
+            min.x.floor() as i32,
+            (min.y - 1.0e-6).floor() as i32,
+            min.z.floor() as i32,
+        )
+    })
+}
+
 impl Game<'_> {
     /// Cache only model-dependent work, never an entity's seed, light or pose.
     pub(super) fn falling_model_vertices(
@@ -104,6 +116,20 @@ impl Game<'_> {
         }
         vertices
     }
+    /// Whether every cell inside `bounds` holds air: no fluid or `entityInside`.
+    /// Cells it only touches don't count (`checkInsideBlocks` deflates the box).
+    fn all_air(&self, bounds: Aabb) -> bool {
+        let (min, max) = (bounds.min_position(), bounds.max_position());
+        let low = |v: f64| (v + 1.0e-7).floor() as i32;
+        let high = |v: f64| (v - 1.0e-7).floor() as i32;
+        let facts = self.res.facts();
+        (low(min.x)..=high(max.x)).all(|x| {
+            (low(min.z)..=high(max.z)).all(|z| {
+                (low(min.y)..=high(max.y)).all(|y| facts.is_air(self.world.block(x, y, z)))
+            })
+        })
+    }
+
     /// The end of a piston's `Entity.move(MoverType.PISTON, …)` for falling
     /// block `i` after a step of `moved`: `checkFallDamage` adds the drop and,
     /// on the ground, runs fallOn and posts HIT_GROUND after a fall, then
@@ -144,6 +170,9 @@ impl Game<'_> {
     /// its place in the list; the caller has checked it is ticking.
     /// `entities` are the boxes that stop its move.
     pub(in crate::game) fn tick_one_falling(&mut self, i: usize, entities: &[Aabb]) -> Result<()> {
+        if self.tick_falling_in_air(i, entities)? {
+            return Ok(());
+        }
         let entity_drops = self
             .ui
             .rules
@@ -178,6 +207,119 @@ impl Game<'_> {
         // unlike a continuing fall, they will never be put back into the list.
         self.falling.retire_extracted(id, join);
         Ok(())
+    }
+    /// [`Self::tick_one_falling`] for a tick that only moves the block: every cell its box crosses
+    /// is air, nothing stops it and no mod hears of the move, so no block, entity or listener can
+    /// tell the block from the list while it moves. It is written where it stands: `extract` and
+    /// `put_back` move the shorter side of the list, for thousands of blocks half of it each time.
+    /// False, with nothing changed, for any other tick.
+    fn tick_falling_in_air(&mut self, i: usize, entities: &[Aabb]) -> Result<bool> {
+        let f = &self.falling[i];
+        if mod_api::__private::listened(mod_api::HookId::EntityMove)
+            || self.entity_section_scope().is_some()
+            || self.res.facts().is_air(f.state)
+            || f.stuck.length_squared() > 1.0e-7
+            || f.portal.cooldown != 0
+            || f.portal.process.is_some()
+            || f.touched_water
+        {
+            return Ok(false);
+        }
+        let mut wanted = f.velocity;
+        wanted.y -= horizon_client::entity_rules::EntityRules::get_gravity(f);
+        let from = f.position;
+        let next = Vec3::new(from.x + wanted.x, from.y + wanted.y, from.z + wanted.z);
+        // Where it would be placed or dropped for leaving the world or its age is a full tick.
+        let age = f.age.wrapping_add(1);
+        let y = next.y.floor() as i32;
+        let outside = y <= self.world.bottom_y() || y >= self.world.top_y();
+        if age > 600 || age > 100 && outside {
+            return Ok(false);
+        }
+        let bounds = f.bounds();
+        // With the block's own size too: a mod may shrink it, and the portal step still sweeps
+        // that box.
+        let block = horizon_client::falling_block::bounds(from);
+        let swept = bounds.union_bounds(block).expand_towards(wanted);
+        let (min, max) = (swept.min_position(), swept.max_position());
+        // The cells of the whole move, which its effects, fall damage and concrete's water clip
+        // read; the collision below also reads the shapes that reach in from outside them.
+        let cell = |v: f64| v.floor() as i32;
+        for x in cell(min.x - 1.0e-7)..=cell(max.x + 1.0e-7) {
+            for z in cell(min.z - 1.0e-7)..=cell(max.z + 1.0e-7) {
+                for y in cell(min.y - 1.0e-7)..=cell(max.y + 1.0e-7) {
+                    if !self.res.facts().is_air(self.world.block(x, y, z)) {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        let context = CollisionContext::for_entity(
+            CollisionEntity {
+                identity: EntityIdentity(0),
+                kind: horizon_world::collision_context::EntityContextKind::Other,
+                y: from.y,
+                descending: false,
+                main_hand: None,
+            },
+            false,
+        );
+        let mut gate = horizon_client::move_gate::armed(
+            &self.loop_context,
+            f.id,
+            "minecraft:falling_block",
+            MoverType::SelfMovement,
+            wanted,
+        );
+        let mut collisions = collisions::EntityCollisions {
+            blocks: collisions::SceneCollisions {
+                world: &self.world,
+                binding: self.collision,
+                subject: Some(collisions::PowderSnowSubject {
+                    fall_distance: f.fall_distance,
+                    falling_block: true,
+                    ..Default::default()
+                }),
+            },
+            entities,
+            border: Some((self.border.geometry(), [from.x, from.z])),
+        };
+        let movement = horizon_client::move_gate::entities_resolve_with_context(
+            &mut gate,
+            &mut collisions,
+            bounds,
+            wanted,
+            0.0,
+            false,
+            context,
+        )?;
+        if movement != wanted {
+            return Ok(false);
+        }
+        let mut support = f.support;
+        horizon_client::entities::check_body_support(
+            &mut collisions.blocks,
+            next,
+            horizon_client::falling_block::bounds(next),
+            false,
+            Some(movement),
+            None,
+            &mut support,
+        );
+        let (id, join, state) = (f.id, f.join, f.state);
+        self.falling.update(i, |f| {
+            f.previous = from;
+            f.position = next;
+            f.age = age;
+            f.velocity = horizon_client::entity_rules::scale_air_drag(wanted);
+            f.on_ground = false;
+            f.support = support;
+            if movement.y < 0.0 {
+                f.fall_distance -= movement.y;
+            }
+        });
+        self.note_falling_tick(id, join, state);
+        Ok(true)
     }
     /// One `FallingBlockEntity.tick` move of `f`.
     pub(super) fn fall_step(
@@ -241,15 +383,40 @@ impl Game<'_> {
             entities,
             border: Some((self.border.geometry(), [f.position.x, f.position.z])),
         };
-        let movement = horizon_client::move_gate::entities_resolve_with_context(
-            &mut gate,
-            &mut collisions,
-            f.bounds(),
-            wanted,
-            0.0,
-            false,
-            context,
-        )?;
+        // Most falling blocks are either in open air or at rest on flat ground,
+        // waiting for the server: both are told from the cells alone, without the
+        // collision scan.
+        let bounds = f.bounds();
+        let swept = bounds.expand_towards(wanted);
+        let unobstructed = !gate.skipped()
+            && entities.is_empty()
+            // The resolver asks this of the swept box too.
+            && !(self.border.geometry()).is_inside_close_to_border(
+                f.position.x,
+                f.position.z,
+                swept,
+            );
+        let known = if !unobstructed {
+            None
+        } else if collisions.blocks.cells_without_collision(swept) {
+            Some(wanted)
+        } else {
+            collisions.blocks.level_ground_move(bounds, wanted)
+        };
+        let movement = match known {
+            Some(movement) => movement,
+            None => horizon_client::move_gate::entities_resolve_with_context(
+                &mut gate,
+                &mut collisions,
+                bounds,
+                wanted,
+                0.0,
+                false,
+                context,
+            )?,
+        };
+        // And with air in every cell it passes, no block, fluid or portal acts on it.
+        let through_air = known.is_some() && self.all_air(bounds.expand_towards(movement));
         let next = Vec3::new(
             f.position.x + movement.x,
             f.position.y + movement.y,
@@ -259,15 +426,27 @@ impl Game<'_> {
         f.position = next;
         if !gate.skipped() {
             f.on_ground = wanted.y < 0.0 && movement.y != wanted.y;
-            horizon_client::entities::check_body_support(
-                &mut collisions.blocks,
-                f.position,
-                horizon_client::falling_block::bounds(f.position),
-                f.on_ground,
-                Some(movement),
-                None,
-                &mut f.support,
-            );
+            let under = (known.is_some() && f.on_ground)
+                .then(|| one_column(horizon_client::falling_block::bounds(f.position)))
+                .flatten()
+                .filter(|p| {
+                    (collisions.blocks.binding).is_full_cube(self.world.block(p.x, p.y, p.z))
+                });
+            if let Some(under) = under {
+                // The only block `findSupportingBlock` could name.
+                f.support.supporting_block = Some(under);
+                f.support.on_ground_no_blocks = false;
+            } else {
+                horizon_client::entities::check_body_support(
+                    &mut collisions.blocks,
+                    f.position,
+                    horizon_client::falling_block::bounds(f.position),
+                    f.on_ground,
+                    Some(movement),
+                    None,
+                    &mut f.support,
+                );
+            }
         }
         let on_ground = !gate.skipped() && f.on_ground;
         // Entity.move stops it on the axes it collided on.
@@ -292,32 +471,36 @@ impl Game<'_> {
         let (registry, collision) = (self.pack.assets.registry, self.collision);
         let mut tops = Vec::new();
         let dims = horizon_client::pose::Dimensions::from_array(f.dims());
-        let effects = horizon_client::falling_block::apply_effects_from_blocks_of(
-            horizon_client::falling_block::Effects {
-                bounds: move |p| dims.bounds(p),
-                from,
-                to: f.position,
-                original: recorded.then_some(wanted),
-            },
-            &mut f.velocity,
-            &mut f.fall_distance,
-            &mut tops,
-            |p| {
-                use horizon_client::falling_block::Inside;
-                let name = &*facts.get(world.block(p.x, p.y, p.z)).name;
-                if name == "minecraft:cobweb" {
-                    Inside::Cobweb
-                } else if name == "minecraft:lava_cauldron" {
-                    Inside::LavaCauldron
-                } else if let Some(column) =
-                    horizon_client::motion::bubble_column_at(world, registry, facts, collision, p)
-                {
-                    Inside::BubbleColumn(column)
-                } else {
-                    Inside::Nothing
-                }
-            },
-        );
+        let effects = if through_air {
+            Default::default()
+        } else {
+            horizon_client::falling_block::apply_effects_from_blocks_of(
+                horizon_client::falling_block::Effects {
+                    bounds: move |p| dims.bounds(p),
+                    from,
+                    to: f.position,
+                    original: recorded.then_some(wanted),
+                },
+                &mut f.velocity,
+                &mut f.fall_distance,
+                &mut tops,
+                |p| {
+                    use horizon_client::falling_block::Inside;
+                    let name = &*facts.get(world.block(p.x, p.y, p.z)).name;
+                    if name == "minecraft:cobweb" {
+                        Inside::Cobweb
+                    } else if name == "minecraft:lava_cauldron" {
+                        Inside::LavaCauldron
+                    } else if let Some(column) =
+                        horizon_client::motion::bubble_column_at(world, registry, facts, collision, p)
+                    {
+                        Inside::BubbleColumn(column)
+                    } else {
+                        Inside::Nothing
+                    }
+                },
+            )
+        };
         if let Some(multiplier) = effects.stuck {
             f.stuck = multiplier;
         }
@@ -370,10 +553,12 @@ impl Game<'_> {
         for pos in tops {
             self.bubble_column_particles(pos);
         }
-        self.entity_powder_snow_particles(from, f.position, f.bounds(), f.velocity, false);
+        if !through_air {
+            self.entity_powder_snow_particles(from, f.position, f.bounds(), f.velocity, false);
+        }
         // The end of applyEffectsFromBlocks: `updateFallDistanceAndCheckFallDamage`, after the
         // blocks of the move, so what it fell through counts in the tick it lands too.
-        if !f.touched_water && (f.fall_distance > 0.0 || movement.y < 0.0) {
+        if !through_air && !f.touched_water && (f.fall_distance > 0.0 || movement.y < 0.0) {
             let record = MovementRecord {
                 from,
                 to: f.position,

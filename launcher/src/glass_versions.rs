@@ -909,7 +909,7 @@ impl Launcher {
             return self.glass_version_actions(&tag, cx).into_any_element();
         }
         if release.asset.is_none() {
-            let (line, download) = horizon_launcher::refusals::no_build_card();
+            let (line, download) = horizon_launcher::refusals::no_build_card(release.withdrawn);
             let line = ui::text(13., FontWeight::NORMAL, ink::QUIET).child(line);
             return match download {
                 Some(url) => line

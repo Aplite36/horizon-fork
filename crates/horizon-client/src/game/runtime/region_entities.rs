@@ -107,7 +107,11 @@ pub(super) struct Parcel {
     dropped: Vec<super::ItemEntity>,
     orbs: Vec<super::ExperienceOrb>,
     projectiles: Vec<horizon_client::projectiles::Projectile>,
-    falling: Vec<super::FallingBlock>,
+    #[expect(
+        clippy::vec_box,
+        reason = "parcels move already-boxed rows between regions without reallocation"
+    )]
+    falling: Vec<Box<super::FallingBlock>>,
     armor_stands: Vec<horizon_client::entities::ArmorStand>,
     cushions: Vec<horizon_client::entities::Cushion>,
     others: Vec<super::commands::OtherEntity>,
@@ -128,6 +132,7 @@ pub(super) struct Parcel {
 /// What a game remembers of entities by id, outside their own structs.
 #[derive(Default)]
 struct Memory {
+    stored_items: super::save_together::StoredItems,
     attachments: Vec<(u32, horizon_mod_runtime::attachments::Attachments)>,
     uuids: Vec<(u32, [i32; 4])>,
     raw: Vec<(u32, horizon_core::nbt::Tag)>,
@@ -1061,6 +1066,7 @@ impl Game<'_> {
             if let Some(s) = self.persist.passenger_slots.remove(&id) {
                 m.passenger_slots.push((id, s));
             }
+            (self.persist.stored_items).move_to(id, &mut m.stored_items);
             if self.persist.unsaved.remove(&id) {
                 m.unsaved.push(id);
             }
@@ -1187,6 +1193,7 @@ impl Game<'_> {
             .append(&mut ominous_spawners.into_iter().collect());
         self.tnts.extend(tnts);
         let Memory {
+            mut stored_items,
             attachments,
             uuids,
             raw,
@@ -1220,6 +1227,7 @@ impl Game<'_> {
         }
         self.persist.raw.extend(raw);
         self.persist.passenger_slots.extend(passenger_slots);
+        self.persist.stored_items.crossed(&mut stored_items);
         self.persist.unsaved.extend(unsaved);
         self.persist.no_physics.extend(no_physics);
         self.persist.forced_meta.extend(forced_meta);
@@ -1586,11 +1594,16 @@ impl Game<'_> {
     }
 
     /// `ThrownEnderpearl.onHit` for a thrower another game holds: their game takes them to `to` in this level.
-    pub(super) fn send_far_pearl(&mut self, uuid: u128, to: horizon_core::geometry::Vec3) {
+    pub(super) fn send_far_pearl(
+        &mut self,
+        uuid: u128,
+        to: horizon_core::geometry::Vec3,
+        on_cooldown: bool,
+    ) {
         let dim = self.dim;
         self.regions.tasks.entity(
             uuid,
-            move |w| w.take_far_pearl(uuid, dim, to),
+            move |w| w.take_far_pearl(uuid, dim, to, on_cooldown),
             None,
             self.regions.abandoned.as_deref(),
         );
@@ -1599,7 +1612,13 @@ impl Game<'_> {
     /// The pearl of the player `uuid` this game holds landed at `to` in level `dim`, in another game: as
     /// `ThrownEnderpearl.onHit` does for an owner it can take, 5% an endermite where they stood (when monsters
     /// spawn), 5 damage, and the teleport, handed on when `to` is another game's ground.
-    fn take_far_pearl(&mut self, uuid: u128, dim: Dim, to: horizon_core::geometry::Vec3) {
+    fn take_far_pearl(
+        &mut self,
+        uuid: u128,
+        dim: Dim,
+        to: horizon_core::geometry::Vec3,
+        on_cooldown: bool,
+    ) {
         use horizon_core::random::RandomSource;
         let Some(conn) = self
             .lan
@@ -1627,6 +1646,9 @@ impl Game<'_> {
                     && g.ui.difficulty != 0
                 {
                     g.spawn_mob_raw("minecraft:endermite", [from.x, from.y, from.z], false);
+                }
+                if on_cooldown {
+                    g.portals.player.cooldown = super::nether_portal::PLAYER_DELAY;
                 }
                 g.hurt_player_by("minecraft:ender_pearl", 5.0);
                 true

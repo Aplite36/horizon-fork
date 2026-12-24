@@ -296,6 +296,15 @@ impl Game<'_> {
             m.head_pitch = pitch;
         }
     }
+
+    /// Forgets the server's position of before a client mod's unsent move: the server has
+    /// placed the player another way since.
+    pub(in crate::game) fn drop_local_position_base(&mut self) {
+        if let Some(r) = self.remote.as_mut() {
+            r.local_position_base = None;
+        }
+    }
+
     /// ClientPacketListener.handleMovePlayer.
     pub(super) fn remote_teleport_body(&mut self, p: &play::PlayerPosition) -> Result<()> {
         use play::relative as rel;
@@ -304,6 +313,15 @@ impl Game<'_> {
             .as_ref()
             .map(|pl| (true, pl.position))
             .unwrap_or((false, Vec3::ZERO));
+        // A client mod moved the player ahead of the server (`set_local_player_position`) and
+        // the server has not heard of it: its relative axes count from where it has the
+        // player, not from the prediction, or the move would be applied twice.
+        let pending_base = self
+            .remote
+            .as_mut()
+            .and_then(|r| r.local_position_base.take())
+            .filter(|_| had_player);
+        let base = pending_base.unwrap_or(current);
         let velocity = self
             .player
             .as_ref()
@@ -311,9 +329,9 @@ impl Game<'_> {
             .unwrap_or(Vec3::ZERO);
         let pick = |bit: i32, base: f64, v: f64| if p.relatives & bit != 0 { base + v } else { v };
         let position = Vec3::new(
-            pick(rel::X, current.x, p.position[0]),
-            pick(rel::Y, current.y, p.position[1]),
-            pick(rel::Z, current.z, p.position[2]),
+            pick(rel::X, base.x, p.position[0]),
+            pick(rel::Y, base.y, p.position[1]),
+            pick(rel::Z, base.z, p.position[2]),
         );
         let yaw = if p.relatives & rel::Y_ROT != 0 {
             self.yaw + p.yaw
@@ -386,7 +404,8 @@ impl Game<'_> {
         // movement this tick made and an absolute one snaps to the target.
         if !self.replay.playing() {
             self.previous_position = if had_player {
-                let old = self.previous_position;
+                // After a client mod's move the old position is the one the server has too.
+                let old = pending_base.unwrap_or(self.previous_position);
                 Vec3::new(
                     pick(rel::X, old.x, p.position[0]),
                     pick(rel::Y, old.y, p.position[1]),

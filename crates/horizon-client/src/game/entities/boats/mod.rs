@@ -1766,6 +1766,19 @@ impl Game<'_> {
         );
     }
 
+    /// Edits the slots of chest boat `id` (the open menu's copy while one shows
+    /// it), as `edit_cart_slots` does a cart's: `ContainerEntity`'s slot access
+    /// unpacks the loot table first.
+    pub(super) fn edit_chest_boat_slots<R>(
+        &mut self,
+        id: u32,
+        edit: impl FnOnce(&mut [Option<ItemStack>]) -> R,
+    ) -> Option<R> {
+        let i = self.boats.iter().position(|b| b.id == id && b.chest)?;
+        self.unpack_boat_loot(i, false);
+        self.edit_entity_slots(id, |slots, _| edit(slots))
+    }
+
     /// `VehicleEntity.destroy(level, dropItem)`: the boat's item, carrying
     /// the vehicle's `CustomName` as `DataComponents.CUSTOM_NAME`, like
     /// the minecart's `cart_drop`.

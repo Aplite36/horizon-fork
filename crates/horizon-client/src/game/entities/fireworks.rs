@@ -222,6 +222,7 @@ impl Game<'_> {
         let mut rocket = self.new_rocket(at, stack, false, &mut random_source::entity());
         rocket.owner = Some(Who::Player);
         rocket.guest = self.lan_acting;
+        rocket.owner_uuid = self.player_uuid_of(rocket.guest);
         let id = rocket.id;
         self.rockets.push(rocket);
         // `Projectile.spawnProjectile`: the stack's `projectile_spawned` enchantment effects.
@@ -256,6 +257,9 @@ impl Game<'_> {
         rocket.angled = true;
         rocket.owner = owner;
         rocket.guest = self.lan_acting.filter(|_| owner == Some(Who::Player));
+        if owner == Some(Who::Player) {
+            rocket.owner_uuid = self.player_uuid_of(rocket.guest);
+        }
         let id = rocket.id;
         self.rockets.push(rocket);
         // `Projectile.spawnProjectileUsingShoot` runs the same spawned effects.
@@ -336,6 +340,7 @@ impl Game<'_> {
         let mut rocket = self.new_rocket(at, stack, true, &mut random_source::entity());
         rocket.owner = Some(Who::Player);
         rocket.guest = self.lan_acting;
+        rocket.owner_uuid = self.player_uuid_of(rocket.guest);
         let id = rocket.id;
         self.rockets.push(rocket);
         // `Projectile.spawnProjectile`: the stack's `projectile_spawned` enchantment effects.

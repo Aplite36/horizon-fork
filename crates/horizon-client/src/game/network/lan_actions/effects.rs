@@ -1,9 +1,17 @@
 use super::*;
 
 impl Game<'_> {
-    /// `level.playSound(player, ...)` of a guest's use it predicted (`remote::hand_operated`
-    /// blocks only, as the guest decides): the others hear it now, the guest already did.
-    pub(super) fn guest_use_sounds(&mut self, conn: u32, logged: usize, heard: usize) {
+    /// `level.playSound(player, ...)` of a guest's use of the block at `clicked`: the others
+    /// hear it now, the guest's own client played it. Only the clicked block's own sound
+    /// (`flip::use_sound_is_the_users`, as the guest decides): what the use set off around it
+    /// stays captured, for everybody.
+    pub(super) fn guest_use_sounds(
+        &mut self,
+        conn: u32,
+        clicked: [i32; 3],
+        logged: usize,
+        heard: usize,
+    ) {
         if self.lan.is_none() {
             return;
         }
@@ -31,6 +39,14 @@ impl Game<'_> {
                 (at, name.trim_start_matches("minecraft:").to_owned())
             })
             .collect();
+        // A use changes its own block first. A block placed against a gate changes first
+        // instead, and the gate it powers opens for everybody.
+        let [x, y, z] = clicked;
+        let used = (changed.first() == Some(&(x, y, z))
+            && horizon_world::level::flip::use_sound_is_the_users(
+                self.res.behaviours().data(self.world.block(x, y, z)),
+            ))
+        .then(|| clicked.map(|c| f64::from(c) + 0.5));
         let mut sounds = Vec::new();
         if let Some(capture) = self.audio.capture.as_mut() {
             let mut i = heard.min(capture.len());
@@ -39,21 +55,12 @@ impl Game<'_> {
                 let place = placed
                     .iter()
                     .any(|(p, n)| p == at && name.trim_start_matches("minecraft:") == n.as_str());
-                if place {
+                if place || used.as_ref() == Some(at) {
                     sounds.push(capture.remove(i));
                 } else {
                     i += 1;
                 }
             }
-        }
-        let hand_operated = !changed.is_empty()
-            && changed.iter().all(|&(x, y, z)| {
-                crate::game::remote::hand_operated(
-                    self.res.behaviours().data(self.world.block(x, y, z)),
-                )
-            });
-        if hand_operated && let Some(capture) = self.audio.capture.as_mut() {
-            sounds.extend(capture.drain(heard.min(capture.len())..));
         }
         for sound in sounds {
             self.send_captured_level_sound(sound, Some(conn));

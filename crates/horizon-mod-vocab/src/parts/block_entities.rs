@@ -314,6 +314,7 @@ pub fn block_providers<T: ?Sized + 'static>(
         entity,
         block,
         at,
+        crossing: key.crossing,
         handler: PhantomData,
     })
 }
@@ -325,6 +326,7 @@ pub struct BlockProviders<T: ?Sized + 'static> {
     pub(crate) entity: &'static [CapabilityPart<BlockProviderOf>],
     pub(crate) block: &'static [CapabilityPart<BlockProviderOf>],
     pub(crate) at: BlockSide,
+    pub(crate) crossing: Option<super::BlockCrossing<T>>,
     pub(crate) handler: PhantomData<fn() -> Box<T>>,
 }
 
@@ -335,9 +337,9 @@ impl<T: ?Sized + 'static> BlockProviders<T> {
     pub fn ask(self, host: &mut dyn ServerHost, game: bool) -> Option<Capability<T>> {
         let answer = super::capabilities::ask_block_providers_ref(
             host,
-            self.entity,
-            self.block,
+            (self.entity, self.block),
             self.at,
+            self.crossing.as_ref(),
             |_| game,
         );
         match answer {
@@ -410,7 +412,12 @@ impl dyn Registrar + '_ {
         kind: &crate::BlockEntityTypeKey,
         provider: impl Fn(&mut dyn ServerHost, BlockSide) -> Option<Box<T>> + Send + Sync + 'static,
     ) {
-        self.provide_block_entity_capability(key.name, kind, false, acquiring(provider));
+        self.provide_block_entity_capability(
+            key.name,
+            kind,
+            false,
+            acquiring(provider).crossing(key.crossing.as_ref()),
+        );
     }
     /// `block_entity_capability`, asked ahead of the game's own
     /// provider (NeoForge's priority), as a mod that replaces how a block entity's slots are
@@ -421,7 +428,12 @@ impl dyn Registrar + '_ {
         kind: &crate::BlockEntityTypeKey,
         provider: impl Fn(&mut dyn ServerHost, BlockSide) -> Option<Box<T>> + Send + Sync + 'static,
     ) {
-        self.provide_block_entity_capability(key.name, kind, true, acquiring(provider));
+        self.provide_block_entity_capability(
+            key.name,
+            kind,
+            true,
+            acquiring(provider).crossing(key.crossing.as_ref()),
+        );
     }
     /// Answer capability `key` for block entity type `kind` with `provider`, as
     /// [`Self::block_entity_capability`] does, for a provider that also answers
@@ -443,6 +455,7 @@ impl dyn Registrar + '_ {
         + 'static,
     ) {
         let (provider, discovery) = block_entity_provider(provider);
+        let provider = provider.crossing(key.crossing.as_ref());
         self.discoverable_block_entity_capability(key.name, kind, false, provider, discovery);
     }
     /// `block_entity_capability_offer`, asked ahead of the game's own
@@ -462,6 +475,7 @@ impl dyn Registrar + '_ {
         + 'static,
     ) {
         let (provider, discovery) = block_entity_provider(provider);
+        let provider = provider.crossing(key.crossing.as_ref());
         self.discoverable_block_entity_capability(key.name, kind, true, provider, discovery);
     }
 }
