@@ -1090,7 +1090,8 @@ mod death_loot_table_tests {
                 "name":"minecraft:ender_pearl","modifier":{modifier}}}]}}]}}"#
         );
         std::fs::write(dir.join("test.json"), table).unwrap();
-        std::fs::write(root.join("items.json"), "{}").unwrap();
+        let items = r#"{"minecraft:ender_pearl":{"minecraft:max_stack_size":16}}"#;
+        std::fs::write(root.join("items.json"), items).unwrap();
         let defaults = horizon_world::item_defaults::read(&root).unwrap();
         let loot = LootData::load(&root, &PackOverlay::NONE, &defaults).unwrap();
         let _ = std::fs::remove_dir_all(&root);
