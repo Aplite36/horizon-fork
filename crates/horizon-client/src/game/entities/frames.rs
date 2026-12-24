@@ -1355,6 +1355,16 @@ impl Game<'_> {
             let Some(stack) = f.item.as_ref() else {
                 return;
             };
+            // Past Simple Distant Decorations a frame shows nothing but a map.
+            let frame_far = prepared.is_none()
+                && self.distant_entities.borrow_mut().is_far(
+                    f.id,
+                    origin.length_squared(),
+                    self.settings.horizon.simple_distant_decorations,
+                );
+            if frame_far {
+                return;
+            }
             if let Some(prepared) = prepared {
                 out.extend_from_slice(&map_vertices[prepared.vertices.clone()]);
                 return;

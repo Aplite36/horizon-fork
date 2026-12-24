@@ -2132,12 +2132,14 @@ impl Game<'_> {
     ) -> Option<R> {
         let i = self.carts.iter().position(|c| c.id == id)?;
         self.unpack_loot(super::container_loot::LootTarget::Cart(id), None);
-        match self
-            .world
-            .block_entities
-            .get_mut(&(i32::MAX - 15, CART_KEY_Y, id as i32))
-        {
-            Some(BlockEntity::Chest(open)) => Some(edit(open)),
+        let key = (i32::MAX - 15, CART_KEY_Y, id as i32);
+        match self.world.block_entities.get_mut(&key) {
+            // The menu's copy: the cart takes it at once, so a save has it.
+            Some(BlockEntity::Chest(open)) => {
+                let result = edit(open);
+                self.store_cart_items(key);
+                Some(result)
+            }
             _ => Some(self.carts.update(i, |c| edit(&mut c.items))),
         }
     }
@@ -2716,6 +2718,7 @@ impl Game<'_> {
             glyphs: (self.gui.atlas.font.epoch(), horizon_client::lang::generation()),
             font: Some(&self.gui.atlas.font),
             dynamic_visible: None,
+            simple_from: 0,
         };
         self.res
             .block_entity_render()

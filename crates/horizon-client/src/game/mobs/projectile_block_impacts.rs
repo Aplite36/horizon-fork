@@ -41,22 +41,35 @@ impl Game<'_> {
             return;
         };
         let pos = BlockPos::new(pos[0], pos[1], pos[2]);
-        // `Projectile.mayInteract`; a player is asked as the event lands.
-        let may_interact = match (p.owner, p.owner_uuid) {
+        if let Some(event) =
+            self.projectile_reaction((p.owner, p.guest, p.owner_uuid), pos, reaction)
+        {
+            self.arrow_event(p.position, event);
+        }
+    }
+
+    /// `reaction` of the block at `pos` to a burning projectile with this owner, guest and owner UUID,
+    /// if a mob's may change it (`Projectile.mayInteract`); a player is asked as the event lands.
+    pub(super) fn projectile_reaction(
+        &self,
+        (owner, guest, owner_uuid): (Option<Who>, Option<u32>, Option<[i32; 4]>),
+        pos: BlockPos,
+        reaction: BlockReaction,
+    ) -> Option<ArrowEvent> {
+        let may_interact = match (owner, owner_uuid) {
             (Some(Who::Mob(owner)), _) => self.can_entity_grief(Some(owner)),
             (None, Some(uuid)) if self.non_player_entity(uuid) => self.can_entity_grief(None),
             _ => true,
         };
-        if may_interact || matches!(reaction, BlockReaction::LightCandle(_)) {
-            let event = ArrowEvent::Block {
+        (may_interact || matches!(reaction, BlockReaction::LightCandle(_))).then_some(
+            ArrowEvent::Block {
                 pos,
                 reaction,
-                owner: p.owner,
-                guest: p.guest,
-                owner_uuid: p.owner_uuid,
-            };
-            self.arrow_event(p.position, event);
-        }
+                owner,
+                guest,
+                owner_uuid,
+            },
+        )
     }
 
     /// `TargetBlock.onProjectileHit`: a target block takes its power from

@@ -62,9 +62,11 @@ library only through the game, and the dependency still means what it means with
   is built with it, so its refusal stops the start, naming it.
 
 Through the game the addon can use the library's blocks, items, fluids, tags, recipes and other
-content by id, and its capabilities whose handler is a `mod_api` trait (items, fluids, energy).
-A capability whose handler trait the library defines itself, and the library's own types and
-functions, don't cross targets yet.
+content by id, its capabilities whose handler is a `mod_api` trait (items, fluids, energy), and its
+capabilities whose handler trait the library defines itself when that trait is marked
+`#[mod_api::extension]` ([Across native and wasm mods](capabilities/own-capability.md#across-native-and-wasm-mods)).
+The library's functions and statics never cross; its hooks and registries of its own don't exist
+yet on either target.
 
 List such a library under `[dependencies]` in `horizon-mod.toml` only. A wasm addon must not name a
 native library's crate in `Cargo.toml`: that would compile a second copy of the library into the

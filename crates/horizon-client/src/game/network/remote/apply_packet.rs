@@ -198,6 +198,8 @@ impl Game<'_> {
                 self.cooldowns = Default::default();
                 self.shield_cooldown = 0;
                 self.stats = Default::default();
+                // handleLogin's new ClientLevel owns the maps; a Respawn carries them over.
+                self.maps.forget_level();
                 self.mining = None;
                 self.potions.effects.clear();
                 self.riding = None;
@@ -827,6 +829,7 @@ impl Game<'_> {
                 }
                 if let Some((_, _, Value::Byte(flags))) = p.values.iter().find(|v| v.0 == 0)
                     && let Some(r) = self.remote.as_mut()
+                    && r.entities.contains_key(&p.id)
                 {
                     if flags & 0x40 != 0 {
                         r.glowing.insert(p.id);
@@ -961,6 +964,7 @@ impl Game<'_> {
                                     }
                                     if let Some(at) = at {
                                         self.previous_position = at;
+                                        self.drop_local_position_base();
                                     }
                                     self.pitch = 0.0;
                                     self.snap_player_model_rotation();
@@ -1298,8 +1302,18 @@ impl Game<'_> {
                         collector,
                     );
                 }
+                // `handleTakeItemEntity` shrinks a dropped item by the packet's amount and
+                // removes it only when empty.
+                let rest = self
+                    .dropped
+                    .iter_mut()
+                    .find(|d| d.id == p.item as u32)
+                    .and_then(|d| {
+                        d.stack.count = d.stack.count.saturating_sub(p.amount.max(0) as u32);
+                        (d.stack.count > 0).then_some(())
+                    });
                 // An orb stays: the server may still hold merged ones in it.
-                if !orb {
+                if !orb && rest.is_none() {
                     self.remove_entity(p.item);
                 }
             }
@@ -1680,8 +1694,20 @@ impl Game<'_> {
                     r.own_synced.health = true;
                     std::mem::replace(&mut r.flash_on_set_health, true)
                 });
-                if flash && let Some(pl) = self.player.as_mut() {
-                    pl.health.flash_health_change(p.health);
+                if flash && let Some(pl) = &self.player {
+                    let damage = pl.health.health() - p.health;
+                    let mut hurt_time = 10;
+                    if damage > 0.0
+                        && mod_api::__private::listened(mod_api::HookId::ClientLocalHurt)
+                    {
+                        self.native_client_local_hurt(mod_api::__private::ClientLocalHurtCall {
+                            damage,
+                            hurt_time: &mut hurt_time,
+                        });
+                    }
+                    if let Some(pl) = self.player.as_mut() {
+                        (pl.health).flash_health_change_for(p.health, hurt_time);
+                    }
                 }
                 // Consume at most one matching update. An absorbed hit can have
                 // no health change, so don't suppress a later health-only hit.
@@ -1885,6 +1911,7 @@ impl Game<'_> {
                     self.carried = self.to_stack(&p.carried);
                 }
                 self.remote_synced();
+                self.observe_menu_contents_synced(p.container, p.state);
             }
             C::ContainerSetSlot(p) => {
                 self.remote_menu_state(p.container, p.state);
@@ -1907,6 +1934,7 @@ impl Game<'_> {
                 let before = self.creative_stacks();
                 self.set_menu_slot(p.container, i32::from(p.slot), stack);
                 self.remote_synced_since(&before);
+                self.observe_menu_contents_synced(p.container, p.state);
             }
             C::SetCursorItem(p) => {
                 let stack = self.to_stack(&p.item);

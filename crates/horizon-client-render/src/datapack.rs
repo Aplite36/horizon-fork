@@ -46,6 +46,12 @@ impl DataPack {
     pub fn source(&self) -> &ResourceSource {
         &self.source
     }
+    /// The mod that registered this pack (`add_pack_finders`, id `mod/<mod>:<path>`). A folder's
+    /// or zip's id is `file/<name>`, so a player's pack can't pass for one.
+    pub fn registering_mod(&self) -> Option<&str> {
+        let location = self.id.strip_prefix("mod/")?;
+        location.split(':').next()
+    }
     /// Every file path under `prefix` (relative to the pack root).
     pub fn list(&self, prefix: &str) -> Vec<String> {
         self.source.list(prefix)
@@ -873,6 +879,7 @@ const CONTENT_KINDS: &[&str] = &[
     "instrument",
     "item_modifier",
     "jukebox_song",
+    "loot_modifiers",
     "loot_table",
     "painting_variant",
     "predicate",
@@ -1690,12 +1697,27 @@ fn select_packs(
 /// this load selects `vanilla` alone, then the feature packs the world's saved flags force
 /// (`enableForcedFeaturePacks`) and the packs a source requires. Writes the `datapacks.json`
 /// that makes `enabled_ids` give exactly that (every pack of `packs` disabled, the world's
-/// own selection ignored) and returns what the file held before, `None` when there was none,
-/// for the caller to put back if the load fails: vanilla saves nothing then.
-pub fn select_safe_mode(world: &Path, packs: &[DataPack]) -> std::io::Result<Option<Vec<u8>>> {
+/// own selection ignored). First save and sync the original, so a failed load can undo
+/// the change with only a rename, even when the disk has filled up.
+pub fn select_safe_mode(world: &Path, packs: &[DataPack]) -> std::io::Result<Option<PathBuf>> {
+    select_safe_mode_with_mods(world, packs, None)
+}
+
+/// Singleplayer keeps the player's optional native packs in their saved order
+/// around vanilla. Only file packs come back automatically on the next open.
+pub fn select_safe_mode_with_mods(
+    world: &Path,
+    packs: &[DataPack],
+    saved: Option<&Selection>,
+) -> std::io::Result<Option<PathBuf>> {
+    let enabled: Vec<_> = saved
+        .into_iter()
+        .flat_map(|(on, _)| on)
+        .filter(|id| id.as_str() == "vanilla" || id.starts_with("mod/"))
+        .collect();
     let file = world.join("datapacks.json");
     let before = match std::fs::read(&file) {
-        Ok(bytes) => Some(bytes),
+        Ok(bytes) => Some(save_original_selection(world, &bytes)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
@@ -1703,11 +1725,52 @@ pub fn select_safe_mode(world: &Path, packs: &[DataPack]) -> std::io::Result<Opt
     std::fs::create_dir_all(world)?;
     replace_file(
         &file,
-        serde_json::json!({"enabled": [], "disabled": disabled})
+        serde_json::json!({"enabled": enabled, "disabled": disabled})
             .to_string()
             .as_bytes(),
-    )?;
+    )
+    .inspect_err(|_| {
+        if let Some(saved) = &before {
+            let _ = std::fs::remove_file(saved);
+        }
+    })?;
     Ok(before)
+}
+
+fn save_original_selection(world: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::{ErrorKind, Write};
+    // A later safe-mode start reuses datapacks.json.tmp. Never let it overwrite
+    // the only remaining copy of a selection we couldn't put back.
+    for n in 1..=128 {
+        let saved = world.join(format!("datapacks.json.restore-{n}"));
+        let mut out = match std::fs::File::create_new(&saved) {
+            Ok(out) => out,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let written = out.write_all(bytes).and_then(|()| out.sync_all());
+        drop(out);
+        written.inspect_err(|_| {
+            let _ = std::fs::remove_file(&saved);
+        })?;
+        horizon_world::fs_sync::sync_dir(world)?;
+        return Ok(saved);
+    }
+    Err(ErrorKind::AlreadyExists.into())
+}
+
+/// Restore the selection after a failed safe-mode load, still under the world lock.
+pub fn restore_safe_mode_selection(world: &Path, before: Option<&Path>) -> std::io::Result<()> {
+    let file = world.join("datapacks.json");
+    match before {
+        None => std::fs::remove_file(file),
+        Some(saved) => std::fs::rename(saved, file).map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                format!("{e}. Original selection saved at {}", saved.display()),
+            )
+        }),
+    }
 }
 
 /// Write `file` through a sibling and rename it over, so a failed write leaves the old
@@ -2171,6 +2234,33 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn singleplayer_safe_mode_keeps_optional_mod_packs_across_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let packs = ["mod/below", "mod/above", "mod/off", "file/broken"].map(|id| {
+            DataPack::from_source(id.into(), ResourceSource::directory(dir.path().join(id)))
+        });
+        let saved = (
+            vec![
+                "mod/below".into(),
+                "vanilla".into(),
+                "file/broken".into(),
+                "mod/above".into(),
+            ],
+            vec!["mod/off".into()],
+        );
+        select_safe_mode_with_mods(dir.path(), &packs[3..], Some(&saved)).unwrap();
+        let (loaded, below) =
+            enabled_ids_with_below(legacy_selection(dir.path()).as_ref(), &packs, &[]);
+        assert_eq!(loaded, ["mod/below", "mod/above"]);
+        assert_eq!(below, 1);
+        save_safe_mode_selection(dir.path(), &loaded).unwrap();
+        assert_eq!(
+            enabled_ids(legacy_selection(dir.path()).as_ref(), &packs, &[]),
+            ["mod/below", "mod/above", "file/broken"]
+        );
+    }
+
     /// `--safeMode` loads `vanilla` alone whatever the world selected, then saves that selection
     /// with nothing disabled, so a normal start loads the world's packs again (vanilla's
     /// `configurePackRepository` with `disableInactive = false` in safe mode).
@@ -2196,7 +2286,7 @@ mod tests {
         );
 
         let before = select_safe_mode(&dir, &packs).unwrap();
-        assert_eq!(before.as_deref(), Some(saved.as_bytes()));
+        assert_eq!(std::fs::read(before.unwrap()).unwrap(), saved.as_bytes());
         let loaded = enabled_ids(legacy_selection(&dir).as_ref(), &packs, &[]);
         assert!(loaded.is_empty(), "{loaded:?}");
 
@@ -2210,6 +2300,23 @@ mod tests {
             ["file/broken", "file/fine"]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safe_mode_rollback_needs_no_space_for_another_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let world = dir.path();
+        let file = world.join("datapacks.json");
+        let before = br#"{"enabled":["file/fine"]}"#;
+        std::fs::write(&file, before).unwrap();
+        let saved = select_safe_mode(world, &[]).unwrap().unwrap();
+        assert_eq!(std::fs::read(&saved).unwrap(), before);
+        // Block another staged write, as when saving the final selection runs out of space.
+        std::fs::create_dir(world.join("datapacks.json.tmp")).unwrap();
+        save_safe_mode_selection(world, &[]).unwrap_err();
+        restore_safe_mode_selection(world, Some(&saved)).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert!(!saved.exists());
     }
 
     #[test]

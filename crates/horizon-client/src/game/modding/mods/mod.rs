@@ -131,6 +131,8 @@ pub(super) struct ModsState {
     /// The entries of the mods' datapack registries this world session has published, at the
     /// generation of the load or reload that built them; `None` when no mod declared one.
     pub(super) datapack_registries: Option<Arc<mod_api::DatapackRegistrySet>>,
+    /// `Game::mod_data_root`, asked for once: a mod may read settings many times a frame.
+    pub(super) data_root: std::sync::OnceLock<PathBuf>,
 }
 
 impl ModsState {

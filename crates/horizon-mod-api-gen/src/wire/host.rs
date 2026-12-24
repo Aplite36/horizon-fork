@@ -1263,11 +1263,20 @@ fn host_and_coverage(root: &std::path::Path) -> Result<(String, String), String>
             } else {
                 imports.contains(&format!("{name:?}")) && !super::frame_accessor(m)
             };
+        let traps = super::TRAPS_ON_WASM
+            .iter()
+            .find(|(o, n, _)| gap && *o == m.owner && *n == m.name);
         writeln!(
             report,
             "| `{name}` | {} | {} |",
-            if gap { "gap" } else { "crosses" },
-            if dropped {
+            match (traps, gap) {
+                (Some(_), _) => "traps",
+                (None, true) => "gap",
+                (None, false) => "crosses",
+            },
+            if let Some((_, _, why)) = traps {
+                why
+            } else if dropped {
                 "mentions skipped type"
             } else if gap {
                 "borrow/resource shape not yet supported"

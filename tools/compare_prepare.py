@@ -6,9 +6,9 @@ and the vanilla exporters of --python-ref): twice with that ref's tools/prepare_
 and once with horizon-prepare. Every file under .local/ is compared by sha256:
 
 - identical: the same bytes in all three runs;
-- exporter noise: differs between the two Python runs too, so the vanilla Java exporter itself
-  writes it differently each run (lambda addresses, hash-set order), not the preparer;
-- port differences: identical between the Python runs but not in the Rust run. There must be none.
+- exporter noise: differs between the two Python runs, and Rust writes each file both references emit;
+- port differences: Rust disagrees with a file's stable presence or contents in the references.
+  There must be none.
 
 The manifest (horizon-resources.json) is compared field by field: only the recorded hashes of
 exporter-noise files may differ, and each must be the hash of its own run's file.
@@ -142,7 +142,8 @@ def main():
     by_run = {'python-1': first, 'python-2': second, 'rust': rust}
     names = sorted(first.keys() | second.keys() | rust.keys())
     identical = [n for n in names if first.get(n) == second.get(n) == rust.get(n) is not None]
-    noise = [n for n in names if first.get(n) != second.get(n)]
+    missing_rust = (first.keys() & second.keys()) - rust.keys()
+    noise = [n for n in names if first.get(n) != second.get(n) and n not in missing_rust]
     port = [n for n in names if n not in identical and n not in noise]
     # Only lab.py fetches the decompiler; preparing does not need it.
     port = [n for n in port if not (n.startswith('tools/vineflower-') and n not in rust)]

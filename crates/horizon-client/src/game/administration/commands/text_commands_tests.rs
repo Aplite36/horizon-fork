@@ -393,3 +393,89 @@ fn a_title_score_wildcard_is_the_target_it_is_sent_to() {
     assert_eq!(actionbars, vec!["7".to_owned()]);
     assert_eq!(chats, vec!["7".to_owned()]);
 }
+
+/// `BossBarCommands`, `TeamCommand` and `ScoreboardCommand` read their names
+/// with `ComponentArgument.getResolvedComponent`, so a stored name holds what
+/// `/tellraw` shows for the same component.
+#[test]
+#[ignore = "daily"]
+fn stored_names_resolve_their_nbt_score_and_selector_parts() {
+    use horizon_client::scoreboard::comp_text;
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    for line in [
+        "scoreboard objectives add pts dummy",
+        "scoreboard players set @s pts 5",
+        "data merge storage test:names {n:\"Boss\"}",
+        "summon minecraft:pig 2.5 200.0 0.5 {NoAI:1b}",
+        "execute as @e[type=minecraft:pig] run scoreboard players set @s pts 7",
+        r#"bossbar add test:nbt {"nbt":"n","storage":"test:names"}"#,
+        r#"bossbar add test:score {"score":{"name":"@s","objective":"pts"}}"#,
+        r#"team add red {"nbt":"n","storage":"test:names","plain":true}"#,
+        r#"team modify red prefix {"score":{"name":"@s","objective":"pts"}}"#,
+        r#"execute as @e[type=minecraft:pig] run team modify red suffix {"score":{"name":"*","objective":"pts"}}"#,
+        r#"scoreboard objectives modify pts displayname {"nbt":"n","storage":"test:names"}"#,
+        "summon minecraft:pig 4.5 200.0 0.5 {NoAI:1b}",
+        r#"bossbar add test:pigs {"selector":"@e[type=minecraft:pig]","separator":" | "}"#,
+    ] {
+        assert!(game.run_command(line), "{line}");
+    }
+    let bar = |game: &Game, id: &str| {
+        let bar = game.bosses.bars.get(id);
+        bar.map(|b| comp_text(&b.name).plain())
+    };
+    assert_eq!(bar(&game, "test:nbt").as_deref(), Some("\"Boss\""));
+    assert_eq!(bar(&game, "test:score").as_deref(), Some("5"));
+    assert_eq!(bar(&game, "test:pigs").as_deref(), Some("Pig | Pig"));
+    let team = game.score.board.team("red").expect("the team");
+    assert_eq!(comp_text(&team.display_name).plain(), "\"Boss\"");
+    assert_eq!(comp_text(&team.prefix).plain(), "5");
+    // `ResolutionContext.Builder.withSource`: `*` is the source's entity.
+    assert_eq!(comp_text(&team.suffix).plain(), "7");
+    let objective = game.score.board.objective("pts").expect("the objective");
+    assert_eq!(comp_text(&objective.display_name).plain(), "\"Boss\"");
+    // ScoreContents.findTargetName throws for several entities, so the
+    // command fails and stores nothing.
+    assert!(!game.run_command(
+        r#"bossbar add test:many {"score":{"name":"@e[type=minecraft:pig]","objective":"pts"}}"#
+    ));
+    assert_eq!(bar(&game, "test:many"), None);
+}
+
+/// `BlockDataSource.getData` reads the block at `Coordinates.getBlockPos` of
+/// the command source: absolute, relative to its position, or local to its
+/// rotation.
+#[test]
+#[ignore = "daily"]
+fn an_nbt_block_position_is_relative_to_the_command_source() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    game.block_ticks
+        .add_empty_chunk(horizon_core::position::BlockPos::new(0, 0, 0).chunk())
+        .unwrap();
+    for line in [
+        "forceload add 0 0",
+        r#"setblock 0 199 0 chest{Items:[{Slot:0b,id:"minecraft:stone",count:1}]}"#,
+    ] {
+        assert!(game.run_command(line), "{line}");
+    }
+    let stone = "\"minecraft:stone\"";
+    for (execute, block, want) in [
+        ("", "0 199 0", stone),
+        ("", "~ ~-1 ~", stone),
+        ("", "~ ~ ~", ""),
+        ("execute positioned 5 199 5 run ", "~-5 ~ ~-5", stone),
+        (
+            "execute positioned 0.5 199.5 -2.5 rotated 0 0 run ",
+            "^ ^ ^3",
+            stone,
+        ),
+    ] {
+        let line = format!(
+            r#"{execute}title @s actionbar {{"nbt":"Items[0].id","block":"{block}","plain":true}}"#
+        );
+        assert!(game.run_command(&line), "{line}");
+        let shown = game.titles.overlay.as_ref().map(Text::plain);
+        assert_eq!(shown.as_deref(), Some(want), "{line}");
+    }
+}

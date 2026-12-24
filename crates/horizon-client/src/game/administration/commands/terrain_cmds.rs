@@ -691,6 +691,8 @@ impl Game<'_> {
                     Some((p, n)) if n.parse::<usize>().is_ok() => {
                         (Some(p.to_owned()), n.parse::<usize>().unwrap_or(0))
                     }
+                    // `contents` is slot id 0, and so is `container.0`.
+                    _ if slot_name == "contents" => (Some("container".to_owned()), 0),
                     _ => (None, 0),
                 };
                 let first = self.slots_named(&o, &slot_name);
@@ -720,18 +722,29 @@ impl Game<'_> {
                         Some(p) => {
                             // LootCommand advances the slot id (`slot + i`),
                             // not the alias name: a counted `hotbar.8` reaches
-                            // id 9 (`inventory.0`). A block or player owner
-                            // resolves that id by its canonical container name.
+                            // id 9 (`inventory.0`). A block, player or
+                            // vehicle owner resolves that id by its canonical
+                            // container name.
                             let name = match (p.as_str(), &o) {
                                 (
                                     "hotbar",
                                     Owner::Block(_)
-                                    | Owner::Entity(Target::Player | Target::Guest(_)),
+                                    | Owner::Entity(
+                                        Target::Player
+                                        | Target::Guest(_)
+                                        | Target::Cart(_)
+                                        | Target::Boat(_),
+                                    ),
                                 ) => format!("container.{}", start + i),
                                 (
                                     "inventory",
                                     Owner::Block(_)
-                                    | Owner::Entity(Target::Player | Target::Guest(_)),
+                                    | Owner::Entity(
+                                        Target::Player
+                                        | Target::Guest(_)
+                                        | Target::Cart(_)
+                                        | Target::Boat(_),
+                                    ),
                                 ) => format!("container.{}", 9 + start + i),
                                 _ => format!("{p}.{}", start + i),
                             };

@@ -2238,10 +2238,13 @@ impl Game<'_> {
         self.as_guest(conn, |g| g.trigger_enter_block(state));
     }
 
-    /// `Entity.getPortalCooldown` of an ender pearl: only an End gateway gives
-    /// it one (zero when it has none).
+    /// `Entity.getPortalCooldown` of an ender pearl: an End gateway keeps its
+    /// own count, the other portals the level's portal state (zero when it has none).
     pub(super) fn pearl_portal_cooldown(&self, id: u32) -> i32 {
-        self.end.gateways.get(&id).map_or(0, |t| t.cooldown())
+        self.end.gateways.get(&id).map_or_else(
+            || horizon_client::nether_portal::portal_cooldown(&self.portals.entities, id),
+            |t| t.cooldown(),
+        )
     }
 
     /// `Entity.handlePortal` for the entities in an End gateway: they go

@@ -960,7 +960,7 @@ does:
 { "template": "minecraft:zombie", "width": 0.6, "height": 1.8 }
 ```
 
-A living type can set `baby` to `true` to be always a baby: `Mob.isBaby()` (`MobRef::is_baby`) answers true whatever
+A living type can set `baby` to `true` to be always a baby: `Mob.isBaby()` answers true whatever
 the mob's age, so baby dimensions, voice pitch, shadow age scaling and baby behaviour apply. Left out or `false` is
 not always a baby; `null` and non-booleans are refused, and thrown types cannot set the key. A template with no baby
 model of its own (a creeper, enderman or skeleton, for example) draws its adult model at the species' baby scale

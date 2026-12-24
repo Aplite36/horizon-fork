@@ -14,22 +14,36 @@ impl SaveDir {
     /// Whether the chunk's entity record is damaged; the writer then keeps a copy before it writes over it
     /// ([`keep_copy`]). `Err` when that can't be told, or the record may be fine.
     pub(super) fn entity_record_is_damaged(&self, x: i32, z: i32) -> Result<bool> {
-        let path = region_path(&self.root, "entities", x >> 5, z >> 5);
         if self.backend.is_some() {
             return Ok(false);
         }
-        let Some(region) = cached_region(&self.entity_regions, (x >> 5, z >> 5), &path, false)?
-        else {
-            return Ok(false);
-        };
-        let mut region = region.lock().map_err(|_| "region file poisoned")?;
-        let Some(why) = damage(&mut region, ChunkPos::new(x, z))? else {
-            return Ok(false);
-        };
-        let mut marks = self.damaged_entities.lock().map_err(|_| "poisoned")?;
-        marks.insert((x, z), why);
-        Ok(true)
+        is_damaged(
+            &self.root,
+            &self.entity_regions,
+            &self.damaged_entities,
+            (x, z),
+        )
     }
+}
+
+/// [`SaveDir::entity_record_is_damaged`] of a folder of region files.
+pub(super) fn is_damaged(
+    root: &Path,
+    cache: &RegionCache,
+    marks: &Marks,
+    (x, z): (i32, i32),
+) -> Result<bool> {
+    let path = region_path(root, "entities", x >> 5, z >> 5);
+    let Some(region) = cached_region(cache, (x >> 5, z >> 5), &path, false)? else {
+        return Ok(false);
+    };
+    let mut region = region.lock().map_err(|_| "region file poisoned")?;
+    let Some(why) = damage(&mut region, ChunkPos::new(x, z))? else {
+        return Ok(false);
+    };
+    let mut marks = marks.lock().map_err(|_| "poisoned")?;
+    marks.insert((x, z), why);
+    Ok(true)
 }
 
 /// What is wrong with the chunk's entity record, `None` for one that reads and for a chunk without one.

@@ -6,6 +6,7 @@ use horizon_client::lan::playerdata::{ints_uuid, uuid_ints};
 use horizon_client::{Result, items::ItemStack, mobs::Who, text::Text};
 use horizon_core::{
     geometry::{Aabb, Vec3},
+    jmath,
     position::BlockPos,
     random::RandomSource,
 };
@@ -150,7 +151,11 @@ impl Game<'_> {
             id: self.next_entity,
             position,
             previous: position,
-            velocity: Vec3::new(-rot.sin() * 0.02, f64::from(0.2f32), -rot.cos() * 0.02),
+            velocity: Vec3::new(
+                -jmath::sin(rot) * 0.02,
+                f64::from(0.2f32),
+                -jmath::cos(rot) * 0.02,
+            ),
             fuse,
             on_ground: false,
             support: Default::default(),
@@ -347,8 +352,23 @@ impl Game<'_> {
         }
     }
 
-    /// `EntityReference.of(owner)`: the UUID of the player or mob that lit it.
-    fn tnt_owner_uuid(&mut self, owner: Option<Who>, guest: Option<u32>) -> Option<[i32; 4]> {
+    /// The reference `PrimedTnt.getOwner` resolves for the TNT `id`: who lit
+    /// it, else the `owner` it was loaded with.
+    pub(super) fn tnt_owner_reference(&mut self, id: u32) -> Option<[i32; 4]> {
+        let t = self.tnts.iter().find(|t| t.id == id)?;
+        let (owner, guest, primer) = (t.owner, t.guest, t.primer);
+        primer
+            .map(uuid_ints)
+            .or_else(|| self.tnt_owner_uuid(owner, guest))
+            .or_else(|| horizon_client::entity_nbt::tnt_owner(self.persist.raw.get(&id)?))
+    }
+    /// `EntityReference.of(owner)`: the UUID of the player (on `guest`, else
+    /// the level's own) or mob that owns a TNT or a rocket.
+    pub(super) fn tnt_owner_uuid(
+        &mut self,
+        owner: Option<Who>,
+        guest: Option<u32>,
+    ) -> Option<[i32; 4]> {
         match owner? {
             Who::Player => self.player_uuid_of(guest),
             Who::Mob(id) if self.mobs.iter().any(|m| m.id == id) => Some(self.uuid_for(id)),

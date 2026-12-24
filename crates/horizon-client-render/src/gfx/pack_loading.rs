@@ -123,6 +123,7 @@ impl Renderer {
     /// one pack. Rebuild on entry, replacement and exit, before any more tile uploads.
     fn replace_pack_post(&mut self, post: Option<(i32, Option<pack_post::PackPost>)>) {
         self.pack_post = post;
+        self.pack_loads = self.pack_loads.wrapping_add(1);
         let attributes = self
             .pack_post
             .as_ref()
@@ -178,6 +179,11 @@ impl Renderer {
     /// chain (`[frame] jitter`), the player's TAA on or off.
     pub fn pack_jitters(&self) -> bool {
         self.executor.is_some_and(|c| c.jitter)
+    }
+    /// Changes with every install or drop of a shader pack, a reload for a changed option
+    /// among them: times measured before and after may not compare.
+    pub fn pack_loads(&self) -> u32 {
+        self.pack_loads
     }
     /// The running shader pack's kind: `iris` (a `shaders/` pack) or `native` (one of
     /// Horizon's own).
@@ -524,6 +530,7 @@ impl Renderer {
         self.world_held = false;
         self.retire_pack_loading();
         self.pack_post = None;
+        self.pack_loads = self.pack_loads.wrapping_add(1);
         self.separate_ao = false;
     }
     /// Sets whether shader pack terrain inputs pass vertex alpha to `hz_Color.a` (`separateAo=true`).

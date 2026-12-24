@@ -775,6 +775,85 @@ pub fn draw_boot(atlas: &HudAtlas, batch: &mut HudBatch, volume: f32, root: &Pat
     draw_boot_at(atlas, batch, t);
 }
 
+/// Draws the boot screen on the CPU, for the window while the renderer is still being built.
+/// It shares [`draw_boot`]'s clock, so the renderer's frames carry the animation on.
+pub struct BootPainter {
+    atlas: HudAtlas,
+    frame: Vec<u32>,
+}
+
+impl Default for BootPainter {
+    fn default() -> Self {
+        Self {
+            atlas: HudAtlas::boot(),
+            frame: Vec::new(),
+        }
+    }
+}
+
+impl BootPainter {
+    /// The current frame at `size` physical pixels: `0x00RRGGBB`, top row first.
+    /// The rest is as [`draw_boot`].
+    pub fn frame(&mut self, size: [u32; 2], volume: f32, root: &Path, device: &str) -> &[u32] {
+        let mut batch = HudBatch::scratch(size);
+        draw_boot(&self.atlas, &mut batch, volume, root, device);
+        self.rasterize(size, &batch)
+    }
+
+    /// Blends `batch`'s quads over black, as the HUD pipeline does for the axis-aligned,
+    /// pixel-snapped ones the boot screen is made of.
+    fn rasterize(&mut self, size: [u32; 2], batch: &HudBatch) -> &[u32] {
+        let [width, height] = size.map(|v| v as usize);
+        let (aw, ah) = (self.atlas.width as usize, self.atlas.height as usize);
+        for patch in &batch.patches {
+            let row = patch.width as usize * 4;
+            for (y, texels) in patch.rgba.chunks_exact(row.max(4)).enumerate() {
+                let at = ((patch.y as usize + y) * aw + patch.x as usize) * 4;
+                self.atlas.pixels[at..at + row].copy_from_slice(texels);
+            }
+        }
+        self.frame.clear();
+        self.frame.resize(width * height, 0);
+        for quad in batch.vertices.as_chunks::<6>().0 {
+            let color = quad[0].color;
+            // The backdrop: the frame starts black.
+            if color == 0xFF00_0000 {
+                continue;
+            }
+            let corner = |pick: fn(f32, f32) -> f32, start: f32| {
+                quad.iter().fold([start; 4], |c, v| {
+                    [
+                        pick(c[0], v.pos[0] * batch.scale),
+                        pick(c[1], v.pos[1] * batch.scale),
+                        pick(c[2], v.uv[0]),
+                        pick(c[3], v.uv[1]),
+                    ]
+                })
+            };
+            let [x0, y0, u0, v0] = corner(f32::min, f32::MAX);
+            let [x1, y1, u1, v1] = corner(f32::max, f32::MIN);
+            let clip = |v: f32, max: usize| (v.round().max(0.0) as usize).min(max);
+            for y in clip(y0, height)..clip(y1, height) {
+                let v = v0 + (v1 - v0) * (y as f32 + 0.5 - y0) / (y1 - y0);
+                let ty = ((v * ah as f32) as usize).min(ah - 1);
+                for x in clip(x0, width)..clip(x1, width) {
+                    let u = u0 + (u1 - u0) * (x as f32 + 0.5 - x0) / (x1 - x0);
+                    let tx = ((u * aw as f32) as usize).min(aw - 1);
+                    // Every texel here is white: only its coverage matters.
+                    let coverage = u32::from(self.atlas.pixels[(ty * aw + tx) * 4 + 3]);
+                    let a = coverage * (color >> 24) / 255;
+                    let under = &mut self.frame[y * width + x];
+                    let blend = |over: u32, shift: u32| {
+                        (((over & 0xFF) * a + (*under >> shift & 0xFF) * (255 - a)) / 255) << shift
+                    };
+                    *under = blend(color, 16) | blend(color >> 8, 8) | blend(color >> 16, 0);
+                }
+            }
+        }
+        &self.frame
+    }
+}
+
 /// The boot screen `t` seconds into its animation.
 fn draw_boot_at(atlas: &HudAtlas, batch: &mut HudBatch, t: f32) {
     // Pure black under everything: the frame's panorama (the title artwork
@@ -1004,6 +1083,47 @@ mod tests {
         assert!(
             ((min + max) / 2.0 - w / 2.0).abs() < 1.0,
             "the wordmark is centred"
+        );
+        reset_atlas();
+    }
+
+    #[test]
+    fn the_boot_screen_shows_before_the_renderer_exists() {
+        reset_atlas();
+        let mut painter = BootPainter::default();
+        let size = [1280, 720];
+        let mut frame = |t: f32| {
+            let mut batch = HudBatch::scratch(size);
+            draw_boot_at(&painter.atlas, &mut batch, t);
+            painter.rasterize(size, &batch).to_vec()
+        };
+        let rgb = |p: u32| [p >> 16 & 0xFF, p >> 8 & 0xFF, p & 0xFF];
+        let decoding = frame(0.4);
+        assert!(
+            decoding
+                .iter()
+                .map(|&p| rgb(p))
+                .any(|[r, _, b]| b > r + 0x40),
+            "the letters decode in blue"
+        );
+        let settled = frame(2.7);
+        assert_eq!(settled[0], 0, "on pure black");
+        // The wordmark is centred above the middle row's neighbourhood, in full white.
+        let lit: Vec<usize> = (0..settled.len())
+            .filter(|&i| settled[i] == 0x00FF_FFFF)
+            .map(|i| i % 1280)
+            .collect();
+        let (left, right) = (lit.iter().min().unwrap(), lit.iter().max().unwrap());
+        assert!(right - left > 200, "the whole word, {left}..{right}");
+        assert!(
+            (left + right).abs_diff(1280) < 16,
+            "centred, {left}..{right}"
+        );
+        assert!(
+            settled
+                .iter()
+                .map(|&p| rgb(p))
+                .all(|[r, _, b]| b <= r + 0x20)
         );
         reset_atlas();
     }

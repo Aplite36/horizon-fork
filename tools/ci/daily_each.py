@@ -38,9 +38,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.ci import ignored_shards, ignored_tests as policy  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-# A test's output is read back only to classify its failure; one that prints without end is cut here.
+# Read at most this much output to classify a failure, even when a test prints much more.
 OUTPUT_BYTES = 8_000_000
-PASSED = re.compile(r"^test result: ok\. 1 passed;", re.M)
+# Libtest's final summary can lie far beyond the retained diagnostic prefix.
+SUMMARY_BYTES = 4096
+PASSED = re.compile(rb"test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; "
+                    rb"[0-9]+ filtered out; finished in [0-9]+(?:\.[0-9]+)?s")
 # The reasons of rows whose tests can't run here, and why.
 SKIPPED = {"wasm-fixture": "needs the compiled wasm fixture, no workflow builds it"}
 
@@ -136,12 +139,25 @@ def run_one(program, test, folder, timeout):
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
-                pass
+                pass  # the group is gone
+            except PermissionError:  # macOS answers so for a group with only ended processes left in it
+                if process.poll() is None:
+                    raise
             process.wait()
+        # A child fixture can print its own summary, so only the complete final line of
+        # the successful process counts, not a matching substring earlier in its output.
+        if status == 0:
+            start = max(0, output.seek(0, os.SEEK_END) - SUMMARY_BYTES)
+            output.seek(start)
+            tail = output.read(SUMMARY_BYTES)
+            if start:
+                tail = tail.partition(b"\n")[2]  # discard a possibly cut line
+            footer = tail.rstrip(b"\r\n").rsplit(b"\n", 1)[-1]
+            if PASSED.fullmatch(footer):
+                return True, ended, ""
         output.seek(0)
         text = output.read(OUTPUT_BYTES).decode("utf-8", errors="replace")
-    passed = status == 0 and bool(PASSED.search(text))
-    return passed, ended, "" if passed else text
+    return False, ended, text
 
 
 def diagnose(test, ended, text):
@@ -184,7 +200,8 @@ def run(shard, program, report_path, jobs, timeout, minutes):
     names = listed(program)
     skips = skipped(package, number, count)
     tests = sorted(marks.keys() & names)
-    if not tests:
+    # A shard with policy rows still needs a report when every test is gone or skipped.
+    if not marks and not skips:
         sys.exit(f"::error::{shard} has no tests")
     Path(report_path).parent.mkdir(parents=True, exist_ok=True)
     policy.write_report(report_path, {"shard": shard, "tests": len(marks), "complete": False})

@@ -2,7 +2,10 @@
 //! slots of the player, mobs, armor stands, item frames and containers.
 use super::{Arg, Context, Game, R, Target, err};
 use horizon_client::{
-    command::{CommandError, args::ItemInput},
+    command::{
+        CommandError,
+        args::{ItemInput, slot_range_ids},
+    },
     containers::BlockEntity,
     furnace::FurnaceCooking,
     items::ItemStack,
@@ -40,6 +43,8 @@ pub(in crate::game) enum Slot {
     Item(u32),
     /// A chest or hopper minecart's slot (`ContainerEntity.getChestVehicleSlot`).
     Cart(u32, usize),
+    /// A chest boat's or chest raft's slot (`ContainerEntity.getChestVehicleSlot`).
+    Boat(u32, usize),
     Block([i32; 3], usize),
     /// A slot of another player (`for_player`): reached with their state in place.
     Guest(u32, Box<Slot>),
@@ -107,7 +112,7 @@ fn mob_slot(name: &str) -> Option<usize> {
 
 /// The player's slot names and the inventory index each addresses.
 fn player_slot_names() -> Vec<(String, usize)> {
-    let mut v = Vec::new();
+    let mut v = vec![("contents".to_owned(), 0)];
     for i in 0..36 {
         v.push((format!("container.{i}"), i));
     }
@@ -125,6 +130,16 @@ fn matches_name(pattern: &str, name: &str) -> bool {
         Some(prefix) => name.starts_with(&format!("{prefix}.")),
         None => pattern == name,
     }
+}
+
+/// The slots a `SlotRanges` name reaches in a container of `size` slots whose
+/// `getSlot` takes any id below its size.
+fn container_slots(name: &str, size: usize) -> impl Iterator<Item = usize> {
+    slot_range_ids(name)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|id| usize::try_from(id).ok())
+        .filter(move |&i| i < size)
 }
 
 impl Game<'_> {
@@ -273,8 +288,9 @@ impl Game<'_> {
                     }
                 }
             }
+            // `ItemFrame.getSlot(0)`.
             Owner::Entity(Target::Frame(id)) => {
-                if matches_name(name, "container.0") || matches_name(name, "contents") {
+                if container_slots(name, 1).next().is_some() {
                     add(Slot::Frame(*id));
                 }
             }
@@ -295,10 +311,18 @@ impl Game<'_> {
                     .iter()
                     .find(|c| c.id == *id)
                     .map_or(0, |c| c.kind.slots());
-                for i in 0..size {
-                    if matches_name(name, &format!("container.{i}")) {
-                        add(Slot::Cart(*id, i));
-                    }
+                for i in container_slots(name, size) {
+                    add(Slot::Cart(*id, i));
+                }
+            }
+            Owner::Entity(Target::Boat(id)) => {
+                let size = self
+                    .boats
+                    .iter()
+                    .find(|b| b.id == *id && b.chest)
+                    .map_or(0, |b| b.items.len());
+                for i in container_slots(name, size) {
+                    add(Slot::Boat(*id, i));
                 }
             }
             Owner::Entity(_) => {}
@@ -524,6 +548,9 @@ impl Game<'_> {
             Slot::Frame(id) => self.item_frames.iter().find(|f| f.id == *id)?.item.clone(),
             Slot::Cart(id, i) => self
                 .edit_cart_slots(*id, |slots| slots.get(*i).cloned().flatten())
+                .flatten(),
+            Slot::Boat(id, i) => self
+                .edit_chest_boat_slots(*id, |slots| slots.get(*i).cloned().flatten())
                 .flatten(),
             Slot::Block(p, i) => {
                 if *i == 0
@@ -1025,6 +1052,15 @@ impl Game<'_> {
             },
             Slot::Cart(id, i) => self
                 .edit_cart_slots(*id, |slots| match slots.get_mut(*i) {
+                    Some(slot) => {
+                        *slot = stack;
+                        true
+                    }
+                    None => false,
+                })
+                .unwrap_or(false),
+            Slot::Boat(id, i) => self
+                .edit_chest_boat_slots(*id, |slots| match slots.get_mut(*i) {
                     Some(slot) => {
                         *slot = stack;
                         true
@@ -3741,3 +3777,25 @@ mod set_custom_data_tests {
 
 #[cfg(test)]
 mod item_entity_contents_tests;
+
+#[cfg(test)]
+mod container_slots_tests {
+    use super::container_slots;
+
+    /// `SlotRanges`: `contents` is id 0, `container.N` and `hotbar.N` id N and `inventory.N` id 9 + N;
+    /// `ContainerEntity.getChestVehicleSlot` takes an id below the container's size.
+    #[test]
+    fn slot_names_reach_a_vehicles_container_by_their_vanilla_ids() {
+        let slots = |name, size| container_slots(name, size).collect::<Vec<_>>();
+        assert_eq!(slots("contents", 27), [0]);
+        assert_eq!(slots("container.26", 27), [26]);
+        assert_eq!(slots("hotbar.3", 27), [3]);
+        assert_eq!(slots("inventory.0", 27), [9]);
+        assert_eq!(slots("inventory.*", 27), (9..27).collect::<Vec<_>>());
+        // A hopper minecart has five slots, a plain boat none.
+        assert_eq!(slots("container.*", 5), [0, 1, 2, 3, 4]);
+        assert!(slots("inventory.0", 5).is_empty());
+        assert!(slots("container.*", 0).is_empty());
+        assert!(slots("weapon.mainhand", 27).is_empty());
+    }
+}

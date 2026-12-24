@@ -51,6 +51,9 @@ pub struct Release {
     /// When it was published, `HH:MM` UTC (empty if GitHub didn't say).
     pub time: String,
     pub asset: Option<(String, u64)>,
+    /// The signed list still names this build but offers its game for no platform: its files were
+    /// taken down, and only its SDK index is left for mods built against it.
+    pub withdrawn: bool,
     /// Listed and installed by hand, never as an update: a GitHub pre-release of the old Alpha
     /// channel (v0.2.1 on), or a Nightly older than the current one.
     pub prerelease: bool,
@@ -775,6 +778,9 @@ pub(crate) fn parse_releases(
                     f.size,
                 ))
             }),
+            withdrawn: !PLATFORMS
+                .iter()
+                .any(|(_, _, game, launcher)| t.file(game).or(t.file(launcher)).is_some()),
             prerelease: false,
             nightly: None,
             minecraft: t.minecraft.clone(),
@@ -4453,6 +4459,9 @@ fn install_tag_with(
             .ok_or_else(|| format!("No Horizon release is tagged {tag}."))?
     };
     if release.asset.is_none() {
+        if release.withdrawn {
+            return Err(crate::refusals::withdrawn());
+        }
         return Err(crate::refusals::no_build(Some(&release.tag)));
     }
     let before = installed();
@@ -5857,6 +5866,40 @@ mod tests {
         assert_eq!(unavailable.len(), 3);
         assert!(unavailable.iter().all(|release| release.asset.is_none()));
         assert!(installable_updates(&unavailable).is_empty());
+        // Another platform still has each of them.
+        assert!(unavailable.iter().all(|release| !release.withdrawn));
+    }
+
+    /// An old Nightly whose game files were taken down keeps its SDK index in the list: it is gone
+    /// for every platform, not missing for this one.
+    #[test]
+    fn a_nightly_with_only_its_sdk_index_left_is_withdrawn() {
+        let entry = |tag: &str, assets: &[&str]| {
+            serde_json::json!({
+                "tag_name": tag,
+                "name": tag,
+                "assets": assets.iter().map(|name| serde_json::json!({
+                    "name": name, "size": 1,
+                })).collect::<Vec<_>>(),
+            })
+        };
+        let list = listed(&serde_json::json!([
+            entry(
+                "nightly-2026-12-24-ee172b7",
+                &["horizon-windows-x64.zip", "sdk.json"]
+            ),
+            entry(
+                "nightly-2026-12-23-4d72ee1",
+                &["horizon-macos-arm64.zip", "sdk.json"]
+            ),
+            entry("nightly-2026-12-20-c666da0", &["sdk.json"]),
+        ]));
+        let releases = game_releases_with(&list, Some("horizon-windows-x64.zip"), None);
+        let state: Vec<_> = releases
+            .iter()
+            .map(|r| (r.asset.is_some(), r.withdrawn))
+            .collect();
+        assert_eq!(state, [(true, false), (false, false), (false, true)]);
     }
 
     /// The `nightly` alias tag keeps its catalog place among Nightlies of its day: installed
@@ -7583,6 +7626,7 @@ pub fn {f}("
             date: String::new(),
             time: String::new(),
             asset: Some(("u".into(), 1)),
+            withdrawn: false,
             prerelease: false,
             nightly: None,
             minecraft: None,
@@ -7604,6 +7648,7 @@ pub fn {f}("
             date: String::new(),
             time: String::new(),
             asset: Some(("u".into(), 1)),
+            withdrawn: false,
             prerelease: false,
             nightly: Some("nightly".into()),
             minecraft: None,
@@ -7665,6 +7710,7 @@ pub fn {f}("
             date: String::new(),
             time: String::new(),
             asset: Some(("u".into(), 1)),
+            withdrawn: false,
             prerelease: false,
             nightly: None,
             minecraft: None,
@@ -8024,6 +8070,7 @@ pub fn {f}("
             date: String::new(),
             time: String::new(),
             asset: Some(("u".into(), 1)),
+            withdrawn: false,
             prerelease: false,
             nightly: None,
             minecraft: None,
@@ -8460,6 +8507,7 @@ pub fn {f}("
             date: String::new(),
             time: String::new(),
             asset: Some(("u".into(), 1)),
+            withdrawn: false,
             prerelease: false,
             nightly: None,
             minecraft: None,
@@ -9124,6 +9172,8 @@ pub fn {f}("
         lock.try_lock().unwrap();
         assert!(sweep_copy_partials(&parent, "26.3", process_alive));
         assert!(running.exists());
+        // A parallel fork may still hold its pre-exec copy of the descriptor, and so the lock.
+        lock.unlock().unwrap();
         drop(lock);
         assert!(!sweep_copy_partials(&parent, "26.3", process_alive));
         assert!(!running.exists());
@@ -9135,6 +9185,7 @@ pub fn {f}("
         held_orphan.try_lock().unwrap();
         assert!(sweep_copy_partials(&parent, "26.3", process_alive));
         assert!(orphan_lock.exists());
+        held_orphan.unlock().unwrap();
         drop(held_orphan);
         assert!(!sweep_copy_partials(&parent, "26.3", process_alive));
         assert!(!orphan_lock.exists());
@@ -9744,12 +9795,20 @@ pub fn {f}("
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let script = dir.join("horizon-launcher");
-        let run = |holds: &str| {
-            let body = format!(
-                "#!/bin/sh\necho 'horizon-launcher 0.2.109-mirror.4'\nsleep {holds} &\nexit 0\n"
-            );
-            fs::write(&script, body).unwrap();
-            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let holds = dir.join("holds");
+        let body = "#!/bin/sh\necho 'horizon-launcher 0.2.109-mirror.4'\nsleep $(cat \"${0%/*}/holds\") &\nexit 0\n";
+        fs::write(&script, body).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        // Started once without a limit: macOS checks a new script before its first start, which
+        // takes half a second, or many when other new programs start too.
+        fs::write(&holds, "0").unwrap();
+        assert!(std::process::Command::new(&script)
+            .output()
+            .unwrap()
+            .status
+            .success());
+        let run = |time: &str| {
+            fs::write(&holds, time).unwrap();
             let started = Instant::now();
             let version = launcher_version_within(
                 &script,
@@ -9842,6 +9901,7 @@ pub fn {f}("
                 date: String::new(),
                 time: String::new(),
                 asset: Some(("fixture".into(), 1)),
+                withdrawn: false,
                 prerelease: false,
                 nightly: None,
                 minecraft: None,

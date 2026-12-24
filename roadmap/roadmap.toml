@@ -390,10 +390,11 @@ status = "next"
 area = "performance"
 plain = """Creating a world and joining it should be quick even on a four-thread laptop, where a fresh world at 32 \
 chunks can make you wait minutes for the first terrain."""
-dev = """Merged: workers build free structure starts rather than queuing (#1760), and worker pools leave one \
-core free by default (#1778). Further work on per-column generation cost includes noise sampling, surface rules \
-and aquifers. Profile first chunk delivery and fluid remeshing on small CPUs; the merged changes do not \
-establish an end-to-end entry time. Measure with `tools/perf_bench.py` (docs/benchmark.md, docs/profiling.md)."""
+dev = """Merged: workers build free structure starts rather than queuing (#1760), worker pools leave one core \
+free by default (#1778), and chunks load and generate while a save waits for the disk (#27771). Further work on \
+per-column generation cost includes noise sampling, surface rules and aquifers. Fluid remeshing is profiled and \
+left as it is: the sections meshed again in the minute after loading are 3 % of those meshed while loading. \
+Measure with `tools/perf_bench.py` (docs/benchmark.md, docs/profiling.md)."""
 links = ["#1760", "#1778", "docs/benchmark.md", "docs/profiling.md"]
 
 [[item]]
@@ -454,8 +455,8 @@ status = "next"
 area = "servers"
 plain = """Smoother hosting: a real Windows service, a backup before every update, backups that keep the world and each \
 player's state, and a changed view distance or message without a restart."""
-dev = """Left: a Windows service wrapper instead of the logon scheduled task; backups that keep world and player \
-state (#1808, a contributor's draft, in review). Done: an update always backs up the world first, and \
+dev = """A Windows service wrapper would replace the logon scheduled task. The draft to keep world and player \
+state in backups closed without merging (#1808). An update always backs up the world first, and \
 `config set` changes the view distance, the simulation distance and the message of the day on a running \
 server. docs/hosting.md, docs/server.md."""
 links = ["#1808", "docs/hosting.md"]
@@ -516,10 +517,9 @@ ongoing = true
 area = "rendering"
 plain = """Shader packs were removed and are being rebuilt from scratch. They come back, off by default, once the \
 best-known packs draw properly."""
-dev = """A clean-room rewrite in `horizon-shaderpack`, from the packs' public format documentation only: reading \
-packs, the preprocessor and `.properties` files are merged (#1584, #1585, #1586); translating programs to WGSL \
-through naga, buffers, uniforms and the terrain, entity, sky, weather and hand stages are in review (#1698 to \
-#1801)."""
+dev = """A clean-room rewrite in `horizon-shaderpack`, from the packs' public format documentation only. Pack \
+reading, preprocessing and `.properties` support have merged (#1584, #1585, #1586). Merged rendering stages \
+include terrain (#1698), entities and block entities (#1771), rain and snow (#1786), and hands (#1801)."""
 links = ["#1561", "#1584", "#1586", "#1698", "#1771", "#1786", "#1801", "#9045", "#6233", "#6485", "#3734", "#3125"]
 
 [[item]]

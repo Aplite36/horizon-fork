@@ -21,6 +21,9 @@ pub struct CapabilityKey<T: ?Sized + 'static> {
     /// Asked only when neither a provider nor the game answered: another key's answer, adapted
     /// to this one (the 32-bit and 64-bit energy keys' views of each other).
     pub(crate) fallback: Option<fn(&mut dyn ServerHost, BlockSide) -> Option<Capability<T>>>,
+    /// For a key made with [`Self::extension`]: how its providers cross between native and wasm
+    /// mods.
+    pub(crate) crossing: Option<crate::parts::BlockCrossing<T>>,
     pub(crate) handler: PhantomData<fn() -> Box<T>>,
 }
 
@@ -132,12 +135,15 @@ impl<T: ?Sized> Capability<T> {
 }
 
 impl<T: ?Sized + 'static> CapabilityKey<T> {
-    /// A mod's own capability, answered only by the parts registered for it.
+    /// A mod's own capability, answered only by the parts registered for it. Its providers answer
+    /// mods of their own target and wasm group: for a handler trait other mods reach across
+    /// native and wasm, mark the trait `#[mod_api::extension]` and use [`Self::extension`].
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,
             default: None,
             fallback: None,
+            crossing: None,
             handler: PhantomData,
         }
     }
@@ -148,10 +154,28 @@ impl<T: ?Sized + 'static> CapabilityKey<T> {
     }
 }
 
+impl<T: ?Sized + crate::Extension> CapabilityKey<T> {
+    /// A mod's own capability whose handler trait is marked `#[mod_api::extension]`: its
+    /// providers answer mods on both targets, native and wasm, and in every wasm group. A mod on
+    /// the provider's own side calls the handler directly; one on the other side calls it through
+    /// encoded calls the game forwards. Two mods may each write the trait: the trait's name, its
+    /// methods and their types make them one.
+    pub const fn extension(name: &'static str) -> Self {
+        Self {
+            name,
+            default: None,
+            fallback: None,
+            crossing: Some(crate::parts::BlockCrossing::block()),
+            handler: PhantomData,
+        }
+    }
+}
+
 /// Item slots, as NeoForge 26.3's `Capabilities.Item.BLOCK`: container slots as one side
 /// reaches them. The game answers for block entities with slots by their `WorldlyContainer`
 /// sides, including double chests as one container and a mod block's `Registrar::block_container`,
-/// plus composters without block entities. A composter has one input slot from above or without
+/// plus composters and decorated pots without block entities. A decorated pot is one slot on
+/// every side, matching hopper insertion. A composter has one input slot from above or without
 /// a side, and one output slot from below; horizontal faces give no game handler. Its input
 /// consumes one compostable item per insertion below level seven, its output holds one bone
 /// meal only at level eight, and feedback waits for the root commit. Its position-local random
@@ -165,11 +189,12 @@ pub const ITEMS: CapabilityKey<dyn ResourceHandler<ItemResource>> = CapabilityKe
             .map(|_| Box::new(GameItems(at)) as Box<dyn ResourceHandler<ItemResource>>)
     }),
     fallback: None,
+    crossing: None,
     handler: PhantomData,
 };
 
-/// The game's own [`ITEMS`]: the container slots or composter port `.side` reaches, by the
-/// rules hoppers follow.
+/// The game's own [`ITEMS`]: the container slots, decorated-pot slot, or composter port
+/// `.side` reaches, by the rules hoppers follow.
 struct GameItems(BlockSide);
 impl ResourceHandler<ItemResource> for GameItems {
     fn set_max_stack_size(&self, host: &mut dyn ServerHost, tx: &Transaction, limit: u32) -> bool {
@@ -279,15 +304,21 @@ impl LevelRef {
         let answer = if let Some((entity_parts, block_parts)) =
             crate::parts::installed_block_providers(table, key.name, kind, block)
         {
-            crate::parts::ask_block_providers_ref(host, entity_parts, block_parts, at, |host| {
-                game = key.default.and_then(|default| default(host, at));
-                game.is_some()
-            })
+            crate::parts::ask_block_providers_ref(
+                host,
+                (entity_parts, block_parts),
+                at,
+                key.crossing.as_ref(),
+                |host| {
+                    game = key.default.and_then(|default| default(host, at));
+                    game.is_some()
+                },
+            )
         } else {
             crate::ask_providers(
                 host,
                 |index| table.block_provider(key.name, kind, block, index),
-                crate::BlockProviderOf::get::<T>,
+                |provider| provider.get::<T>(key.crossing.as_ref()),
                 |provider, host| provider.provide(host, at),
                 |host| {
                     game = key.default.and_then(|default| default(host, at));

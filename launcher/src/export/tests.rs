@@ -175,15 +175,38 @@ fn a_world_open_in_the_game_is_not_exported() {
         let _game = crate::worlds::lock_world(&home.join("saves/Base")).unwrap();
         let error = export(&home, "Open", Format::Zip, &["Base".into()], &[], &out).unwrap_err();
         assert!(error.contains("open in the game"), "{error}");
-        assert!(!out.exists(), "no zip is written");
         assert!(
-            !out.with_extension("part").exists(),
-            "no staging file either"
+            !out.parent().unwrap().exists(),
+            "no export directory is created"
         );
     }
     export(&home, "Open", Format::Zip, &["Base".into()], &[], &out).unwrap();
     assert!(out.is_file());
     fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn a_zip_export_preserves_an_unrelated_part_file() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("instance");
+    put(&home.join("options.txt"), b"lang:fr_ch\n");
+    let part = root.path().join("Share.part");
+    let out = root.path().join("Share.zip");
+    fs::write(&part, b"unrelated data").unwrap();
+    fs::write(&out, b"previous export").unwrap();
+
+    export(&home, "Share", Format::Zip, &[], &[], &out).unwrap();
+
+    assert_eq!(read(&out, "options.txt"), b"lang:fr_ch\n");
+    assert_eq!(fs::read(&part).unwrap(), b"unrelated data");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+            fs::metadata(&part).unwrap().permissions().mode() & 0o777
+        );
+    }
 }
 
 #[test]
@@ -228,7 +251,7 @@ fn a_zip_has_the_instance_and_the_picked_world_and_nothing_private() {
         b"lang:fr_ch\r\nfov:0.5\rgamma:1\n"
     );
     assert_eq!(read(&out, "servers.dat"), servers_dat(&[shown_server()]));
-    assert!(!out.with_extension("part").exists());
+    assert_eq!(fs::read_dir(out.parent().unwrap()).unwrap().count(), 1);
 
     assert!(export(&home, "Hardcore", Format::Zip, &["../x".into()], &[], &out).is_err());
     let empty = scratch("empty");

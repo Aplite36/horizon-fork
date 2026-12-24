@@ -1389,10 +1389,7 @@ impl Game<'_> {
     }
     /// `BehaviorUtils.throwItem`: a hero's gift tossed toward the player.
     pub(super) fn throw_gift(&mut self, table: &str, from: [f64; 3], to: [f64; 3]) {
-        let drops = self
-            .res
-            .items()
-            .loot_table(table, false, None, &mut self.world.random);
+        let drops = world_items!(self).loot_table(table, false, None, &mut self.world.random);
         let d = Vec3::new(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize();
         for stack in drops {
             self.spawn_item(stack, from, [d.x * 0.3, d.y * 0.3, d.z * 0.3], 10);

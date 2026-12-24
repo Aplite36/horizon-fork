@@ -98,6 +98,17 @@ def read_dat(path):
     return read_named(raw)
 
 
+def region_locations(data, *, chunk=None):
+    """Yield the local coordinates, offset and count for occupied location slots."""
+    indices = range(1024) if chunk is None else (chunk[0] + 32 * chunk[1],)
+    for i in indices:
+        location = i * 4
+        off = int.from_bytes(data[location:location + 3], 'big')
+        count = int.from_bytes(data[location + 3:location + 4], 'big')
+        if off or count:
+            yield (i & 31, i >> 5), off, count
+
+
 def region_payloads(path, *, strict_inline=False, chunk=None):
     """Yield (local chunk coordinates, uncompressed bytes) before decoding NBT.
 
@@ -110,14 +121,10 @@ def region_payloads(path, *, strict_inline=False, chunk=None):
         if len(data) < 8192:
             raise ValueError(f'{path}: truncated region header')
         used = set()
-    indices = range(1024) if chunk is None else (chunk[0] + 32 * chunk[1],)
-    for i in indices:
-        off = int.from_bytes(data[i * 4:i * 4 + 3], 'big')
-        if not off and (not strict_inline or not data[i * 4 + 3]):
+    for pos, off, count in region_locations(data, chunk=chunk):
+        if not off and not strict_inline:
             continue
-        pos = (i & 31, i >> 5)
         if strict_inline:
-            count = data[i * 4 + 3]
             if off < 2 or not count or (off + count) * 4096 > len(data):
                 raise ValueError(f'{path}: chunk {pos} has invalid sector extent {off}+{count}')
             sectors = range(off, off + count)
@@ -135,7 +142,7 @@ def region_payloads(path, *, strict_inline=False, chunk=None):
             # A chunk too large for the region: a stub here, its stream in c.X.Z.mcc beside the
             # region, named by absolute chunk coordinates.
             _, rx, rz, _ = os.path.basename(path).split('.')
-            mcc = 'c.%d.%d.mcc' % (int(rx) * 32 + (i & 31), int(rz) * 32 + (i >> 5))
+            mcc = 'c.%d.%d.mcc' % (int(rx) * 32 + pos[0], int(rz) * 32 + pos[1])
             with open(os.path.join(os.path.dirname(path), mcc), 'rb') as stream:
                 payload = stream.read()
         else:
@@ -155,7 +162,7 @@ def region_payloads(path, *, strict_inline=False, chunk=None):
             payload = zlib.decompress(payload)
         elif codec != 3:
             raise ValueError('%s: chunk (%d, %d) has unsupported compression type %d' % (
-                path, i & 31, i >> 5, codec))
+                path, pos[0], pos[1], codec))
         yield pos, payload
 
 
@@ -207,7 +214,9 @@ def main(argv):
             value = region_chunks(path, chunk=chunk)[chunk]
             rest = rest[2:]
         else:
-            print(json.dumps(sorted(region_chunks(path))))
+            with open(path, 'rb') as stream:
+                locations = region_locations(stream.read(4096))
+            print(json.dumps(sorted(pos for pos, off, _ in locations if off)))
             return 0
     else:
         value = read_dat(path)

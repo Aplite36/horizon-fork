@@ -2790,6 +2790,11 @@ pub enum MobEvent {
         /// its loot's `LootContextParams.THIS_ENTITY` is this one, as `by`'s is.
         breaker: Option<u32>,
     },
+    /// `LayeredCauldronBlock.entityInside`: a burning mob in the cauldron at
+    /// `pos` takes a level out of it.
+    LowerCauldron {
+        pos: [i32; 3],
+    },
     /// `EndermanTakeBlockGoal`: the enderman `mob` picks up the block `state` at
     /// `pos` (it already holds it); the block turns to air unless a mod stops it
     /// or it is no longer that block.

@@ -2419,6 +2419,15 @@ impl Menu {
 /// answer. Every path that merges or fits stacks asks here, so one hook call covers
 /// them all.
 pub fn item_max_stack(context: Option<&LoopContext>, items: &Items, stack: &ItemStack) -> u32 {
+    stack_limit(context, items.get(&stack.item), stack)
+}
+
+/// `ItemInstance.getMaxStackSize`: [`item_max_stack`] for a caller that has the item's facts.
+pub fn stack_limit(
+    context: Option<&LoopContext>,
+    info: Option<&crate::items::ItemInfo>,
+    stack: &ItemStack,
+) -> u32 {
     let patched = stack.data().and_then(|d| {
         if d.other("!minecraft:max_stack_size").is_some() {
             return Some(1);
@@ -2428,7 +2437,7 @@ pub fn item_max_stack(context: Option<&LoopContext>, items: &Items, stack: &Item
             _ => None,
         }
     });
-    let mut max = patched.unwrap_or_else(|| items.get(&stack.item).map_or(64, |i| i.max_stack));
+    let mut max = patched.unwrap_or_else(|| info.map_or(64, |i| i.max_stack));
     if let Some(context) = context {
         crate::native_client_hooks::max_stack_size(context, stack, &mut max);
         max = max.clamp(1, 99);

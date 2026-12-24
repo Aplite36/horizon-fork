@@ -11,7 +11,7 @@ test is in (`lib`, `bin:NAME` or `test:NAME`, as the daily run selects it), TEST
 
 `select` reads a measurement of verify's tests (tab-separated with a header: package, target_kind, target, test,
 source, max_seconds, ...; each test timed in-process by libtest's --report-time) and prints the tests that move:
-- `slow`: its slower run took more than 2 seconds (the unit tier's limit; CONTRIBUTING.md "CI tiers");
+- `slow`: its slower run took more than the 2-second unit test target (see `tools/ci/ignored-tests/README.md`).
 - `game-boot`: it reaches a game-boot fixture (tools/ci/check_game_boot_tests.py).
 A test that is both is `slow`. Rows that are not Rust tests (documentation examples, Python) are reported, not
 listed: an attribute cannot move them.
@@ -188,7 +188,7 @@ def apply(rows, root=ROOT, folder=POLICY):
             if outcome not in ("marked", "already"):
                 skipped.append((row, outcome))
                 continue
-            added = write_row(folder, row[0], expected)
+            added = (row[0], row[2]) not in listed and write_row(folder, row[0], expected)
             (moved if outcome == "marked" or added else already).append(row)
         new = "\n".join(lines) + ("\n" if text.endswith("\n") else "")
         if new != text:
@@ -232,10 +232,13 @@ def restore(rows, root=ROOT, folder=POLICY):
                 skipped.append((row, outcomes[index]))
                 continue
             package, target, test, _location, reason = row
-            policy = folder / f"daily-{package}.txt"
-            kept = [line for line in policy.read_text(encoding="utf-8").splitlines()
-                    if line != f"{package} {test} {target} daily {reason}"]
-            policy.write_text("\n".join(kept) + "\n", encoding="utf-8")
+            # `apply` reuses a row from any file of the folder, spaced or commented however it was.
+            expected = f"{package} {test} {target} daily {reason}".split()
+            for policy in sorted(folder.glob("*.txt")):
+                policy_lines = policy.read_text(encoding="utf-8").splitlines()
+                kept = [line for line in policy_lines if line.split(" # ", 1)[0].split() != expected]
+                if kept != policy_lines:
+                    policy.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8")
             restored.append(row)
         new = "\n".join(lines) + ("\n" if text.endswith("\n") else "")
         if new != text:

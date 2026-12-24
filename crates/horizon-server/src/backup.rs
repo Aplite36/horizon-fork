@@ -403,10 +403,18 @@ fn create_archive(
         }
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         for name in FILES {
-            if let Ok(bytes) = std::fs::read(dir.join(name)) {
-                zip.start_file(name, options).map_err(|e| e.to_string())?;
-                zip.write_all(&bytes).map_err(|e| e.to_string())?;
+            let path = dir.join(name);
+            // Check the entry itself before reading. An absent list is optional, but a
+            // dangling link or a file that disappears after discovery must fail the backup.
+            let failed = |e: io::Error| format!("{}: {e}", path.display());
+            match std::fs::symlink_metadata(&path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(failed(e)),
+                Ok(_) => {}
             }
+            let bytes = std::fs::read(&path).map_err(failed)?;
+            zip.start_file(name, options).map_err(|e| e.to_string())?;
+            zip.write_all(&bytes).map_err(|e| e.to_string())?;
         }
         zip.finish()
             .map_err(|e| e.to_string())?
@@ -486,8 +494,13 @@ fn belongs_to(backups: &Path, other: &str) -> String {
     )
 }
 
-/// Whether the folder in `text` is another server than the one in `dir`, and still there.
+/// Whether the folder in `text` is another server than the one in `dir`, and still there. Only an absolute
+/// folder names a server, as [`claim`] writes it: an empty claim (a stop before its first write) or any other
+/// text would be looked up from the working directory, which is the server's own folder.
 fn another_server(dir: &Path, other: &Path) -> bool {
+    if !other.is_absolute() {
+        return false;
+    }
     let same = other
         .canonicalize()
         .is_ok_and(|other| dir.canonicalize().is_ok_and(|dir| dir == other));

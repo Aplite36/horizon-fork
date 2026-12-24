@@ -17,6 +17,7 @@ const EMOTE_KEY: &str = "emoteKey";
 const FULLBRIGHT_KEY: &str = "fullbrightKey";
 const BETTER_GRASS_KEY: &str = "betterGrass";
 const OLD_EMOTE_LINE: &str = "key_key.emote";
+const OLD_BETTER_GRASS_LINE: &str = "horizonBetterGrass";
 
 /// The minimap's sizes in GUI pixels, and its zooms in blocks per pixel.
 pub const MINIMAP_SIZES: [(u8, &str); 3] = [(64, "Small"), (96, "Medium"), (128, "Large")];
@@ -589,7 +590,7 @@ impl Extras {
             self.emote_key = value.to_owned();
         }
         if line(own, BETTER_GRASS_KEY).is_none()
-            && let Some(value) = line(options_txt, "horizonBetterGrass")
+            && let Some(value) = line(options_txt, OLD_BETTER_GRASS_LINE)
         {
             let value = value.trim();
             let value = value
@@ -603,6 +604,12 @@ impl Extras {
                 _ => BetterGrassMode::Auto,
             };
         }
+    }
+    /// Whether `options.txt` has a line [`Self::read_old_options`] reads: saving the options drops it.
+    pub fn in_old_options(options_txt: &str) -> bool {
+        const OLD: [&str; 3] = [SKIN_LAYERS_KEY, OLD_EMOTE_LINE, OLD_BETTER_GRASS_LINE];
+        let mut lines = options_txt.lines().filter_map(|l| l.split_once(':'));
+        lines.any(|(key, _)| OLD.contains(&key.trim()))
     }
     /// Binds an extra key `name` (`SHADER_PACK_KEY`, `HUD_EDITOR_KEY`); false for
     /// another name (a vanilla mapping).
@@ -624,7 +631,7 @@ impl Extras {
         if *self == Self::default() && stores_default && !path.exists() {
             return Ok(());
         }
-        fs::write(path, text)
+        horizon_core::settings_file::write(&path, &text)
     }
 }
 

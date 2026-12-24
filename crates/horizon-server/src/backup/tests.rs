@@ -123,6 +123,74 @@ fn a_backup_collision_preserves_finished_and_partial_files() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_backup_refuses_a_read_error_without_replacing_a_good_archive() {
+    let dir = std::env::temp_dir().join(format!(
+        "horizon-server-backup-read-error-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let config = Config::default();
+    let ops = dir.join("ops.json");
+    std::fs::write(&ops, b"[]").unwrap();
+
+    // Missing optional lists are fine; an existing readable list must be archived.
+    let good = create(&dir, &config, "good.zip").unwrap();
+    let original = std::fs::read(&good).unwrap();
+    let mut zip = ZipArchive::new(File::open(&good).unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    zip.by_name("ops.json")
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    assert_eq!(bytes, b"[]");
+    assert!(zip.by_name("whitelist.json").is_err());
+    drop(zip);
+
+    // A directory in place of a list is a deterministic read error, even as root.
+    std::fs::remove_file(&ops).unwrap();
+    std::fs::create_dir(&ops).unwrap();
+    let error = create(&dir, &config, "broken.zip").unwrap_err();
+    assert!(error.contains(&ops.display().to_string()), "{error}");
+    assert!(!dir.join(DIR).join("broken.zip").exists());
+    assert!(!dir.join(DIR).join("broken.zip.part").exists());
+    assert_eq!(std::fs::read(&good).unwrap(), original);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backup_distinguishes_a_missing_list_from_a_dangling_link() {
+    let dir = std::env::temp_dir().join(format!(
+        "horizon-server-backup-dangling-list-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let config = Config::default();
+    let ops = dir.join("ops.json");
+    let target = dir.join("linked-list.json");
+    std::os::unix::fs::symlink(&target, &ops).unwrap();
+    let error = create(&dir, &config, "dangling.zip").unwrap_err();
+    assert!(error.contains(&ops.display().to_string()), "{error}");
+    assert!(!dir.join(DIR).join("dangling.zip").exists());
+    assert!(!dir.join(DIR).join("dangling.zip.part").exists());
+
+    // A readable linked list, as before, is included under the settings file's name.
+    std::fs::write(&target, b"[]").unwrap();
+    let path = create(&dir, &config, "linked.zip").unwrap();
+    let mut zip = ZipArchive::new(File::open(path).unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    zip.by_name("ops.json")
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    assert_eq!(bytes, b"[]");
+    drop(zip);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn backup_output_cannot_alias_the_world() {
@@ -705,6 +773,49 @@ fn a_linked_default_folder_and_another_servers_own_belong_to_one_server_too() {
     astray.backups.path = other.to_string_lossy().into_owned();
     assert!(create(&first, &astray, "4.zip").is_err());
     assert_eq!(std::fs::read(root.join("precious")).unwrap(), b"text");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// A claim that isn't an absolute folder (an empty file, or a path that only resolves from where the
+/// process happens to run) was looked up from the working directory: a server started from its own folder
+/// found its own `server.toml` there and was refused its backup folder for good.
+#[cfg(unix)]
+#[test]
+fn a_claim_that_is_no_absolute_folder_names_no_server() {
+    let root = std::env::temp_dir().join(format!("horizon-server-claim-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let server = |name: &str| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(dir.join("world")).unwrap();
+        std::fs::write(dir.join("world/level.dat"), name).unwrap();
+        std::fs::write(dir.join(horizon_server_launch::config::FILE), "").unwrap();
+        dir
+    };
+    let (first, second) = (server("first"), server("second"));
+    let drive = root.join("drive");
+    std::fs::create_dir(&drive).unwrap();
+    let mut config = Config::default();
+    config.backups.path = drive.to_string_lossy().into_owned();
+    // The second server's folder as seen from the working directory: `../../…/second`.
+    let here = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let mut from_here: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    from_here.push(second.canonicalize().unwrap().strip_prefix("/").unwrap());
+    assert!(
+        from_here
+            .join(horizon_server_launch::config::FILE)
+            .is_file()
+    );
+    let claims = [
+        String::new(),
+        "\n".into(),
+        format!("{}\n", from_here.display()),
+    ];
+    for (n, text) in claims.iter().enumerate() {
+        std::fs::write(drive.join(OWNER), text).unwrap();
+        create(&first, &config, &format!("{n}.zip")).unwrap();
+        let owner = std::fs::read_to_string(drive.join(OWNER)).unwrap();
+        assert_eq!(Path::new(owner.trim()), first.canonicalize().unwrap());
+    }
     std::fs::remove_dir_all(&root).unwrap();
 }
 

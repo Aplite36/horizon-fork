@@ -5,6 +5,7 @@ extern crate horizon_client_lib as horizon_client;
 use horizon_client::{
     chunk::{Chunk, MIN_Y},
     chunk_ref_net::{MISSED, REFERENCED},
+    chunk_store::Store,
     lan::{
         Lan, NetConfig,
         chunks::ChunkEncoder,
@@ -225,6 +226,7 @@ fn join(host: &mut Host, data: &Arc<ItemData>) -> BTreeMap<(i32, i32), Vec<u8>> 
         host.tick();
         std::thread::sleep(Duration::from_millis(10));
     }
+    Store::open(Path::new(""), "", 0, 0).flush();
     columns
 }
 

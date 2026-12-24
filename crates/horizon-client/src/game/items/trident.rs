@@ -6,7 +6,7 @@
 use super::level_sounds::LevelSound;
 use super::{Game, commands::Target, creatures::ProjectileHitter, minecarts::CartHit};
 use horizon_client::{
-    arrows::{Pickup, back_off, clip_block_hit},
+    arrows::{BlockReaction, Pickup, back_off, clip_block_hit},
     collisions::SceneCollisions,
     enchant::EffectContext,
     items::ItemStack,
@@ -551,8 +551,21 @@ impl Game<'_> {
         t: &ThrownTrident,
         conn: u32,
         damage: f32,
-        attack: horizon_client::health::Attack,
+        owner: Option<Who>,
+        mut attack: horizon_client::health::Attack,
     ) {
+        // `damageSources().trident(this, owner)`: a mob that threw it is the causing
+        // entity; with no owner there is none, so the attack is nobody's.
+        let thrower = match owner {
+            Some(Who::Mob(id)) if self.mobs.iter().any(|m| m.id == id) => Some(id),
+            _ => None,
+        };
+        if owner.is_none() {
+            attack.attacker = 0;
+            attack.living_cause = None;
+            attack.player_uuid = None;
+            attack.held = [None, None];
+        }
         let Some(host) = self.lan.as_ref() else {
             return;
         };
@@ -574,6 +587,7 @@ impl Game<'_> {
             g.with_attack(attack, |g| {
                 g.combat.refuse_player_hit = refused;
                 g.combat.projectile_attacker = shooter;
+                g.combat.projectile_owner = thrower;
                 // `applyItemBlocking` reads the direct entity's pierce level, and
                 // a trident is an `AbstractArrow`: a dispensed Piercing trident
                 // passes a raised shield (`hurt_player_from` takes the flag back).
@@ -581,6 +595,7 @@ impl Game<'_> {
                 let hurt = g.attack_hits_player(damage, from, "minecraft:trident");
                 g.combat.refuse_player_hit = false;
                 g.combat.projectile_attacker = None;
+                g.combat.projectile_owner = None;
                 // `ThrownTrident.onHitEntity` on a hurt player victim: the
                 // trident stack's own post-attack effects land on them, in
                 // their own game (as the generic path's guest scope does).
@@ -708,17 +723,23 @@ impl Game<'_> {
         true
     }
     /// `Entity.applyEffectsFromBlocks`: apply movement effects before impact callbacks run.
-    fn trident_block_effects(&mut self, t: &mut ThrownTrident, from: Vec3, to: Vec3) {
+    fn trident_block_effects(
+        &mut self,
+        t: &mut ThrownTrident,
+        owner: Option<Who>,
+        from: Vec3,
+        to: Vec3,
+    ) {
         use horizon_world::fluid::FluidKind;
 
-        let extinguished = {
+        let (extinguished, put_out_by) = {
             let rain = self.arrow_rain();
             // Block-contact hooks are already delivered by the game's inside pass.
             let scene = self.arrow_scene(&rain);
             let (fall_distance, fire_ticks, facts) = (t.fall_distance, t.fire_ticks, scene.facts);
             // HoneyBlock.entityInside, at the end of the move; `doSlideMovement`
             // resets the fall.
-            let (ticks, extinguished, visited_fluids) =
+            let (ticks, extinguished, visited_fluids, put_out_by) =
                 scene.apply_block_effects(from, to, fall_distance, fire_ticks, |state, p, _| {
                     if &*facts.get(state).name == "minecraft:honey_block"
                         && let Some(v) = horizon_client::projectiles::honey_slide(
@@ -750,8 +771,14 @@ impl Game<'_> {
             } else if t.was_touching_lava {
                 t.fall_distance *= 0.5;
             }
-            extinguished
+            (extinguished, put_out_by)
         };
+        for pos in put_out_by {
+            let owner = (owner, t.guest, t.owner_uuid);
+            if let Some(event) = self.projectile_reaction(owner, pos, BlockReaction::PutOut) {
+                self.arrow_event(to, event);
+            }
+        }
         if extinguished {
             let pitch = 1.6 + (t.random.next_float() - t.random.next_float()) * 0.4;
             self.audio.play(
@@ -1058,7 +1085,8 @@ impl Game<'_> {
                 t.in_ground_time += 1;
                 if !t.no_physics {
                     let at = t.position;
-                    self.trident_block_effects(&mut t, at, at);
+                    let thrower = owner.map(|_| Who::Player).or(owner_who);
+                    self.trident_block_effects(&mut t, thrower, at, at);
                 }
             } else if t.no_physics {
                 t.turn_towards_movement();
@@ -1161,7 +1189,8 @@ impl Game<'_> {
                     (id, at)
                 });
                 let canceled_mob = if let Some((id, at)) = hit_at {
-                    self.trident_block_effects(&mut t, from, at);
+                    let thrower = owner.map(|_| Who::Player).or(owner_who);
+                    self.trident_block_effects(&mut t, thrower, from, at);
                     let Some((back, canceled)) =
                         self.native_trident_impact(i, t, Some(id), [0; 3], [0; 3], at)
                     else {
@@ -1250,6 +1279,10 @@ impl Game<'_> {
                         let aim = self.attacker_aim(Some(Who::Player));
                         let mut attack = self.attack_of(attacker as i32);
                         attack.projectile = Some(t.id as i32);
+                        attack.projectile_entity = Some((
+                            "minecraft:trident",
+                            [t.position.x, t.position.y, t.position.z],
+                        ));
                         attack.projectile_is_arrow = true;
                         Self::set_projectile_weapon(&mut attack, Some(&t.stack));
                         attack.direct_nbt = self
@@ -1358,7 +1391,7 @@ impl Game<'_> {
                         }
                         // ThrownTrident.onHitEntity on another player.
                         if let Some(conn) = self.trident_guest_conn(id) {
-                            self.trident_hits_guest(&t, conn, damage, attack);
+                            self.trident_hits_guest(&t, conn, damage, owner_who, attack);
                         }
                         // `minecraft:post_attack` of Channeling, on the victim.
                         if let Some(at) = hurt_at
@@ -1469,7 +1502,8 @@ impl Game<'_> {
                     // `AbstractArrow.onHitBlock` on a hit. Block effects
                     // reach the clip location before onHitBlock backs off.
                     let fire_to = border.map_or(end, |b| b.at);
-                    self.trident_block_effects(&mut t, from, fire_to);
+                    let thrower = owner.map(|_| Who::Player).or(owner_who);
+                    self.trident_block_effects(&mut t, thrower, from, fire_to);
                     // `hitTargetOrDeflectSelf` on the border: REVERSE at 0.2,
                     // no `onHit`, so no impact hook, sound or sticking.
                     let clip = if let Some(stop) = border {
@@ -2701,7 +2735,13 @@ mod tests {
                     super::ThrownTrident::remote(90 + conn, Vec3::new(3.0, 64.5, 8.0), 0.0, 0.0);
                 t.previous = t.position;
                 t.pierce_level = pierce;
-                game.trident_hits_guest(&t, conn, 8.0, horizon_client::health::Attack::default());
+                game.trident_hits_guest(
+                    &t,
+                    conn,
+                    8.0,
+                    None,
+                    horizon_client::health::Attack::default(),
+                );
                 game.lan.as_ref().unwrap().hub.guest(conn).unwrap().health
             };
             assert_eq!(hit(game, 12, 0), 20.0, "the shield blocks a plain trident");

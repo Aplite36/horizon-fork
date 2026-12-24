@@ -5,10 +5,12 @@ mod saved_portals;
 
 /// A batch and the claims and completion signal that must travel with it.
 pub(super) struct Submission {
-    batch: WriteBatch,
+    pub(super) batch: WriteBatch,
     // Empty or one per terrain snapshot in `batch`, in the same order.
-    poi: Vec<Record>,
+    pub(super) poi: Vec<Record>,
     pub(super) reply: Option<mpsc::Sender<Vec<String>>>,
+    /// Edits of entity records, written with nothing else.
+    pub(super) together: Option<super::together::Running>,
 }
 
 /// Returned when a fenced region save is rejected because the region was abandoned before its
@@ -26,8 +28,8 @@ impl std::error::Error for WriteFenced {}
 /// The background thread that encodes chunks and writes them into the region files, in
 /// submission order.
 pub(super) struct Writer {
-    send: mpsc::Sender<Submission>,
-    thread: std::thread::JoinHandle<()>,
+    pub(super) send: mpsc::Sender<Submission>,
+    pub(super) thread: std::thread::JoinHandle<()>,
 }
 
 struct Rejection {
@@ -83,6 +85,26 @@ pub(super) enum Wait<'a> {
 impl From<bool> for Wait<'_> {
     fn from(wait: bool) -> Self {
         if wait { Self::All } else { Self::Async }
+    }
+}
+
+impl Outstanding {
+    /// The entity records whose write failed and that nothing replaced.
+    pub(super) fn refused_entities(&self) -> Vec<(i32, i32)> {
+        let rejected = self.rejected.lock().unwrap_or_else(|e| e.into_inner());
+        (rejected.keys())
+            .filter(|key| key.0 == Folder::Entities)
+            .map(|key| (key.1, key.2))
+            .collect()
+    }
+
+    /// What is newer than the record of `key` with number `sequence` is on the disk: that one need not get there.
+    pub(super) fn settled(&self, queue: &PendingWrites, key: (Folder, i32, i32), sequence: u64) {
+        let mut pending = queue.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.get(&key).is_some_and(|p| p.0 == sequence) {
+            pending.remove(&key);
+            (self.rejected.lock().unwrap_or_else(|e| e.into_inner())).remove(&key);
+        }
     }
 }
 
@@ -218,6 +240,10 @@ impl SaveDir {
                 .then(|| self.finished_columns.lock())
                 .transpose()
                 .map_err(|_| "finished columns poisoned")?;
+            if folder == Folder::Entities {
+                let mut edits = (self.entity_edits.lock()).unwrap_or_else(|e| e.into_inner());
+                records.iter().for_each(|(key, ..)| edits.replaced(key));
+            }
             let mut entity_records = (folder == Folder::Entities).then(|| {
                 self.entity_records
                     .lock()
@@ -277,6 +303,7 @@ impl SaveDir {
             batch: (folder, batch),
             poi,
             reply: None,
+            together: None,
         })
     }
     pub(super) fn submit(&self, submission: Submission) -> Result<()> {
@@ -330,6 +357,7 @@ impl SaveDir {
         );
         let pending = self.pending.clone();
         let entity_records = self.entity_records.clone();
+        let entity_edits = self.entity_edits.clone();
         let outstanding = self.outstanding.clone();
         let backend = self.backend.clone();
         let damaged_entities = self.damaged_entities.clone();
@@ -346,6 +374,7 @@ impl SaveDir {
                     batch: (kind, mut batch),
                     mut poi,
                     reply,
+                    mut together,
                 } = if let Some(next) = buffer.pop_front() {
                     next
                 } else {
@@ -355,13 +384,24 @@ impl SaveDir {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                 };
+                let around = super::together::Target {
+                    root: &root,
+                    cache: &entity_regions,
+                    records: &entity_records,
+                    edits: &entity_edits,
+                    damaged: &damaged_entities,
+                    queue: &pending,
+                    outstanding: &outstanding,
+                };
                 let mut batch_count = 1;
                 while reply.is_none()
+                    && together.is_none()
                     && batch.len() < MAX_BATCH_CHUNKS
                     && let Ok(next) = receive.try_recv()
                 {
                     if next.batch.0 == kind
                         && next.reply.is_none()
+                        && next.together.is_none()
                         && next.poi.is_empty() == poi.is_empty()
                     {
                         batch.extend(next.batch.1);
@@ -387,12 +427,17 @@ impl SaveDir {
                 // selected POI alongside it even if a newer snapshot is
                 // registered during the write and that newer encoding fails.
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if let Some(together) = &mut together {
+                        together.losses(&around)?;
+                    }
                     let mut resolved = Vec::new();
                     let mut records = Vec::with_capacity(batch.len());
                     let mut claims = Vec::with_capacity(poi.len());
                     let mut current_seqs = std::collections::HashSet::with_capacity(batch.len());
                     {
-                        let pending = pending.lock().map_err(|_| "pending writes poisoned")?;
+                        let pending = pending
+                            .lock()
+                            .map_err(|_| "pending writes poisoned".to_owned())?;
                         for (index, &(key, ref record, seq, _)) in batch.iter().enumerate() {
                             // Producers can submit out of registration order. A missing entry
                             // means a newer write already finished, including a deletion.
@@ -459,13 +504,11 @@ impl SaveDir {
                             &mut poi_failures,
                         );
                     }
-                    Ok::<_, &str>(current_seqs)
+                    Ok::<_, String>(current_seqs)
                 }));
                 let (current_seqs, fatal) = match result {
                     Ok(Ok(current_seqs)) => (current_seqs, None),
-                    Ok(Err(message)) => {
-                        (std::collections::HashSet::new(), Some(message.to_owned()))
-                    }
+                    Ok(Err(message)) => (std::collections::HashSet::new(), Some(message)),
                     Err(payload) => {
                         let message = payload
                             .downcast_ref::<&str>()
@@ -478,7 +521,10 @@ impl SaveDir {
                         )
                     }
                 };
-                if let Some(error) = fatal {
+                let edited = fatal.clone().map_or(Ok(()), Err);
+                if let Some(error) = fatal
+                    && !batch.is_empty()
+                {
                     failures.fail(batch.iter().map(|(key, _, _, _)| *key), error);
                 }
                 // Fire completion callbacks only for current records that actually reached disk,
@@ -558,6 +604,12 @@ impl SaveDir {
                 if let Some(reply) = reply {
                     let _ = reply.send(errors);
                 }
+                if let Some(together) = together {
+                    let finish = std::panic::AssertUnwindSafe(|| together.finish(edited, &around));
+                    if std::panic::catch_unwind(finish).is_err() {
+                        log::warn!("Horizon: an edit of entity records panicked");
+                    }
+                }
                 if kind == Folder::Region {
                     outstanding.chunks.fetch_sub(batch.len(), Ordering::Release);
                 }
@@ -588,6 +640,10 @@ impl SaveDir {
     pub fn ensure_durable(&self) -> Result<()> {
         let rejected = self.outstanding.rejected.lock().unwrap();
         if rejected.is_empty() {
+            drop(rejected);
+            if !self.unwritten_entities().is_empty() || self.owes_records() {
+                return Err("unsaved entities that moved to another chunk".into());
+            }
             return Ok(());
         }
         let mut errors: Vec<_> = rejected.values().map(|r| r.error.as_str()).collect();
@@ -597,9 +653,10 @@ impl SaveDir {
 
     /// Whether everything registered so far is on the disk: nothing waits, and nothing is rejected. A failed write of
     /// the files rejects its records until a later write has them, so unlike [`Self::flush`] this is true again then.
-    /// Never waits.
+    /// So does one of an edit ([`super::together`]) until its entities are written. Never waits.
     pub fn settled(&self) -> bool {
         self.outstanding.count.lock().is_ok_and(|count| *count == 0)
+            && self.entity_edits.lock().is_ok_and(|edits| edits.are_made())
             && self.pending.lock().is_ok_and(|pending| pending.is_empty())
             && self.ensure_durable().is_ok()
             && self.check_storage().is_ok()

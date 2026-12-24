@@ -1010,56 +1010,9 @@ impl Game<'_> {
         self.sync_score_registries();
         result
     }
-    /// ComponentUtils.updateForEntity for the pieces scoreboards store:
-    /// `selector` and `score` components become their text.
-    pub(super) fn resolve_component(&mut self, c: Comp) -> Comp {
-        match c {
-            Comp::Object(mut o) => {
-                if let Some(sel) = o.get("selector").and_then(Comp::as_str).map(str::to_owned) {
-                    let text = self.resolve_selector_text(&sel);
-                    o.remove("selector");
-                    o.insert("text".into(), Comp::String(text));
-                } else if let Some(score) = o.get("score").cloned() {
-                    let name = score.get("name").and_then(Comp::as_str).unwrap_or("");
-                    let objective = score.get("objective").and_then(Comp::as_str).unwrap_or("");
-                    let name = if name == "*" { PLAYER_NAME } else { name };
-                    let text = self
-                        .score
-                        .board
-                        .score(name, objective)
-                        .map_or_else(String::new, |s| s.value.to_string());
-                    o.remove("score");
-                    o.insert("text".into(), Comp::String(text));
-                }
-                for key in ["extra", "with"] {
-                    if let Some(Comp::Array(list)) = o.remove(key) {
-                        let list = list
-                            .into_iter()
-                            .map(|c| self.resolve_component(c))
-                            .collect();
-                        o.insert(key.into(), Comp::Array(list));
-                    }
-                }
-                // `ComponentUtils.resolveStyle`: a `show_text` hover's
-                // contents resolve with the component's own context.
-                if let Some(Comp::Object(hover)) = o.get_mut("hover_event")
-                    && hover.get("action").and_then(Comp::as_str) == Some("show_text")
-                {
-                    for key in ["value", "contents"] {
-                        if let Some(value) = hover.remove(key) {
-                            hover.insert(key.to_owned(), self.resolve_component(value));
-                        }
-                    }
-                }
-                Comp::Object(o)
-            }
-            Comp::Array(list) => Comp::Array(
-                list.into_iter()
-                    .map(|c| self.resolve_component(c))
-                    .collect(),
-            ),
-            other => other,
-        }
+    /// `ComponentArgument.getResolvedComponent` for the pieces scoreboards and boss bars store.
+    pub(super) fn resolve_component(&mut self, c: Comp) -> super::commands::R<Comp> {
+        self.resolve_stored_component(c)
     }
     pub(super) fn resolve_selector_text(&mut self, raw: &str) -> String {
         let mut reader = horizon_client::command::Reader::new(raw);
@@ -1083,7 +1036,7 @@ impl Game<'_> {
     // ---- the sidebar -----------------------------------------------------------
 
     /// The objective in the player's team's sidebar slot, else the sidebar's.
-    fn sidebar_objective(&self) -> Option<&sb::Objective> {
+    pub(in crate::game) fn sidebar_objective(&self) -> Option<&sb::Objective> {
         let board = &self.score.board;
         if board.display.is_empty() {
             return None;
@@ -1403,7 +1356,7 @@ impl Env for GameEnv<'_, '_> {
             entity == Target::Player,
         ))
     }
-    fn resolve(&mut self, c: Comp) -> Comp {
+    fn resolve(&mut self, c: Comp) -> super::commands::R<Comp> {
         self.g.resolve_component(c)
     }
     fn feedback(&mut self, message: Text) {

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,10 +17,14 @@ LOCATION = "crates/horizon-client-core/src/lib.rs:1:1"
 # A stand-in for a Rust test program: `--list`, then one test by its exact name.
 PROGRAM = f"""#!/usr/bin/env bash
 if [ "$1" = --list ]; then
-  for name in good bad crash hang known_bad known_good shaky a_token leaves; do echo "a::$name: test"; done
+  for name in good bad crash hang known_bad known_good shaky a_token leaves noisy noisy_bad zero forged partial; do echo "a::$name: test"; done
   exit 0
 fi
 name=$3
+noise() {{
+  head -c 8100000 /dev/zero | tr '\\000' x
+  echo
+}}
 fail() {{
   printf "thread '%s' (1) panicked at {LOCATION}:\\nthe game's own text\\ntest %s ... FAILED\\n" "$name" "$name"
   echo "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
@@ -27,6 +32,18 @@ fail() {{
 }}
 case "$name" in
   a::good|a::known_good|a::a_token) ;;
+  a::noisy) noise ;;
+  a::noisy_bad)
+    printf "thread '%s' (1) panicked at {LOCATION}:\\nthe game's own text\\ntest %s ... FAILED\\n" "$name" "$name"
+    noise
+    exit 101 ;;
+  a::zero|a::forged)
+    if [ "$name" = a::forged ]; then
+      echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s"
+    fi
+    echo "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s"
+    exit 0 ;;
+  a::partial) echo "test result: ok. 1 passed; arbitrary text"; exit 0 ;;
   a::crash) kill -ABRT $$ ;;
   a::hang) sleep 60 ;;
   a::leaves) [ -f Cargo.toml ] && [ -f ../../Cargo.lock ] && [ ! -e left ] && touch left || fail ;;
@@ -40,6 +57,29 @@ echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out
 
 def row(test, mark="daily", package="horizon-client", reference="lib"):
     return ignored_tests.Row(package, test, reference, mark, "tools/ci/ignored-tests/topic.txt")
+
+
+class ShardWithoutRunnableTests(unittest.TestCase):
+    def test_reports_removed_and_skipped_tests_even_when_none_can_run(self):
+        cases = (
+            (row("a::removed"), 1, ["a::removed"], []),
+            (row("a::good")._replace(reason="wasm-fixture"), 0, [], ["a::good"]),
+        )
+        for selected, status, gone, skipped in cases:
+            with self.subTest(test=selected.test), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "out" / "report.json"
+                listing = subprocess.CompletedProcess([], 0, stdout="a::good: test\n", stderr="")
+                with mock.patch.object(ignored_tests, "listed_entries", return_value=[selected]), \
+                        mock.patch.object(daily_each.subprocess, "run", return_value=listing), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    result = daily_each.run("horizon-client#1of1", "unused", path, jobs=1, timeout=1, minutes=1)
+
+                report = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(result, status)
+                self.assertTrue(report["complete"])
+                self.assertEqual(report["ran"], [])
+                self.assertEqual([entry["test"] for entry in report["gone"]], gone)
+                self.assertEqual(report["skipped"], skipped)
 
 
 @unittest.skipIf(os.name == "nt", "process groups and a Bash program")
@@ -67,6 +107,31 @@ class DailyEachTests(unittest.TestCase):
         self.assertTrue(report["complete"])
         # What a test prints can come from the game's files.
         self.assertNotIn("the game's own text", output + json.dumps(report))
+
+    def test_a_noisy_success_still_counts_as_passed(self):
+        status, report, _ = self.run_shard([row("a::good"), row("a::noisy")], timeout=10)
+        self.assertEqual((status, report["passed"], report["failed"]), (0, 2, []))
+
+    def test_only_a_complete_final_one_test_summary_counts(self):
+        names = {"a::zero", "a::forged", "a::partial"}
+        status, report, _ = self.run_shard([row(name) for name in sorted(names)])
+        self.assertEqual((status, report["passed"]), (1, 0))
+        self.assertEqual({entry["test"] for entry in report["failed"]}, names)
+
+    def test_a_noisy_failure_keeps_bounded_safe_diagnostics(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder, "program")
+            program.write_text(PROGRAM)
+            program.chmod(program.stat().st_mode | stat.S_IXUSR)
+            passed, ended, text = daily_each.run_one(str(program), "a::noisy_bad",
+                                                     ROOT / "crates/horizon-client", 10)
+        self.assertFalse(passed)
+        self.assertIsNone(ended)
+        self.assertEqual(len(text), daily_each.OUTPUT_BYTES)
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            record = daily_each.diagnose("a::noisy_bad", ended, text)
+        self.assertEqual(record, {"test": "a::noisy_bad", "panic": LOCATION, "ended": None})
+        self.assertNotIn("the game's own text", log.getvalue() + json.dumps(record))
 
     def test_a_file_one_test_leaves_is_not_there_for_the_next(self):
         for _ in range(2):

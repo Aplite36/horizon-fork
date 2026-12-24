@@ -50,10 +50,15 @@ impl Game<'_> {
             .lan
             .as_ref()
             .is_some_and(|host| host.hub.provenance_on());
+        let restored = restore.as_ref().map(|r| r.batch);
+        let mut from_disk = HashSet::new();
         for (batch, (key, tags)) in loaded.into_iter().enumerate() {
             let count = tags.len();
+            // What a player's file or the game itself brings is in no record yet.
+            let mut stored = Some(batch) != restored;
             for pending in tags {
                 let (tag, reason) = pending.into_parts();
+                stored &= !is_fresh(&tag);
                 self.spawn_loaded_entity_inner(key, tag, None, reason, provenance);
             }
             if provenance
@@ -79,7 +84,11 @@ impl Game<'_> {
                 }
             }
             self.native_entities_load(self.dim.id(), [key.0, key.1], count);
+            if stored {
+                from_disk.insert(key);
+            }
         }
+        self.note_entities_stored(&from_disk);
         for arrival in arrivals {
             self.arrival_landed(arrival);
         }

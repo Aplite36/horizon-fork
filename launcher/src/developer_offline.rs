@@ -132,15 +132,17 @@ pub fn validate(cmd: &Command) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether the selected instance plays under developer-offline mode. Checks the opt-in before
-/// touching the selected instance: resolving its version can fingerprint native mods.
+/// Whether the selected build's provenance shows the developer-offline UI. Actual Play
+/// separately resolves its launchable build and checks that build's offline capability.
 pub fn selected() -> bool {
     selected_when_opted_in(opted_in(), || {
         let instance = crate::instances::selected();
         if instance.java.is_some() {
             return None;
         }
-        instance.resolve_version(None).ok()
+        let installed = crate::backend::installed();
+        let settings = crate::backend::Settings::load();
+        instance.installed_version(&installed, settings.selected.as_deref())
     })
 }
 

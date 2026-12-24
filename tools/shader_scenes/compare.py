@@ -55,6 +55,7 @@ def read_png(path):
     if not data.startswith(SIGNATURE):
         raise PngError(f"{path}: not a PNG")
     at, header, palette = len(SIGNATURE), None, None
+    transparency = None
     compressed = bytearray()
     while at + 8 <= len(data):
         length = int.from_bytes(data[at:at + 4], "big")
@@ -67,6 +68,8 @@ def read_png(path):
             compressed += body
         elif kind == b"PLTE":
             palette = body
+        elif kind == b"tRNS":
+            transparency = body
         elif kind == b"IEND":
             break
     if header is None:
@@ -83,6 +86,12 @@ def read_png(path):
         raise PngError(f"{path}: colour type {color} isn't supported")
     if color == 3 and palette is None:
         raise PngError(f"{path}: palette PNG without a PLTE chunk")
+    color_key = b""
+    if color in (0, 2) and transparency is not None:
+        if len(transparency) != 2 * channels:
+            raise PngError(f"{path}: wrong tRNS length for colour type {color}")
+        # PNG stores each key sample in two bytes. At 8-bit depth only the low byte counts.
+        color_key = transparency[1::2]
     try:
         raw = zlib.decompress(bytes(compressed))
     except zlib.error as error:
@@ -119,17 +128,28 @@ def read_png(path):
         rows.append(line)
         previous = line
     pixels = bytearray()
+    grey_key = color_key[0] if color == 0 and color_key else None
+    palette_alpha = transparency or b""
     for line in rows:
         if color == 0:
             for value in line:
+                if value == grey_key:
+                    value = 0
                 pixels += bytes((value, value, value))
         elif color == 2:
-            pixels += line
+            if color_key:
+                for i in range(0, stride, 3):
+                    rgb = line[i:i + 3]
+                    pixels += b"\x00\x00\x00" if rgb == color_key else rgb
+            else:
+                pixels += line
         elif color == 3:
             for index in line:
                 if (index + 1) * 3 > len(palette):
                     raise PngError(f"{path}: palette index out of range")
-                pixels += palette[index * 3:index * 3 + 3]
+                r, g, b = palette[index * 3:index * 3 + 3]
+                alpha = palette_alpha[index] if index < len(palette_alpha) else 255
+                pixels += bytes((r * alpha // 255, g * alpha // 255, b * alpha // 255))
         elif color == 4:  # grey+alpha, over black
             for i in range(width):
                 value = line[i * 2] * line[i * 2 + 1] // 255
@@ -253,8 +273,9 @@ def compare_dirs(horizon_dir, reference_dir, scenes=None, size=(64, 36), thresho
         if second is not None:
             entry["reference_flags"] = flags(second)
         if first is not None and second is not None:
-            entry["difference"] = round(mean_difference(first, second), 2)
-            entry["over_threshold"] = entry["difference"] > threshold
+            difference = mean_difference(first, second)
+            entry["difference"] = round(difference, 2)
+            entry["over_threshold"] = difference > threshold
         entries.append(entry)
     ranked = sorted((entry for entry in entries if entry["difference"] is not None),
                     key=lambda entry: -entry["difference"])

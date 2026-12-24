@@ -221,6 +221,21 @@ fn quoted_better_grass_moves_from_options_txt_to_extras() {
 }
 
 #[test]
+fn options_txt_is_saved_when_the_extras_file_cannot_be() {
+    let dir = scratch("extras-save-failure");
+    let options = dir.join("options.txt");
+    fs::write(&options, "renderDistance:8\n").unwrap();
+    fs::create_dir(dir.join(crate::extras::FILE)).unwrap();
+
+    let mut settings = Settings::load(&options);
+    settings.render_distance = 9;
+    settings.save(&options);
+
+    assert_eq!(Settings::load(&options).render_distance, 9);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn failed_extras_save_keeps_legacy_better_grass_option() {
     let dir = scratch("better-grass-save-failure");
     let options = dir.join("options.txt");

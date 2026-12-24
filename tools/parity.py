@@ -83,6 +83,7 @@ try:
     from . import fast_bins
     from . import file_lock
     from . import process_tree
+    from .parity_harness_settings import harness_settings
 except ImportError:
     import parity_differences
     import parity_reach
@@ -90,6 +91,7 @@ except ImportError:
     import fast_bins
     import file_lock
     import process_tree
+    from parity_harness_settings import harness_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = ROOT / ".local"
@@ -115,19 +117,6 @@ MACHINE_JOBS = int(os.environ.get("PARITY_MACHINE_JOBS") or max(1, (os.cpu_count
 HOST = socket.gethostname().split(".")[0]
 DEFAULT_MEMORY = 3 << 30  # assumed peak for a harness that never ran here
 FAILURE_TAILS, FAILURE_TAIL_LINES = 10, 30  # the summary prints the end of the first failures' logs
-
-
-def harness_settings(path):
-    """PARITY_SHARDS, PARITY_RUST_SCOPE, PARITY_MANUAL and PARITY_TIER, read from a harness's source without running it."""
-    import ast
-    text = Path(path).read_text(encoding="utf-8")
-    settings = {}
-    if "PARITY_" in text:
-        for node in ast.parse(text).body:
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) \
-                    and node.targets[0].id in ("PARITY_SHARDS", "PARITY_RUST_SCOPE", "PARITY_MANUAL", "PARITY_TIER"):
-                settings[node.targets[0].id] = ast.literal_eval(node.value)
-    return settings
 
 
 SHARDS = {}  # "datafix#2" -> "2/8": the share of a sharded harness each entry runs (PARITY_SHARD)

@@ -3793,6 +3793,7 @@ mod load_conditions;
 mod old_names;
 use load_conditions::{TagLayers, TagMerge, merge_tag, tag_list};
 pub use load_conditions::{VANILLA_ENTRIES, build_with_conditions, resource_root_with_conditions};
+pub use old_names::with_new_names;
 
 /// The block and item ids and tags a content root has, for tag entries.
 struct Known {

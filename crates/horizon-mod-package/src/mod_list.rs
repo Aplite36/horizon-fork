@@ -494,7 +494,7 @@ impl ModList {
         {
             return;
         }
-        let _ = fs::write(path, self.serialize());
+        let _ = horizon_core::settings_file::write(&path, &self.serialize());
     }
     /// Whether a native/built-in code mod is currently off.
     pub fn is_native_disabled(&self, id: &str) -> bool {

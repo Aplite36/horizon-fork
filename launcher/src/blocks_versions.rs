@@ -637,7 +637,7 @@ impl Launcher {
             } else if installed {
                 self.version_actions(&tag, cx).into_any_element()
             } else if release.asset.is_none() {
-                let (line, download) = horizon_launcher::refusals::no_build_card();
+                let (line, download) = horizon_launcher::refusals::no_build_card(release.withdrawn);
                 let line = text(theme::CAPTION).text_color(t.muted).child(line);
                 match download {
                     Some(url) => line
@@ -782,6 +782,7 @@ mod tests {
             date: "2026-12-15".into(),
             time: String::new(),
             asset: None,
+            withdrawn: false,
             prerelease: false,
             nightly: nightly.then(|| "nightly".into()),
             minecraft: Some("26.4".into()),

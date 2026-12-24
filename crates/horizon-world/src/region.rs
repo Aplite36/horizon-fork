@@ -7,8 +7,12 @@ use std::{
     cell::RefCell,
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
+    ops::DerefMut,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
 };
 use {
     crate::compression::{Compression, invalid},
@@ -99,11 +103,19 @@ impl ChunkRecord {
 /// What a region file's bytes are kept in: the file, or in tests a disk that
 /// loses what was not synced when the power goes (`tests::sim`).
 enum Disk {
-    File(File),
+    File(Arc<File>),
     #[cfg(test)]
     Sim(tests::sim::Handle),
 }
 impl Disk {
+    /// The same open file, for `sync_shared` to sync while the region isn't locked.
+    fn share(&self) -> Self {
+        match self {
+            Self::File(file) => Self::File(Arc::clone(file)),
+            #[cfg(test)]
+            Self::Sim(sim) => Self::Sim(sim.clone()),
+        }
+    }
     fn sync_data(&self) -> io::Result<()> {
         match self {
             Self::File(file) => file.sync_data(),
@@ -132,11 +144,11 @@ impl Disk {
             Self::File(file) => {
                 #[cfg(unix)]
                 {
-                    std::os::unix::fs::FileExt::read_at(file, buf, offset)
+                    std::os::unix::fs::FileExt::read_at(&**file, buf, offset)
                 }
                 #[cfg(windows)]
                 {
-                    std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+                    std::os::windows::fs::FileExt::seek_read(&**file, buf, offset)
                 }
                 #[cfg(not(any(unix, windows)))]
                 {
@@ -226,6 +238,10 @@ pub struct RegionFile {
     /// finish it first, the way it was started, so `durable` names what
     /// the file holds before a `.mcc` is matched to it.
     commit_unfinished: Option<Commit>,
+    /// Whether `sync_shared` waits for the disk with the region unlocked.
+    /// Nothing may change it then: the header going to the disk would name
+    /// sectors that are not there yet.
+    syncing: bool,
     /// Whether this handle took over an unfinished commit from a handle
     /// closed before it ([`UNCOMMITTED`]).
     inherited_commit: bool,
@@ -587,7 +603,7 @@ impl RegionFile {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref().to_owned();
         let file = File::open(&path)?;
-        Self::from_file(path, Disk::File(file), false)
+        Self::from_file(path, Disk::File(Arc::new(file)), false)
     }
 
     /// Open an offline source without silently dropping damaged header entries.
@@ -595,7 +611,7 @@ impl RegionFile {
         let path = path.as_ref().to_owned();
         let mut file = File::open(&path)?;
         let header = read_header_with(&mut file, true)?;
-        Self::from_header(path, Disk::File(file), false, header)
+        Self::from_header(path, Disk::File(Arc::new(file)), false, header)
     }
 
     /// Open for reading and in-place writes (`write`, `clear`, made durable
@@ -628,7 +644,7 @@ impl RegionFile {
             // written where it points.
             horizon_core::no_follow::open(&options, &path)?
         };
-        Self::from_file(path, Disk::File(file), true)
+        Self::from_file(path, Disk::File(Arc::new(file)), true)
     }
 
     fn from_file(path: PathBuf, mut file: Disk, writable: bool) -> io::Result<Self> {
@@ -657,6 +673,7 @@ impl RegionFile {
             durable: offsets,
             durable_timestamps: timestamps,
             commit_unfinished: None,
+            syncing: false,
             inherited_commit: false,
             writable,
             pending_free: Vec::new(),
@@ -932,34 +949,96 @@ impl RegionFile {
     /// so writes go through the page cache: order is kept but a crash can
     /// lose recent chunks without corrupting the header's view.
     pub fn sync(&mut self) -> io::Result<()> {
+        Self::commit(self, |region| {
+            let synced = region.file.sync_data();
+            (region, synced)
+        })
+    }
+
+    /// [`sync`](Self::sync) for a region that other threads read: it is
+    /// locked while the file or the header in memory changes, but not while
+    /// the disk works. That takes milliseconds on an SSD and tens of them on
+    /// a hard disk, twice a batch, and every chunk about to be generated asks
+    /// its region first whether it was saved.
+    ///
+    /// A reader that comes in between finds the chunks just written, as it
+    /// would after the sync. If the disk then refuses their sectors, the
+    /// region drops them and answers with the last ones it has on the disk
+    /// again; if it refuses only the header, they stay. Either way whoever
+    /// wrote them keeps them until a sync succeeds, and answers with them
+    /// first (`SaveDir`'s pending records). For the region's one writer only:
+    /// a write, clear or sync by anyone else fails until this returns
+    /// (`syncing`).
+    pub fn sync_shared(region: &Mutex<Self>) -> io::Result<()> {
+        let lock = || region.lock().unwrap_or_else(PoisonError::into_inner);
+        Self::commit(lock(), |mut held| {
+            held.syncing = true;
+            let file = held.file.share();
+            drop(held);
+            let synced = file.sync_data();
+            let mut held = lock();
+            held.syncing = false;
+            (held, synced)
+        })
+    }
+
+    /// The steps of a sync. `sync_data` puts what the file was given so far
+    /// on the disk; it may let go of the region meanwhile.
+    fn commit<R: DerefMut<Target = Self>>(
+        mut region: R,
+        sync_data: impl Fn(R) -> (R, io::Result<()>),
+    ) -> io::Result<()> {
+        region.check_not_syncing()?;
         let writes = SYNC_CHUNK_WRITES.load(Ordering::SeqCst);
-        if !self.header_staged {
+        let sync_data = |region: R| {
             if writes {
-                self.file.sync_data()?;
+                sync_data(region)
+            } else {
+                (region, Ok(()))
             }
-            self.sync_folder()?;
-            return self.remove_unused_externals();
+        };
+        let mut synced;
+        if !region.header_staged {
+            (region, synced) = sync_data(region);
+            synced?;
+            region.sync_folder()?;
+            return region.remove_unused_externals();
         }
-        if self.sectors_written {
-            if writes && let Err(e) = self.file.sync_data() {
+        if region.sectors_written {
+            (region, synced) = sync_data(region);
+            if let Err(e) = synced {
                 // A retried sync could report written pages the kernel
                 // dropped after this failure as on the disk, and the header
                 // would then name sectors that are not there.
-                if self.commit_unfinished.is_none() {
-                    self.discard_staged();
+                if region.commit_unfinished.is_none() {
+                    region.discard_staged();
                 }
                 return Err(e);
             }
-            self.sectors_written = false;
+            region.sectors_written = false;
         }
-        self.sync_folder()?;
-        self.commit_unfinished = Some(Commit::Sync);
-        self.write_header()?;
-        if writes {
-            self.file.sync_data()?;
+        region.sync_folder()?;
+        region.commit_unfinished = Some(Commit::Sync);
+        region.write_header()?;
+        (region, synced) = sync_data(region);
+        synced?;
+        region.header_written();
+        region.remove_unused_externals()
+    }
+
+    fn check_not_syncing(&self) -> io::Result<()> {
+        if self.syncing {
+            return Err(io::Error::other("the region is being synced"));
         }
-        self.header_written();
-        self.remove_unused_externals()
+        Ok(())
+    }
+
+    /// The writes and clears that are staged dropped, for a caller that
+    /// wants all of them or none. A header commit that began stays.
+    pub fn discard(&mut self) {
+        if self.commit_unfinished.is_none() {
+            self.discard_staged();
+        }
     }
 
     /// The writes and clears since the last commit dropped, after their
@@ -1012,6 +1091,7 @@ impl RegionFile {
     /// A header commit that failed partway finished the way it started,
     /// before the header in memory changes again.
     fn finish_commit(&mut self) -> io::Result<()> {
+        self.check_not_syncing()?;
         match self.commit_unfinished {
             Some(Commit::Sync) => self.sync(),
             Some(Commit::Flush) => self.flush(),
@@ -1052,6 +1132,7 @@ impl RegionFile {
     /// the chunks written since the last `sync` or read them as another
     /// chunk's bytes. Whatever must survive a power cut uses `sync`.
     pub fn flush(&mut self) -> io::Result<()> {
+        self.check_not_syncing()?;
         if self.header_staged {
             self.commit_unfinished = Some(Commit::Flush);
             self.write_header()?;
@@ -1329,7 +1410,7 @@ impl RegionHeader {
         }
         let directory = self.path.parent().unwrap_or(Path::new("."));
         read_record(
-            &mut Disk::File(File::open(&self.path)?),
+            &mut Disk::File(Arc::new(File::open(&self.path)?)),
             directory,
             chunk,
             self.offsets[i],

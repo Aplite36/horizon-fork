@@ -595,3 +595,162 @@ fn playlist_start_requires_the_same_playing_disc_after_notifications() {
     j.items[0] = Some(disc("13"));
     assert!(!super::playlist_still_playing(Some(&j), 2, &cat));
 }
+
+/// `findNextPlaylistPosition` clamps the saved position to the container's
+/// size, so one far past the end goes on at the second slot.
+#[test]
+fn a_playlist_position_past_the_container_is_clamped() {
+    let items = playlist_items();
+    let chest = [Some(disc("13")), Some(disc("cat")), Some(disc("pigstep"))];
+    let next = |after| super::next_playlist_disc(&chest, None, after, &items, |_| false);
+    assert_eq!(next(Some(2)), Some((0, "minecraft:13".to_owned())));
+    assert_eq!(next(Some(99)), Some((1, "minecraft:cat".to_owned())));
+}
+
+/// The jukebox at (0, 64, 0) holding a silent cat disc, its state's
+/// `has_record`, and a single chest of `discs` (slot, item) above it.
+fn place_playlist(game: &mut Game<'_>, has_record: bool, discs: &[(usize, &str)]) {
+    place_jukebox(game, has_record);
+    game.world.block_entities.insert(
+        (0, 64, 0),
+        BlockEntity::Jukebox(Jukebox {
+            items: [Some(ItemStack::new("minecraft:music_disc_cat", 1))],
+            ..Default::default()
+        }),
+    );
+    let chest = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:chest")
+        .unwrap();
+    game.world.set(0, 65, 0, chest).unwrap();
+    let mut slots = vec![None; 27];
+    for &(slot, item) in discs {
+        slots[slot] = Some(ItemStack::new(item, 1));
+    }
+    game.world
+        .block_entities
+        .insert((0, 65, 0), BlockEntity::Chest(slots));
+}
+
+/// `JukeboxBlockEntity.tickWithRecord`: a disc that is not playing goes to
+/// the container above for the next one, or plays again when there is none
+/// (`replayCurrentSong`); `tickWithoutRecord` replays nothing. Without a
+/// container it stays silent (`shouldLoop`). Only `tryToAdvancePlaylist`
+/// moves the playlist position: taking the disc out keeps it.
+#[test]
+#[ignore = "daily"]
+fn a_silent_disc_joins_the_playlist_above_it() {
+    fn tick(game: &mut Game<'_>) -> (Option<String>, bool, Option<i32>) {
+        game.tick_jukebox((0, 64, 0));
+        let j = game.jukebox([0, 64, 0]).unwrap();
+        let record = j.record().map(|r| r.item.to_string());
+        (record, j.playing, j.playlist_slot)
+    }
+    let cat = || Some("minecraft:music_disc_cat".to_owned());
+    with_game(|game| {
+        place_playlist(
+            game,
+            true,
+            &[
+                (0, "minecraft:music_disc_13"),
+                (2, "minecraft:music_disc_blocks"),
+            ],
+        );
+        assert_eq!(
+            tick(game),
+            (Some("minecraft:music_disc_13".to_owned()), true, Some(0)),
+            "the chest's first disc takes over"
+        );
+        let Some(BlockEntity::Chest(chest)) = game.world.block_entities.get(&(0, 65, 0)) else {
+            panic!("the chest is gone");
+        };
+        assert_eq!(chest[0].as_ref().map(|s| s.item.to_string()), cat());
+
+        game.jukebox_set_item([0, 64, 0], None);
+        assert_eq!(
+            tick(game),
+            (
+                Some("minecraft:music_disc_blocks".to_owned()),
+                true,
+                Some(2)
+            ),
+            "the playlist goes on after the disc taken out, not from its start"
+        );
+
+        // The last cursor was saved, then the remaining discs were removed.
+        game.jukebox_set_item([0, 64, 0], None);
+        let Some(BlockEntity::Chest(slots)) = game.world.block_entities.get_mut(&(0, 65, 0)) else {
+            panic!("the chest is gone");
+        };
+        slots.fill(None);
+        game.world.modified.clear();
+        assert_eq!(tick(game), (None, false, None));
+        assert!(
+            game.world.modified.contains(&(0, 0)),
+            "save the cleared cursor"
+        );
+
+        place_playlist(game, true, &[]);
+        assert_eq!(tick(game), (cat(), true, None), "it plays again");
+        place_playlist(game, false, &[]);
+        assert_eq!(tick(game), (cat(), false, None), "no record in the state");
+
+        place_playlist(game, true, &[]);
+        let air = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:air")
+            .unwrap();
+        game.world.set(0, 65, 0, air).unwrap();
+        game.world.block_entities.remove(&(0, 65, 0));
+        assert_eq!(tick(game), (cat(), false, None), "no container, no loop");
+    });
+}
+
+/// `JukeboxBlockEntity.popOutTheItem` in playlist mode: the disc comes out
+/// above the chest, not inside it, by hand and when the jukebox breaks.
+#[test]
+#[ignore = "daily"]
+fn a_disc_pops_out_over_the_playlist_chest() {
+    use horizon_core::position::BlockPos;
+    let over = Vec3::new(0.5, 66.200_000_047_683_72, 0.5);
+    with_game(|game| {
+        place_playlist(game, true, &[]);
+        assert!(click(game, [0, 64, 0], None), "the empty hand pops it out");
+        assert_eq!(game.dropped.len(), 1);
+        assert_eq!(game.dropped[0].position, over, "by hand");
+        game.dropped.clear();
+
+        place_playlist(game, true, &[]);
+        let air = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:air")
+            .unwrap();
+        game.with_level(|b, level, ticks| {
+            b.set_block(
+                level,
+                ticks,
+                BlockPos::new(0, 64, 0),
+                air,
+                horizon_world::level::flags::UPDATE_ALL,
+            )
+        });
+        assert_eq!(game.dropped.len(), 1);
+        assert_eq!(game.dropped[0].position, over, "broken");
+        game.dropped.clear();
+
+        // A tagged block can have a container other than a chest. Its slots
+        // need not support playlist transfers to put the drop above it.
+        place_playlist(game, true, &[]);
+        game.world
+            .block_entities
+            .insert((0, 65, 0), BlockEntity::Jukebox(Jukebox::default()));
+        assert!(click(game, [0, 64, 0], None));
+        assert_eq!(game.dropped[0].position, over, "other container");
+    });
+}

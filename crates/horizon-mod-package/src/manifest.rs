@@ -402,9 +402,14 @@ fn read_manifest_text(reader: impl Read) -> Result<String, String> {
 impl Manifest {
     /// Reads and parses `horizon-mod.toml` from `path` under the [`MAX_MANIFEST`] boundary.
     pub fn read_file(path: &Path) -> Result<Self, String> {
+        Self::read_file_with(path, Rules::Current)
+    }
+
+    /// Reads a bounded manifest from `path` using the rules appropriate to its build.
+    pub fn read_file_with(path: &Path, rules: Rules) -> Result<Self, String> {
         let file = std::fs::File::open(path).map_err(|e| format!("{MANIFEST}: {e}"))?;
         let text = read_manifest_text(file)?;
-        Self::parse(&text)
+        Self::parse_with(&text, rules)
     }
 
     /// Why this mod is tied to one exact build (a non-fingerprintable `[native.*]` table such as

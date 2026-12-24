@@ -51,6 +51,11 @@ fn whole_file_lock(file: &fs::File, kind: libc::c_int) -> std::io::Result<()> {
 
 /// Hold the same exclusive lock as the game until a filesystem operation finishes.
 pub(crate) fn lock_world(path: &Path) -> Result<WorldLock, String> {
+    try_lock_world(path)?.ok_or_else(|| crate::i18n::tr("it is open in the game").to_owned())
+}
+
+/// [`lock_world`], or `None` while the game has the world open.
+pub(crate) fn try_lock_world(path: &Path) -> Result<Option<WorldLock>, String> {
     let lock = fs::File::options()
         .write(true)
         .create(true)
@@ -60,22 +65,20 @@ pub(crate) fn lock_world(path: &Path) -> Result<WorldLock, String> {
     // Java's lock first, then the `flock`; a refusal releases the one just taken.
     #[cfg(target_os = "linux")]
     if let Err(e) = whole_file_lock(&lock, libc::F_WRLCK) {
-        return Err(match e.kind() {
-            std::io::ErrorKind::WouldBlock => crate::i18n::tr("it is open in the game").to_owned(),
-            _ => e.to_string(),
-        });
+        return match e.kind() {
+            std::io::ErrorKind::WouldBlock => Ok(None),
+            _ => Err(e.to_string()),
+        };
     }
     if let Err(e) = lock.try_lock() {
         #[cfg(target_os = "linux")]
         let _ = whole_file_lock(&lock, libc::F_UNLCK);
-        return Err(match e {
-            std::fs::TryLockError::WouldBlock => {
-                crate::i18n::tr("it is open in the game").to_owned()
-            }
-            std::fs::TryLockError::Error(e) => e.to_string(),
-        });
+        return match e {
+            std::fs::TryLockError::WouldBlock => Ok(None),
+            std::fs::TryLockError::Error(e) => Err(e.to_string()),
+        };
     }
-    Ok(WorldLock(lock))
+    Ok(Some(WorldLock(lock)))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -710,6 +713,10 @@ fn rename_level(world: &Path, name: &str) -> std::io::Result<()> {
         return Ok(());
     };
     data.insert("LevelName".into(), Tag::String(name.into()));
+    write_level_dat(&dat, root)
+}
+
+pub(crate) fn write_level_dat(dat: &Path, root: Tag) -> std::io::Result<()> {
     let bytes = nbt::write_named(
         &nbt::NamedTag {
             name: "".into(),
@@ -720,16 +727,24 @@ fn rename_level(world: &Path, name: &str) -> std::io::Result<()> {
     .map_err(std::io::Error::other)?;
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gz.write_all(&bytes)?;
-    let encoded = gz.finish()?;
-    // Beside level.dat, flushed, renamed: a crash here leaves the old name or the new
-    // one, never a half-written level.dat in the saved copy.
+    replace_file(dat, &gz.finish()?)
+}
+
+/// Replaces a file of a world. Beside it, flushed, renamed: a crash or a full disk here leaves the
+/// old file or the new one, never half of one.
+pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     // Its own temp name: a copied level.dat.tmp in the world must survive a rename.
+    let mut prefix = path.file_name().unwrap().to_owned();
+    prefix.push(".tmp-");
     let mut temp = tempfile::Builder::new()
-        .prefix("level.dat.tmp-")
-        .tempfile_in(dat.parent().unwrap())?;
-    temp.write_all(&encoded)?;
+        .prefix(&prefix)
+        .tempfile_in(path.parent().unwrap())?;
+    if let Ok(old) = fs::metadata(path) {
+        temp.as_file().set_permissions(old.permissions())?;
+    }
+    temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
-    temp.persist(&dat).map_err(|e| e.error)?;
+    temp.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
 

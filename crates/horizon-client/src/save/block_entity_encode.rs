@@ -84,6 +84,9 @@ pub fn encode(p: (i32, i32, i32), e: &crate::containers::BlockEntity, block: &st
             if j.song_clock_present {
                 map.insert("ticks_since_song_started".into(), Tag::Long(j.ticks));
             }
+            if let Some(position) = j.playlist_slot {
+                map.insert("playlist_position".into(), Tag::Int(position));
+            }
         }
         BlockEntity::Beacon(b) => {
             if let Some(p) = &b.primary {

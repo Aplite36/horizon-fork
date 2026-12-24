@@ -1,0 +1,40 @@
+name: Android ARM64
+# Keep the main-branch Android signal independent of the checks workflow the release train reads.
+on:
+  push:
+    branches: [main]
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: android-arm64-${{ github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  compile:
+    name: Compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: rust
+        run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: android-arm64
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Check the client and libraries for Android ARM64
+        run: |
+          ndk_bin="${ANDROID_NDK_HOME:?Android NDK is missing}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android21-clang"
+          export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
+          # horizon-client selects winit's NativeActivity backend for all the selected packages.
+          cargo check --locked --target aarch64-linux-android --no-default-features \
+            -p horizon-threads -p horizon-system -p horizon-client-input -p horizon-client-render \
+            -p horizon-client

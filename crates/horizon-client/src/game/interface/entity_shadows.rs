@@ -131,7 +131,7 @@ mod tests {
                 .registry
                 .default_state("minecraft:sand")
                 .unwrap();
-            game.falling.push(crate::game::FallingBlock {
+            game.falling.push(Box::new(crate::game::FallingBlock {
                 on_ground: false,
                 support: Default::default(),
                 attachment_lifetime: Default::default(),
@@ -153,7 +153,7 @@ mod tests {
                 damage: Default::default(),
                 saved: None,
                 size_answer: None,
-            });
+            }));
             game.crystals.push(crate::game::dragon::Crystal {
                 attachment_lifetime: Default::default(),
                 join: Default::default(),

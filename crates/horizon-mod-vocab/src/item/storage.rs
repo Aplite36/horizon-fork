@@ -224,6 +224,7 @@ pub const STORAGE: CapabilityKey<dyn ItemStorage> = CapabilityKey {
         })
     }),
     fallback: None,
+    crossing: None,
     handler: PhantomData,
 };
 

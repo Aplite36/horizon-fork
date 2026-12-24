@@ -1526,7 +1526,7 @@ mod tests {
                 .unwrap();
             game.next_entity += 1;
             let falling = game.next_entity;
-            game.falling.push(FallingBlock {
+            game.falling.push(Box::new(FallingBlock {
                 on_ground: false,
                 support: Default::default(),
                 attachment_lifetime: Default::default(),
@@ -1551,7 +1551,7 @@ mod tests {
                 damage: horizon_client::falling_block::Damage::falling(false, false),
                 saved: None,
                 size_answer: None,
-            });
+            }));
             let falling = game.entity(falling).unwrap();
             assert_eq!(falling.portal_cooldown(game), Some(25));
 
@@ -1708,7 +1708,7 @@ mod tests {
                 .unwrap();
             game.next_entity += 1;
             let id = game.next_entity;
-            game.falling.push(FallingBlock {
+            game.falling.push(Box::new(FallingBlock {
                 on_ground: false,
                 support: Default::default(),
                 attachment_lifetime: Default::default(),
@@ -1733,7 +1733,7 @@ mod tests {
                 damage: horizon_client::falling_block::Damage::falling(false, false),
                 saved: None,
                 size_answer: None,
-            });
+            }));
             let falling = game.entity(id).unwrap();
             assert!(!falling.set_portal_cooldown(game, 40));
             assert_eq!(

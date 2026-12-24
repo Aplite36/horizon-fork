@@ -13,6 +13,9 @@ pub fn clientbound(
 ) -> Result<Option<Vec<u8>>> {
     use packet_ids::play::clientbound as cb;
     Ok(match (state, id) {
+        // 26.4 added the connection properties, a map: an older server's transfer has none.
+        (State::Configuration, packet_ids::configuration::clientbound::TRANSFER)
+        | (State::Play, cb::TRANSFER) => Some([payload, &[0]].concat()),
         (State::Play, cb::ADD_ENTITY) => {
             let mut r = Reader::new(payload);
             let entity = r.varint()?;

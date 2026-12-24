@@ -23,6 +23,7 @@ use std::{
 mod buffet;
 mod confirm_experiments;
 mod create_world;
+mod datapack_failure;
 mod draw;
 mod edit_world;
 mod experiments;
@@ -420,6 +421,11 @@ pub enum Mode {
         world: WorldEntry,
         missing: Vec<(String, String)>,
     },
+    /// `DatapackLoadFailureScreen`, or (`safe_failed`) the alert after its safe mode failed.
+    DatapackFailure {
+        folder: String,
+        safe_failed: bool,
+    },
     /// Saved mods not loaded now, whose blocks opening the world removes, or loaded at other
     /// versions (`missing_mods`).
     MissingMods {
@@ -632,6 +638,8 @@ pub struct Title {
     erase_check: Cell<[f32; 4]>,
     /// The folder to open next, once that backup has finished.
     open_request: Option<String>,
+    /// The world the datapack failure screen's Safe Mode is opening.
+    safe_mode_world: Option<String>,
     /// The save a native mod's request is taking through Play's checks (Yes was answered): the alerts and the
     /// backup questions of that open return to the main page, not to the world list.
     request_folder: Option<String>,
@@ -982,6 +990,7 @@ impl Mode {
             Self::WorldRequest { .. } => "world_request",
             Self::MissingBiomeRegions { .. } => "missing_biome_regions",
             Self::MissingMods { .. } => "missing_mods",
+            Self::DatapackFailure { .. } => "datapack_load_failure",
             Self::AdoptBiomeRegions { .. } => "adopt_biome_regions",
             Self::Delete { .. } => "world_delete",
             Self::Recover { .. } => "world_recover",
@@ -1140,6 +1149,9 @@ impl Title {
         self.requested = None;
         self.pending_realms_create = None;
         if mode.id() != self.mode.id() {
+            if matches!(self.mode, Mode::DatapackFailure { .. }) {
+                self.safe_mode_world = None;
+            }
             if let Mode::Optimize { world } = &self.mode {
                 // OptimizeWorldScreen.removed: dropping the upgrader joins its workers
                 // before the session lock is released. A veto never reaches this point.
@@ -1335,6 +1347,7 @@ impl Title {
             optimize: None,
             erase_check: Cell::new([0.0; 4]),
             open_request: None,
+            safe_mode_world: None,
             request_folder: None,
             connect_request: None,
             toast: None,
@@ -2907,6 +2920,9 @@ Running out of disk space while in game can lead to your world being damaged.",
                 missing_biome_regions::screen_info(missing)
             }
             Mode::MissingMods { missing, .. } => missing_mods::screen_info(missing),
+            Mode::DatapackFailure { safe_failed, .. } => {
+                datapack_failure::screen_info(*safe_failed)
+            }
             Mode::AdoptBiomeRegions { .. } => edit_world::adopt_screen_info(),
             Mode::GraphicsApi(prompt) => graphics_api::screen_info(prompt),
             // AccessibilityOnboardingScreen narrates its title.
@@ -3466,6 +3482,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             | (Mode::MissingBiomeRegions { .. }, Some(97)) => {
                 self.escape();
                 Action::None
+            }
+            (Mode::DatapackFailure { folder, .. }, Some(id @ (106 | 107))) => {
+                let folder = folder.clone();
+                self.answer_datapack_failure(folder, id == 106)
             }
             (Mode::MissingBiomeRegions { world, .. }, Some(96)) => {
                 let world = world.clone();
@@ -4867,6 +4887,14 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             // OptimizeWorldScreen: `shouldCloseOnEsc` is false; the Backup wait takes no input.
             Mode::Backup { .. } | Mode::Optimize { .. } => {}
             Mode::MissingMods { .. } => self.leave_closed_for_missing_mods(),
+            // DatapackLoadFailureScreen: `shouldCloseOnEsc` is false; its alert's is true.
+            Mode::DatapackFailure {
+                safe_failed: false, ..
+            } => {}
+            Mode::DatapackFailure { folder, .. } => {
+                let folder = folder.clone();
+                self.back_from_world(&folder);
+            }
             // BackupConfirmScreen.keyPressed: Escape runs `onCancel`, the Edit World screen again.
             Mode::OptimizeConfirm { world, name, .. } | Mode::AdoptBiomeRegions { world, name } => {
                 self.edit_world(name.clone(), world.clone())

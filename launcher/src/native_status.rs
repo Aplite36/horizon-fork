@@ -113,6 +113,8 @@ pub struct Build {
     pub pinned_unknown: bool,
     /// The mods turned on that it was built without, and why.
     pub left_out: Vec<native_mods::LeftOut>,
+    /// The mods in it made for an earlier Nightly and adjusted to this one (`About::renamed`).
+    pub renamed: Vec<String>,
 }
 
 impl Build {
@@ -131,6 +133,7 @@ impl Build {
             horizon: about.horizon,
             pinned_by: Vec::new(),
             left_out: about.left_out,
+            renamed: about.renamed,
         }
     }
 
@@ -387,6 +390,91 @@ pub fn enabled(home: &Path) -> Vec<Mod> {
         .into_iter()
         .map(|(entry, _)| entry)
         .collect()
+}
+
+/// A build loads every compiled library. One remaining mod cannot authorize the others.
+pub(crate) fn build_still_enabled(home: &Path, version: &str) -> bool {
+    record(version).is_some_and(|build| all_compiled_mods_enabled(home, &build))
+}
+
+fn all_compiled_mods_enabled(home: &Path, build: &serde_json::Value) -> bool {
+    use horizon_platform::mod_package::manifest::{Manifest, Rules, MANIFEST};
+
+    let Some(mods) = build["mods"].as_array() else {
+        return false;
+    };
+    if mods.is_empty() {
+        return true;
+    }
+    if build["external_source"].as_bool() == Some(true) {
+        // An explicitly built folder is selected as a unit and has no instance mod toggles.
+        return native_mods::require_consent().is_ok()
+            && mods
+                .iter()
+                .all(|entry| entry["id"].as_str().is_some_and(|id| !id.is_empty()));
+    }
+    let list = java::mods_list(home);
+    let legacy = build.get("external_source").is_none();
+    let (bundles, _) = read_enabled(home, &list);
+    let installed_ids = std::cell::OnceCell::new();
+    let projects = std::cell::OnceCell::new();
+    mods.iter().all(|entry| {
+        let Some(id) = entry["id"].as_str().filter(|id| !id.is_empty()) else {
+            return false;
+        };
+        let enabled = java::is_enabled_in(&list, id);
+        if !enabled && !legacy {
+            return false;
+        }
+        if bundles
+            .iter()
+            .any(|((name, _, digest), _)| name == id && digest.is_some())
+        {
+            return true;
+        }
+        let local = projects
+            .get_or_init(|| {
+                fs::read_dir(home.join(native_mods::INSTALLED))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|entry| {
+                        let path = entry.path();
+                        if !path.join("Cargo.toml").is_file() {
+                            return None;
+                        }
+                        let manifest =
+                            Manifest::read_file_with(&path.join(MANIFEST), Rules::Built).ok()?;
+                        manifest.native.map(|_| manifest.id)
+                    })
+                    .collect::<std::collections::HashSet<_>>()
+            })
+            .contains(id);
+        if local {
+            return enabled;
+        }
+        // Older records don't say whether the source was outside the instance.
+        // A switch or an installed bundle still identifies an instance project.
+        if !legacy || list.lines().filter_map(|line| line.split_once(':'))
+            .any(|(key, _)| key.trim().strip_prefix("mod.") == Some(id))
+        {
+            return false;
+        }
+        let installed = installed_ids.get_or_init(|| {
+            hmods(home)
+                .iter()
+                .filter_map(|path| declared_id(path))
+                .collect::<std::collections::HashSet<_>>()
+        });
+        if installed.contains(id) {
+            return false;
+        }
+        static NOTICE: std::sync::Once = std::sync::Once::new();
+        NOTICE.call_once(|| crate::launcher_log::info(
+            "Native build source unknown. Rebuild to let the launcher check which projects are enabled.",
+        ));
+        true
+    })
 }
 
 /// The native mods turned on in game folder `home` as `(id, display_name)` pairs.
@@ -1676,6 +1764,73 @@ capabilities = ['registries']
         // No native build, or a record naming itself: the version stands.
         assert_eq!(unmodded_base("v1", None, &installed), "v1");
         assert_eq!(unmodded_base("v1", Some("v1"), &installed), "v1");
+    }
+
+    #[test]
+    fn a_built_native_source_project_counts_while_present_and_enabled() {
+        let home = tempfile::tempdir().unwrap();
+        let project = home
+            .path()
+            .join(native_mods::INSTALLED)
+            .join("local-project");
+        fs::create_dir_all(&project).unwrap();
+        let pin = "a".repeat(40);
+        let manifest = project.join(horizon_platform::mod_package::manifest::MANIFEST);
+        fs::write(
+            &manifest,
+            format!(
+                "id = 'tick'\nname = 'Tick'\nversion = '1.0'\napi = '0.2'\ncapabilities = ['registries']\n[native]\ngame = '26.3'\nhorizon = '{pin}'\nmixins = '{pin}'\n\
+                [[native.mixin]]\nid='autosave'\ntarget='game::Game::next_autosave'\nkind='OVERWRITE'\nhelper='src/autosave.rs'\n"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            project.join("Cargo.toml"),
+            "[package]\nname = 'tick'\nversion = '1.0.0'\n",
+        )
+        .unwrap();
+        let build = serde_json::json!({"mods": [{"id": "tick", "version": "1.0"}]});
+        let other_build = serde_json::json!({"external_source": false, "mods": [{"id": "other", "version": "1.0"}]});
+        let list = home.path().join("horizon-mods.txt");
+        fs::write(&list, "mod.tick:true\n").unwrap();
+        assert!(all_compiled_mods_enabled(home.path(), &build));
+        assert!(!all_compiled_mods_enabled(home.path(), &other_build));
+        fs::write(&list, "mod.tick:false\n").unwrap();
+        assert!(!all_compiled_mods_enabled(home.path(), &build));
+        fs::write(&list, "mod.tick:true\n").unwrap();
+        let both = serde_json::json!({"mods": [{"id": "tick"}, {"id": "other"}]});
+        let other = project.with_file_name("second-project");
+        fs::create_dir(&other).unwrap();
+        fs::copy(project.join("Cargo.toml"), other.join("Cargo.toml")).unwrap();
+        fs::write(
+            other.join(horizon_platform::mod_package::manifest::MANIFEST),
+            fs::read_to_string(&manifest)
+                .unwrap()
+                .replace("tick", "other"),
+        )
+        .unwrap();
+        fs::write(&list, "mod.tick:true\nmod.other:true\n").unwrap();
+        assert!(all_compiled_mods_enabled(home.path(), &both));
+        fs::write(&list, "mod.tick:true\nmod.other:false\n").unwrap();
+        assert!(!all_compiled_mods_enabled(home.path(), &both));
+        fs::write(&list, "mod.tick:true\nmod.other:true\n").unwrap();
+        fs::remove_dir_all(&other).unwrap();
+        assert!(!all_compiled_mods_enabled(home.path(), &both));
+        fs::remove_file(manifest).unwrap();
+        assert!(!all_compiled_mods_enabled(home.path(), &build));
+    }
+
+    #[test]
+    fn a_build_that_left_out_every_mod_can_play() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(all_compiled_mods_enabled(
+            home.path(),
+            &serde_json::json!({"mods": []}),
+        ));
+        assert!(!all_compiled_mods_enabled(
+            home.path(),
+            &serde_json::json!({}),
+        ));
     }
 
     #[test]

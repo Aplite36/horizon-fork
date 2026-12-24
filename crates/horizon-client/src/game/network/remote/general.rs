@@ -211,6 +211,7 @@ impl Game<'_> {
                 }
                 r.lerps.remove(&id);
                 r.stepped.remove(&id);
+                r.glowing.remove(&id);
                 r.entities.insert(
                     id,
                     Tracked {

@@ -108,6 +108,24 @@ pub trait DrawContext {
     fn sprite(&mut self, name: &str, src: [f32; 4], dst: [f32; 4], tint: Option<u32>) -> bool {
         unimplemented!("DrawContext::sprite")
     }
+    /// A quad of corners `corners` in order round it in GUI pixels, showing sprite `name`
+    /// (same names as [`sprite`](Self::sprite): GUI sprites such as `container/slot` or
+    /// `mymod:panel`, dynamic textures and registered atlas sprites), with `uv` the texture
+    /// coordinates of each corner in sprite units (0 to 1 is the sprite once), every texel
+    /// multiplied by `tint` (`0xAARRGGBB`) when there is one. For an atlas sprite every UV must
+    /// stay in `0..=1`; a live dynamic texture samples UVs with its own sampler (repeat by
+    /// default). Follows the current translation and clip ([`push_clip`](Self::push_clip)) as
+    /// `triangles` does. False, with nothing drawn, when there is no such sprite, a corner, UV or
+    /// translation is not finite, or an atlas sprite's UV is outside `0..=1`.
+    fn sprite_quad(
+        &mut self,
+        name: &str,
+        corners: [[f32; 2]; 4],
+        uv: [[f32; 2]; 4],
+        tint: Option<u32>,
+    ) -> bool {
+        unimplemented!("DrawContext::sprite_quad")
+    }
     /// Item `item`'s icon (`mymod:machine`) with its top left at `at`,
     /// `size` GUI pixels square (16 in a slot); false for an unknown item.
     fn item(&mut self, item: ItemKey, at: [f32; 2], size: f32) -> bool {

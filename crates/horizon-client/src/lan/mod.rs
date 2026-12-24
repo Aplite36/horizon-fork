@@ -40,6 +40,7 @@ mod flood;
 pub mod forwarding;
 #[cfg(test)]
 pub(crate) mod fuzz_rng;
+pub mod geysers;
 pub mod guest;
 pub mod guest_list;
 pub mod handoff;
@@ -1109,6 +1110,8 @@ pub struct RosterPlace {
     pub game_mode: i32,
     /// They watch the End credits, out of every level (`Guest::won_game`).
     pub won_game: bool,
+    /// Whether this player's pearl may leave the End from another region.
+    pub seen_credits: bool,
 }
 
 /// A player another hub holds, as the roster has them: what a native mod running in this hub reads of them

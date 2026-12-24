@@ -175,6 +175,22 @@ fn a_projectile_keeps_the_limits_of_a_thrower_in_another_dimension_or_region() {
                 fireball.fire_ticks = 20;
                 land(game, fireball);
             });
+            hits("a flaming arrow", "minecraft:water_cauldron", &mut |game| {
+                let mut arrow = shot(ProjectileKind::Arrow {
+                    base_damage: 2.0,
+                    critical: false,
+                    effect: None,
+                });
+                arrow.arrow.as_mut().unwrap().fire_ticks = 100;
+                game.add_projectile(arrow);
+                game.tick_projectiles().unwrap();
+            });
+            hits("a fireball", "minecraft:powder_snow", &mut |game| {
+                let mut fireball = shot(ProjectileKind::SmallFireball);
+                fireball.fire_ticks = 20;
+                game.add_projectile(fireball);
+                game.tick_projectiles().unwrap();
+            });
             hits("a snowball", "minecraft:decorated_pot", &mut |game| {
                 land(game, shot(ProjectileKind::Snowball));
             });
@@ -435,7 +451,25 @@ fn a_pearl_that_lands_in_another_region_takes_its_thrower_there() {
             let mut b = born.game;
             // Player 12, in A, threw a pearl that landed in B's ground.
             let to = Vec3::new(FAR + 3.5, 66.0, 4.5);
-            b.send_far_pearl(12, to);
+            use horizon_client::projectiles::{Hit, Projectile, ProjectileKind};
+            a.lan.as_ref().unwrap().hub.publish_roster();
+            let mut pearl = Projectile::new(ProjectileKind::EnderPearl, to, Some(Who::Player));
+            pearl.id = 711;
+            pearl.previous = to;
+            let arrival = horizon_core::nbt::parse_snbt("{PortalCooldown:2}")
+                .unwrap()
+                .0;
+            b.restore_portal_cooldown(pearl.id, &arrival);
+            b.guest_projectile_hit(
+                12,
+                &mut pearl,
+                Hit::Block {
+                    pos: [4803, 66, 4],
+                    at: to,
+                    face: [0, 1, 0],
+                },
+            )
+            .unwrap();
             a.run_region_tasks();
             // A handed the player to B, which owns the place (the fixture's players take no damage).
             assert_eq!(guest_conns(a), Vec::<u32>::new());
@@ -443,6 +477,7 @@ fn a_pearl_that_lands_in_another_region_takes_its_thrower_there() {
             assert_eq!(guest_conns(&b), [12, 13]);
             let g = b.lan.as_ref().unwrap().hub.guest(12).unwrap();
             assert_eq!(g.position, [to.x, to.y, to.z]);
+            assert_eq!(b.lan.as_ref().unwrap().play[&12].portal.cooldown, 10);
         });
     });
 }

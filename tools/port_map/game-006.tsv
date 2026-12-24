@@ -4,8 +4,8 @@ Interaction.addAdditionalSaveData	port	crates/horizon-client/src/game/items/inte
 Interaction.onSyncedDataUpdated	port	crates/horizon-client/src/game/items/interactions.rs::RemoteInteraction::metadata	DATA_WIDTH 8, DATA_HEIGHT 9, DATA_RESPONSE 10
 Interaction.skipAttackInteraction	inline	crates/horizon-client/src/game/network/remote_vehicles.rs::Game::remote_object_hit	false: an attack click picks the box like any entity, and the box ignores the hurt on the server
 Interaction.interact	port	crates/horizon-client/src/game/network/remote/interaction_prediction.rs::Game::remote_use_entity	SUCCESS when the response is set (the arm swings), CONSUME otherwise; both end the click and nothing behind the box is used
-Interaction.getLastAttacker	missing		client copy only: the server keeps the attack targets; a client's copy answers only the click
-Interaction.getTarget	missing		client copy only: the server keeps the attack targets; a client's copy answers only the click
+Interaction.getLastAttacker	inline	crates/horizon-client/src/game/administration/commands/execute.rs::Game::relation	the saved attack record's player, when they are in the interaction's level
+Interaction.getTarget	inline	crates/horizon-client/src/game/administration/commands/execute.rs::Game::relation	the saved interaction record's player, when they are in the interaction's level
 Leashable.isLeashed	inline	crates/horizon-client/src/mobs/leash.rs::tick	the mob's extra.leash being set
 Leashable.setDelayedLeashHolderId	inline	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	SetEntityLink arm: a holder id not known yet waits as Holder::Mob until the knot arrives (remote_objects.rs)
 Leashable.readLeashData	port	crates/horizon-client/src/mobs/leash.rs::pending_from_nbt	holder UUID or fence knot block; kept pending until the holder exists

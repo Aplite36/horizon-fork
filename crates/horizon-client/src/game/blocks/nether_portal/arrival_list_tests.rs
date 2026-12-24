@@ -481,7 +481,10 @@ fn an_arrival_that_leaves_its_region_after_the_regions_part_of_a_save_waits_for_
             other.world_root = server.world_root.clone();
             other.regions.tasks = Arc::clone(&server.regions.tasks);
             other.regions.worker = true;
-            other.regions.saves.inherit_from(&region.regions.saves, true);
+            other
+                .regions
+                .saves
+                .inherit_from(&region.regions.saves, true);
             let (mut parent, other) = if again == WritesAgain::MergedAfterItWalked {
                 let mut link = region.regions.link.clone().unwrap();
                 link.id = REGION + 1;

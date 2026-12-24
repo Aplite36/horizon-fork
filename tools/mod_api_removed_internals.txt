@@ -914,3 +914,17 @@ horizon_client::entry::CodeRuntime::initialize  #27537
 horizon_client::entry::initialize_code  #27537
 # The DualSense's audio thread ends by itself; what joined it on drop is gone.
 horizon_dualsense::haptics::Stream  #27792
+# The clouds' entity vertices and their indices: a quad is one instance in `cloud_instances` now.
+horizon_client_render::gfx::Renderer::cloud_buffer  #27879
+horizon_client_render::gfx::Renderer::cloud_capacity  #27879
+horizon_client_render::gfx::Renderer::cloud_index_buffer  #27879
+horizon_client_render::gfx::Renderer::cloud_index_capacity  #27879
+# A command's late answer remembers who asked in one place (`Asker`).
+horizon_client::game::commands::extra::Game<'_>::deliver_perf_lines  #28217
+horizon_client::game::commands::extra::PerfRecording::console  #28217
+horizon_client::game::commands::extra::PerfRecording::rcon  #28217
+horizon_client::game::commands::extra::PerfRecording::source  #28217
+horizon_client::game::commands::extra::PerfStart::console  #28217
+horizon_client::game::commands::extra::PerfStart::rcon  #28217
+horizon_client::game::commands::extra::PerfStart::source  #28217
+horizon_client::game::commands::extra::ProfileFetch::source  #28217

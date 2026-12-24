@@ -635,6 +635,35 @@ pub(super) fn put_saved_entity(
         });
 }
 
+/// Puts a saved block entity back as a transaction abort kept it, or removes
+/// one a tentative write created where none stood before.
+pub(super) fn restore_saved_entity(
+    world: &mut horizon_client::world::World,
+    pos: [i32; 3],
+    tag: Option<horizon_core::nbt::Tag>,
+) {
+    use horizon_core::nbt::Tag;
+    match tag {
+        Some(tag) => put_saved_entity(world, pos, tag),
+        None => {
+            world
+                .chunks
+                .mutate_chunk((pos[0] >> 4, pos[2] >> 4), |chunk| {
+                    let chunk = std::sync::Arc::make_mut(chunk);
+                    let Some(saved) = chunk.saved.as_mut() else {
+                        return;
+                    };
+                    let saved = std::sync::Arc::make_mut(saved);
+                    saved.block_entities.retain(|t| {
+                        t.get("x") != Some(&Tag::Int(pos[0]))
+                            || t.get("y") != Some(&Tag::Int(pos[1]))
+                            || t.get("z") != Some(&Tag::Int(pos[2]))
+                    });
+                });
+        }
+    }
+}
+
 /// Java's `Block.byItem(item) instanceof ShulkerBoxBlock`.
 pub(super) fn places_shulker_box(items: &Items, item: &str) -> bool {
     items.get(item).map_or_else(
@@ -678,7 +707,7 @@ impl GameLevel<'_> {
     /// An item `atLowerCornerWithOffset(pos, 0.5, 1.01, 0.5).offsetRandomXZ(random,
     /// 0.7)` with the default pickup delay (`ComposterBlock.extractProduce`).
     pub(super) fn pop_above(&mut self, pos: BlockPos, item: std::sync::Arc<str>) {
-        let at = removal::jukebox_pop_position(&mut self.world.random, pos);
+        let at = removal::pop_above_position(&mut self.world.random, pos);
         self.spill.spawns.push(Spawn {
             mint_at: None,
             random: None,
@@ -1094,7 +1123,9 @@ impl GameLevel<'_> {
                             self.jukebox_stopped(pos, old);
                             neighbour_updates += 1;
                         }
-                        let at = removal::jukebox_pop_position(&mut self.world.random, pos);
+                        let playlist = self.behaviours.jukebox_is_in_playlist_mode(&*self, pos);
+                        let at =
+                            removal::jukebox_pop_position(&mut self.world.random, pos, playlist);
                         self.spill.spawns.push(Spawn {
                             mint_at: None,
                             random: None,

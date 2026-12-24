@@ -1,0 +1,2 @@
+# The datapack failure screen and its safe mode; needs the prepared resources.
+horizon-client game::datapack_failure_tests::a_world_with_a_broken_pack_opens_in_safe_mode_and_recovers lib daily resources

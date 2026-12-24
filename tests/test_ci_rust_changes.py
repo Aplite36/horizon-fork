@@ -9,7 +9,8 @@ import unittest
 
 from tests.symlinks import symlink_or_skip
 from tools.ci.rust_changes import (
-    EMBEDDED, needs_rust_alone, UNKNOWN_CHANGE, changed_entries, changed_paths, declared_internals, mentions_replaceable, needs_launcher, needs_mod_api, needs_rust, needs_server_build, needs_tooling,
+    EMBEDDED, UNKNOWN_CHANGE, changed_entries, changed_paths, declared_internals, mentions_replaceable, needs_android,
+    needs_launcher, needs_mod_api, needs_rust, needs_rust_alone, needs_server_build, needs_tooling,
     needs_windows_wasm_cache, selections,
 )
 
@@ -113,6 +114,20 @@ class RustChangesTests(unittest.TestCase):
             output = subprocess.check_output([sys.executable, str(selector), base, "HEAD"], cwd=directory, text=True)
             self.assertEqual(dict(line.split("=") for line in output.splitlines())["windows_wasm_cache"], "true")
 
+    def test_android_checks_follow_the_selected_crates_and_build_configuration(self):
+        for path in [
+            "crates/horizon-client-input/src/clipboard.rs", "crates/horizon-client-render/src/android_runtime.rs",
+            "crates/horizon-client/src/game.rs", "crates/horizon-client-lib/Cargo.toml",
+            "crates/horizon-system/src/lib.rs", "crates/horizon-threads/src/lib.rs", "Cargo.toml", "Cargo.lock",
+            ".cargo/config.toml", "rust-toolchain.toml", "tools/ci/rust-version",
+            ".github/workflows/ci.yml", ".github/workflows/android-arm64.yml",
+            "tools/ci/rust_changes.py", "third_party/libmimalloc-sys/build.rs",
+        ]:
+            with self.subTest(path=path):
+                self.assertTrue(needs_android(["docs/setup.md", path]))
+        self.assertFalse(needs_android(["docs/setup.md", "crates/horizon-client-input/README.md",
+                                        "launcher/src/main.rs", "crates/horizon-server/src/lib.rs"]))
+
     def test_tooling_keeps_watched_markdown_and_non_documentation(self):
         for path in [
             "tools/README.md", "tests/fixtures/example.md", ".github/pull_request_template.md",
@@ -195,7 +210,9 @@ class RustChangesTests(unittest.TestCase):
                 "tooling_required": "true",
             })
             output = subprocess.check_output([sys.executable, str(selector), base, "HEAD"], cwd=directory, text=True)
-            self.assertEqual(dict(line.split("=") for line in output.splitlines())["windows_wasm_cache"], "false")
+            answers = dict(line.split("=") for line in output.splitlines())
+            self.assertEqual(answers["windows_wasm_cache"], "false")
+            self.assertEqual(answers["android"], "false")
 
     def test_a_base_missing_from_the_checkout_means_everything_changed(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -215,6 +232,7 @@ class RustChangesTests(unittest.TestCase):
             self.assertTrue(needs_rust(paths))
             self.assertTrue(needs_launcher(paths))
             self.assertTrue(needs_windows_wasm_cache(paths))
+            self.assertTrue(needs_android(paths))
 
 
 ROOT = Path(__file__).resolve().parents[1]

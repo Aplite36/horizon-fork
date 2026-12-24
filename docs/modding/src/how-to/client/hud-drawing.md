@@ -249,6 +249,41 @@ In a `gui_paint` buffer the same call is `GuiDraw::Triangles(Vec<[GuiVertex; 3]>
   translation), the whole call is refused and draws nothing.
 - **Wire layout.** `GuiDraw` gained the `Triangles` variant: rebuild wasm mods against the new SDK.
 
+## Rotated and cropped sprites
+
+`DrawContext::sprite_quad(name, corners, uv, tint)` draws a sprite or a live dynamic texture as one
+textured quad. `corners` are its four corners in GUI pixels in order round it, and `uv` gives each
+corner's texture coordinate in sprite units: `[0.0, 0.0]` is the sprite's top left and `[1.0, 1.0]`
+its bottom right. For a GUI sprite every UV must stay in `0.0..=1.0`; a live dynamic texture
+samples UVs with its own sampler (repeat by default). A rotated map tile, a tilted inventory
+preview or a skewed panel is one call.
+
+```rust,ignore
+fn gui_render_post(&self, _: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
+    let centre = [40.0, 40.0];
+    let (sin, cos) = 45.0f32.to_radians().sin_cos();
+    let corners = [[-16.0, -16.0], [16.0, -16.0], [16.0, 16.0], [-16.0, 16.0]]
+        .map(|[x, y]| [centre[0] + x * cos - y * sin, centre[1] + x * sin + y * cos]);
+    event.batch.sprite_quad(
+        "mymod:map_tile",
+        corners,
+        [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        None,
+    );
+}
+```
+
+- **Sprites and textures.** The names are those `sprite` takes: GUI sprites, registered atlas sprites
+  and live dynamic textures. A live dynamic texture binds its own texture, so rotating cached tiles
+  needs no pixel copy.
+- **Pose and clip.** The quad follows the current translation / pose and the hook call's clip
+  (`push_clip`) as `triangles` does.
+- **Tint.** `tint` is straight-alpha ARGB (`0xAARRGGBB`) that multiplies every texel; `None` leaves
+  the colours unchanged.
+- **Refusals.** An unknown or freed sprite, a GUI sprite UV outside `0.0..=1.0`, or a corner, UV
+  or translation that is NaN or infinite (before or after translation), returns `false` and
+  draws nothing.
+
 ## Branded loading overlay (native client)
 
 Implement `ModHooks::loading_overlay_style` to change the branded startup,

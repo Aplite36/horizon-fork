@@ -102,6 +102,22 @@ fn build_files_refuse_without_touching_targets_sources_or_player_data() {
     assert_eq!(fs::read(game_world).unwrap(), b"world");
 }
 
+#[test]
+fn spare_cleanup_excludes_a_pinned_native_build_without_build_metadata() {
+    let home = Home::new();
+    home.installed_version();
+    home.file("launcher/versions/native-pinned-no-record/.installed", b"");
+    let game = home.file("launcher/versions/native-pinned-no-record/game", b"pinned");
+    home.file(
+        "launcher/instances.json",
+        br#"{"instances":{"horizon":{"version":"native-pinned-no-record"}}}"#,
+    );
+
+    home.clear("spare-game-builds");
+
+    assert_eq!(fs::read(game).unwrap(), b"pinned");
+}
+
 #[cfg(unix)]
 #[test]
 fn running_unplayed_version_is_excluded_even_after_its_process_exits() {

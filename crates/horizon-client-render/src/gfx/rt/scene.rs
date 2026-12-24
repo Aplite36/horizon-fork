@@ -106,6 +106,7 @@ impl Renderer {
         // A frame still on the submit thread binds the kept resources `take_over` or `retire`
         // destroys: its submission would fail on them.
         self.land_frame();
+        self.pack_loads = self.pack_loads.wrapping_add(1);
         let capabilities = pack.as_ref().and_then(|p| p.capabilities());
         // The size the pack's frames draw at (`NativePack::start_frame`), before its first.
         let window = [self.config.width, self.config.height];
@@ -952,6 +953,13 @@ impl RayScene {
                 + retained_count
                 <= self.tlas.get().len()
         );
+        // Frames that only traced the last TLAS may still run, and wgpu keeps its BLAS for none of
+        // them once it is built again: freed under their rays, they lose the device.
+        let last = 0..self.tlas.get().len();
+        let traced: Vec<_> = (self.tlas.get_mut_slice(last).into_iter().flatten())
+            .map_while(Option::take)
+            .collect();
+        encoder.on_submitted_work_done(move || drop(traced));
         let min_y = sections.min_y();
         let mut n = 0;
         // The solid layer's instances first: a hit tells its layer by its instance's index.

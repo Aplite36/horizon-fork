@@ -766,6 +766,14 @@ impl Game<'_> {
             Mode::WorldRequest { world, mods } => {
                 json!({ "mode": "world-request", "folder": world.folder, "name": world.name, "mods": mods })
             }
+            Mode::DatapackFailure {
+                folder,
+                safe_failed,
+            } => json!({
+                "mode": "datapack-load-failure",
+                "folder": folder,
+                "safe_failed": safe_failed,
+            }),
             Mode::MissingBiomeRegions { world, missing } => {
                 json!({ "mode": "missing-biome-regions", "folder": world.folder, "name": world.name, "missing": missing.iter().map(|(owner, region)| json!({ "mod": owner, "region": region })).collect::<Vec<_>>() })
             }

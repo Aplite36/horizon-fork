@@ -174,6 +174,10 @@ impl Game<'_> {
                 // The server already knows about this translation, but not any walking
                 // the client hasn't reported, or a local obstruction the server didn't see.
                 remote.position_sender.displace_baseline(delta);
+                // And the base a relative teleport counts from after a client mod's move.
+                if let Some(base) = remote.local_position_base.as_mut() {
+                    *base = base.add_vector(delta);
+                }
                 if moved.subtract(delta).length_squared() > 1.0e-12 {
                     remote.position_sender.request_position();
                 }
@@ -191,7 +195,7 @@ impl Game<'_> {
         Ok(())
     }
 
-    fn with_displacement_motion<R>(
+    pub(super) fn with_displacement_motion<R>(
         &mut self,
         f: impl FnOnce(&mut MotionWorld<'_, '_, '_>) -> R,
     ) -> R {

@@ -580,6 +580,40 @@ mod tests {
     use std::sync::atomic::AtomicBool;
 
     #[test]
+    #[ignore = "daily"]
+    fn a_refused_player_does_not_hold_the_region_save_open() {
+        use horizon_client::lan::playerdata;
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            crate::game::native_guest_turn_tests::with_guests(|game| {
+                let dir = tempfile::tempdir().unwrap();
+                game.world_root = dir.path().to_owned();
+                game.options.execution_role =
+                    crate::game::execution_role::ExecutionRole::DedicatedServer;
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(12, |g| g.placed = false)
+                    .unwrap();
+                let file = playerdata::path(dir.path(), 12);
+                std::fs::create_dir_all(&file).unwrap();
+                game.lan_guest_joined(12, &[], [3.0, 64.0, 5.0]);
+                let refused = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+                assert!(refused.disconnect_pending && !refused.placed);
+                game.take_save_ask((1, 1));
+                game.save_region_if_due();
+                assert_eq!(game.regions.saves.saved, 1);
+                assert!(game.regions.saves.due.is_none());
+                assert!(
+                    horizon_client::save::read_player_dat(&playerdata::path(dir.path(), 13))
+                        .is_some()
+                );
+                assert!(file.is_dir());
+            });
+        });
+    }
+
+    #[test]
     fn save_rounds_absorb_merges_saved_due_and_resave_and_resets_absorbed() {
         let mut a = SaveRounds {
             saved: 5,

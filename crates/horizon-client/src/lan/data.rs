@@ -1087,25 +1087,21 @@ impl SyncData {
                                 continue;
                             }
                         };
-                    let conditions = match top
-                        .get("neoforge:conditions")
-                        .map(|raw| serde_json::from_str::<Value>(raw.get()))
-                        .transpose()
-                    {
-                        Ok(conditions) => conditions,
+                    // Those the file has: `null` for a missing key would refuse the file.
+                    let conditions: serde_json::Result<serde_json::Map<String, Value>> =
+                        ["neoforge:conditions", "fabric:load_conditions"]
+                            .into_iter()
+                            .filter_map(|key| Some((key, top.get(key)?)))
+                            .map(|(key, raw)| Ok((key.into(), serde_json::from_str(raw.get())?)))
+                            .collect();
+                    let conditions = match conditions {
+                        Ok(conditions) => Value::Object(conditions),
                         Err(e) => {
                             pack_refusals.push(format!("damage type {id}: {e}"));
                             continue;
                         }
                     };
-                    // A file without conditions always loads; `null` in their place would refuse it.
-                    if let Some(conditions) = conditions
-                        && !overlay.conditions.allows_id(
-                            &serde_json::json!({ "neoforge:conditions": conditions }),
-                            path,
-                            &id,
-                        )
-                    {
+                    if !overlay.conditions.allows_id(&conditions, path, &id) {
                         continue;
                     }
                     let definition =
@@ -2969,15 +2965,24 @@ mod tests {
             std::fs::write(file, text).unwrap();
         }
         std::fs::create_dir_all(root.path().join("data/minecraft/recipe")).unwrap();
-        let conditional = |name: &str, condition: &str| {
-            let file = format!(
-                r#"{{"message_id":"m","scaling":"never","exhaustion":0,"neoforge:conditions":[{{"type":"{condition}"}}]}}"#
-            );
+        let conditional = |name: &str, conditions: &str| {
+            let file =
+                format!(r#"{{"message_id":"m","scaling":"never","exhaustion":0,{conditions}}}"#);
             (format!("damage_type/test:{name}"), vec![file.into_bytes()])
         };
         let files = [
-            conditional("allowed", "neoforge:true"),
-            conditional("refused", "neoforge:false"),
+            conditional(
+                "allowed",
+                r#""neoforge:conditions":[{"type":"neoforge:true"}]"#,
+            ),
+            conditional(
+                "refused",
+                r#""neoforge:conditions":[{"type":"neoforge:false"}]"#,
+            ),
+            conditional(
+                "refused_by_fabric",
+                r#""fabric:load_conditions":[{"condition":"fabric:all_mods_loaded","values":["absent"]}]"#,
+            ),
         ];
         let sync = SyncData::load(
             root.path(),
@@ -2986,9 +2991,14 @@ mod tests {
             &crate::crafting::ResolvedSources::default(),
         )
         .unwrap();
-        let sent = ["minecraft:plain", "test:allowed", "test:refused"]
-            .map(|name| sync.id("minecraft:damage_type", name).is_some());
-        assert_eq!(sent, [true, true, false]);
+        let sent = [
+            "minecraft:plain",
+            "test:allowed",
+            "test:refused",
+            "test:refused_by_fabric",
+        ]
+        .map(|name| sync.id("minecraft:damage_type", name).is_some());
+        assert_eq!(sent, [true, true, false, false]);
     }
 
     #[test]

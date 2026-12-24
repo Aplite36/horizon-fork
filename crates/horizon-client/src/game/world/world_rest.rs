@@ -24,7 +24,7 @@ pub(super) fn without_invalid_recipes<'a>(
         root,
         overlay,
         items,
-        changes,
+        |_, path| changes.owner_of(path).map(str::to_owned),
         |_| true,
     )?;
     if skipped.is_empty() {

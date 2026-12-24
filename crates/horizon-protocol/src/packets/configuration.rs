@@ -37,7 +37,29 @@ packet!(ResourcePackPush {
 /// Vanilla's cookie payloads are `ByteBufCodecs.byteArray(5120)`.
 pub const MAX_COOKIE: usize = 5120;
 packet!(StoreCookie { key: String => Ident, payload: Vec<u8> => crate::buf::BytesN<MAX_COOKIE> });
-packet!(Transfer { host: String => Str, port: i32 => VarInt });
+/// ByteBufCodecs.map(STRING_UTF8, STRING_UTF8): VarInt count then each key and value.
+pub struct Properties;
+impl Codec<Vec<(String, String)>> for Properties {
+    fn read(r: &mut Reader) -> Result<Vec<(String, String)>> {
+        r.collect(r.remaining(), |r| Ok((Str::read(r)?, Str::read(r)?)))
+    }
+    fn write(v: &Vec<(String, String)>, w: &mut Writer) {
+        w.varint(v.len() as i32);
+        for (key, value) in v {
+            w.string(key);
+            w.string(value);
+        }
+    }
+}
+packet!(
+    /// ClientboundTransferPacket. 26.4 added the connection properties; releases through 26.3 end
+    /// at the port.
+    Transfer {
+        host: String => Str,
+        port: i32 => VarInt,
+        properties: Vec<(String, String)> => Properties,
+    }
+);
 packet!(UpdateEnabledFeatures { features: Vec<String> => List<Ident> });
 packet!(TagEntry { name: String => Ident, ids: Vec<i32> => List<VarInt> });
 packet!(RegistryTags { registry: String => Ident, tags: Vec<TagEntry> => List<TagEntry> });

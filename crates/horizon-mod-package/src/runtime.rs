@@ -48,7 +48,7 @@ impl Runtime {
         self.packages.push(AdjacentManifest {
             path: PathBuf::new(),
             manifest,
-            has_icon: false,
+            icon: None,
         });
     }
 

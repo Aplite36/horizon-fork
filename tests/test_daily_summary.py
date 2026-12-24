@@ -159,7 +159,7 @@ class PlanTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
-    def run_main(self, issues, reports, *options):
+    def run_main(self, issues, reports, *options, expected=EXPECTED):
         writes = []
         self.status = None
 
@@ -174,7 +174,7 @@ class MainTests(unittest.TestCase):
             for number, report in enumerate(reports):
                 Path(folder, f"r{number}").mkdir()
                 Path(folder, f"r{number}", "report.json").write_text(json.dumps(report))
-            with mock.patch.object(summary, "expected_legs", return_value=EXPECTED), \
+            with mock.patch.object(summary, "expected_legs", return_value=expected), \
                     mock.patch.object(summary, "expected_skips", return_value=SKIPS):
                 self.status = summary.main([folder, "--commit", COMMIT, "--run-url", RUN, "--package", "horizon-client",
                                             "--legs", "2", *options], call)
@@ -197,6 +197,14 @@ class MainTests(unittest.TestCase):
             self.assertNotIn("state", written)
             self.assertIn("**Results incomplete:**", written["body"])
         writes = self.run_main(issues, [leg(1), leg(2)])
+        self.assertEqual(self.status, 0)
+        self.assertEqual(writes[-1][2]["state"], "closed")
+
+    def test_a_shard_with_only_configured_skips_can_complete_the_run(self):
+        issues = [{"number": 7, "title": "Daily tests", "state": "open", "body": ""}]
+        expected = {**EXPECTED, "horizon-client#1of2": set()}
+        skips_only = leg(1, tests=0, passed=0, ran=[])
+        writes = self.run_main(issues, [skips_only, leg(2)], expected=expected)
         self.assertEqual(self.status, 0)
         self.assertEqual(writes[-1][2]["state"], "closed")
 

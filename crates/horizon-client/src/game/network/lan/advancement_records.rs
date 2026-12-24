@@ -7,7 +7,8 @@ impl Game<'_> {
         host: &LanHost,
         guest: &horizon_client::lan::guest::Guest,
     ) {
-        if !guest.placed
+        if guest.advancements_read_failed
+            || !guest.placed
             || guest.released
             || !guest.participates_in_player_simulation()
             || self.adv.tree.list.is_empty()

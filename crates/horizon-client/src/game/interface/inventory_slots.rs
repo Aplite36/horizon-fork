@@ -178,6 +178,10 @@ impl Game<'_> {
             count: stack.count,
             count_text,
             count_color,
+            shrink_wide_count: self
+                .remote
+                .as_ref()
+                .is_none_or(|r| horizon_client::net::horizon_server_brand(&r.brand)),
             bar,
             cooldown: self.cooldowns.percent(&cooldown, partial),
         };

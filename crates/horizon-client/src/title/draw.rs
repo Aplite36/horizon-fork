@@ -828,6 +828,11 @@ impl Title {
                 phases(crate::screen_draw::RenderPhase::Background, batch);
                 self.draw_world_request(atlas, batch, (w, h), world, mods)
             }
+            Mode::DatapackFailure { safe_failed, .. } => {
+                crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+                phases(crate::screen_draw::RenderPhase::Background, batch);
+                self.draw_datapack_failure(atlas, batch, w, *safe_failed)
+            }
             Mode::MissingBiomeRegions { missing, .. } => {
                 self.draw_missing_biome_regions(atlas, batch, (w, h), missing, phases)
             }

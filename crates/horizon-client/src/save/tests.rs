@@ -2798,6 +2798,59 @@ fn records_compressed_on_helpers_match_one_thread_in_order() {
 }
 
 #[test]
+fn world_upgrade_skips_player_recovery_copies_and_damaged_json() {
+    use super::*;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    write_dat(
+        &dir.join("level.dat"),
+        Tag::compound([("Data", Tag::compound([("DataVersion", Tag::Int(5136))]))]),
+    )
+    .unwrap();
+    let player = dir.join("players/data/a.dat");
+    write_dat(&player, Tag::compound([("DataVersion", Tag::Int(5136))])).unwrap();
+    let before = fs::read(&player).unwrap();
+    let intact = player.with_file_name("a_corrupted_1.dat");
+    let broken = player.with_file_name("a_corrupted_2.dat");
+    fs::write(&intact, &before).unwrap();
+    fs::write(&broken, &before[..5]).unwrap();
+    let json =
+        ["stats", "advancements"].map(|folder| dir.join("players").join(folder).join("a.json"));
+    for path in &json {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, br#"{"DataVersion":"#).unwrap();
+    }
+
+    upgrade_older_world(dir).unwrap();
+    assert_eq!(fs::read(intact).unwrap(), before);
+    assert_eq!(fs::read(broken).unwrap(), before[..5]);
+    for path in json {
+        assert_eq!(fs::read(path).unwrap(), br#"{"DataVersion":"#);
+    }
+    assert_eq!(
+        read_dat(&player).unwrap().get("DataVersion"),
+        Some(&Tag::Int(WORLD_DATA_VERSION))
+    );
+    assert!(!needs_world_upgrade(dir));
+}
+
+#[test]
+fn world_upgrade_refuses_a_truncated_level_before_touching_player_data() {
+    use super::*;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let level = dir.join("level.dat");
+    let player = dir.join("players/data/a.dat");
+    write_dat(&player, Tag::compound([("DataVersion", Tag::Int(5136))])).unwrap();
+    let before = fs::read(&player).unwrap();
+    fs::write(&level, &before[..5]).unwrap();
+    let error = upgrade_older_world(dir).unwrap_err();
+    assert!(error.to_string().contains("level.dat"), "{error}");
+    assert_eq!(fs::read(level).unwrap(), before[..5]);
+    assert_eq!(fs::read(player).unwrap(), before);
+}
+
+#[test]
 fn older_worlds_are_upgraded_on_opening() {
     let dir = std::env::temp_dir().join(format!("horizon-dv-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

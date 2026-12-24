@@ -319,8 +319,20 @@ fn module(list: &[Item], file: &str, parts: &mut Vec<Part>) {
             Item::Impl(block) if implements_wire(block) => coded(block),
             _ => vec![file.to_owned()],
         };
-        parts.push(Part::new(names, item));
+        parts.push(match item {
+            Item::Const(value) if file == "mod" && value.ident == "REVISION" => {
+                Part::new(names, &Item::Const(any_revision(value.clone())))
+            }
+            _ => Part::new(names, item),
+        });
     }
+}
+
+/// The wire form's revision with the number it had when the core hash last changed. The game finds
+/// each mod's own revision, so a new one refuses no mod.
+fn any_revision(mut revision: syn::ItemConst) -> syn::ItemConst {
+    *revision.expr = syn::parse_quote!(4);
+    revision
 }
 
 /// Match the same attribute syntax as the Wire derive. Comments, examples and

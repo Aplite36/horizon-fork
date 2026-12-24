@@ -417,14 +417,16 @@ impl Game<'_> {
     /// under the use's sequence until the server acknowledges it (a use the
     /// server refused goes back). Only the blocks a hand opens or flips: a
     /// wooden or copper door, trapdoor or fence gate, a lever or a button;
-    /// whatever else the use changes waits for the server. The one more
-    /// vanilla client branch: `BeehiveBlock.useItemOn`'s glass-bottle harvest
-    /// (not server-gated, unlike the shears branch, which predicts nothing)
-    /// resets the honey level and plays its fill here, so a beehive or bee
-    /// nest change the dry level produced is this client's to apply. This
-    /// stays out of `hand_operated`: on the host that set also decides a
-    /// guest's sounds are actor-excluded, and a guest's shears harvest is
-    /// the server's sound to everyone, actor included.
+    /// whatever else the use changes waits for the server. A button or a
+    /// comparator that changes more, a wire beside it, is still kept itself:
+    /// its sound plays here, and a click held down must not play it again.
+    /// The one more vanilla client branch: `BeehiveBlock.useItemOn`'s
+    /// glass-bottle harvest (not server-gated, unlike the shears branch, which
+    /// predicts nothing) resets the honey level and plays its fill here, so a
+    /// beehive or bee nest change the dry level produced is this client's to
+    /// apply. This stays out of `use_sound_is_the_users`, which the host asks
+    /// too: a guest's shears harvest is the server's sound to everyone, actor
+    /// included.
     pub(super) fn predict_use_body(
         &mut self,
         (changes, sounds): (&DryChanges, &Vec<DrySound>),
@@ -432,24 +434,36 @@ impl Game<'_> {
     ) {
         let behaviours = self.res.behaviours();
         let facts = self.res.facts();
-        let predicted = |state: BlockStateId| {
-            hand_operated(behaviours.data(state))
-                || matches!(
-                    facts.get(state).name.trim_start_matches("minecraft:"),
-                    "beehive" | "bee_nest"
-                )
+        // A use changes the clicked block first.
+        let Some(&(clicked, used)) = changes.first() else {
+            return;
         };
-        if changes.is_empty()
-            || !changes
-                .iter()
-                .all(|(p, s)| predicted(*s) && predicted(self.world.block(p.x, p.y, p.z)))
+        let hive = |state: BlockStateId| {
+            matches!(
+                facts.get(state).name.trim_start_matches("minecraft:"),
+                "beehive" | "bee_nest"
+            )
+        };
+        let predicted = |state: BlockStateId| hand_operated(behaviours.data(state)) || hive(state);
+        let users_sound = horizon_world::level::flip::use_sound_is_the_users(behaviours.data(used));
+        let hive = hive(used);
+        if changes
+            .iter()
+            .all(|(p, s)| predicted(*s) && predicted(self.world.block(p.x, p.y, p.z)))
         {
+            self.predict_blocks(changes, seq);
+        } else if users_sound {
+            self.predict_blocks(&vec![(clicked, used)], seq);
+        } else {
             return;
         }
-        self.predict_blocks(changes, seq);
+        if !users_sound && !hive {
+            return;
+        }
         // `level.playSound(player, ...)`: the clicker hears it from its own use; the
-        // server sends it to the others only.
-        for (pos, sound, volume, pitch) in sounds {
+        // server sends it to the others only. What the use set off around the block is
+        // the server's sound to everyone.
+        for (pos, sound, volume, pitch) in sounds.iter().filter(|sound| sound.0 == clicked) {
             let at = [
                 f64::from(pos.x) + 0.5,
                 f64::from(pos.y) + 0.5,

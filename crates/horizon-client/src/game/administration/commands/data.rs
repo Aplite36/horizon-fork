@@ -239,6 +239,26 @@ impl Game<'_> {
         self.put_landed_projectile_passengers(&mut tag, t.id);
         tag
     }
+    /// `Entity.saveWithoutId` of the rocket `r`, its riders under `Passengers`;
+    /// `r` is out of the list while it bursts.
+    pub(in crate::game) fn rocket_nbt(&mut self, r: &horizon_gameplay::fireworks::Rocket) -> Tag {
+        let player_uuid = self.saved_player_uuid();
+        let uuid = self.uuid_for(r.id);
+        let mut tag = self.rocket_body_nbt(r, uuid, player_uuid);
+        self.put_landed_projectile_passengers(&mut tag, r.id);
+        tag
+    }
+    /// [`Self::rocket_nbt`] without the riders.
+    fn rocket_body_nbt(
+        &self,
+        r: &horizon_gameplay::fireworks::Rocket,
+        uuid: [i32; 4],
+        player_uuid: Option<[i32; 4]>,
+    ) -> Tag {
+        let mut tag = r.to_nbt(uuid, player_uuid, self.persist.raw.get(&r.id));
+        self.save_portal_cooldown(r.id, &mut tag);
+        tag
+    }
     /// [`Self::trident_nbt`] without the riders.
     fn trident_body_nbt(
         &self,
@@ -411,9 +431,7 @@ impl Game<'_> {
             Target::Rocket(id) => {
                 let uuid = self.uuid_for(id);
                 let r = self.rockets.iter().find(|r| r.id == id)?;
-                let mut tag = r.to_nbt(uuid, player_uuid, self.persist.raw.get(&id));
-                self.save_portal_cooldown(id, &mut tag);
-                tag
+                self.rocket_body_nbt(r, uuid, player_uuid)
             }
             Target::Cloud(id) => {
                 let uuid = self.uuid_for(id);
@@ -725,6 +743,9 @@ impl Game<'_> {
                 let slot = &self.others[i];
                 let mut new = Self::other_from_nbt(&mut tag, id, &slot.kind).ok_or_else(stale)?;
                 new.join = slot.join;
+                if new.eye.is_some() {
+                    self.clean_saved_stack(&mut tag, "Item");
+                }
                 let is_display = matches!(
                     slot.kind.as_str(),
                     "minecraft:block_display" | "minecraft:item_display" | "minecraft:text_display"
@@ -973,6 +994,7 @@ impl Game<'_> {
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
             Target::Trident(id) => {
+                self.clean_saved_stack(&mut tag, "item");
                 let loaded = entity_nbt::trident_from_nbt(&tag).ok_or_else(stale)?;
                 let uuid = self.uuid_for(id);
                 let trident = self
@@ -985,6 +1007,7 @@ impl Game<'_> {
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
             Target::Rocket(id) => {
+                self.clean_saved_stack(&mut tag, "FireworksItem");
                 let player = self.saved_player_uuid();
                 let loaded =
                     entity_nbt::firework_rocket_from_nbt(&tag, player).ok_or_else(stale)?;
@@ -1150,6 +1173,7 @@ impl Game<'_> {
                         }
                     });
                 } else {
+                    self.clean_saved_stack(&mut tag, "Item");
                     self.creatures.projectiles.update(index, |p| {
                         if let Some(pos) = entity_nbt::position(&tag) {
                             p.position = pos;

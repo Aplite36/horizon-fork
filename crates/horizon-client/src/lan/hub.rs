@@ -480,8 +480,12 @@ pub struct Hub {
     failed_logout_saves: crate::fast_hash::FxHashSet<u128>,
     /// A native mod listens to `player_move`: a changed report waits for the game ([`pending_move`]).
     pub moves_listened: bool,
-    /// A native mod listens to `serverbound_packet`: each packet waits for the game ([`heard_packet`]).
+    /// A native mod listens to `serverbound_packet`, or to every packet of
+    /// `serverbound_packet_body`: each packet waits for the game ([`heard_packet`]).
     pub packets_listened: bool,
+    /// Protocol ids of play packets selected by a filtered native `serverbound_packet_body`
+    /// listener: held for the mods when `packets_listened` is false.
+    pub body_packet_ids: Vec<i32>,
     /// The packet the game is ruling on, and the guest whose next packet it passed.
     heard: Option<HeardPacket>,
     heard_pass: Option<u32>,
@@ -552,6 +556,8 @@ pub struct Hub {
     pub solids: super::solids::Solids,
     /// Where the shulker boxes' lids have been lately.
     pub lids: super::lids::Lids,
+    /// Where geysers have been blowing lately.
+    pub geysers: super::geysers::Geysers,
     /// The anticheat, when `server.toml` turns it on (dedicated servers).
     pub anticheat: Option<Box<super::anticheat::Anticheat>>,
     /// The item ledger's host, one for the whole server: the server's hub and every resident
@@ -1406,6 +1412,7 @@ impl Hub {
             entity_colliders: Vec::new(),
             solids: Default::default(),
             lids: Default::default(),
+            geysers: Default::default(),
             anticheat: None,
             provenance: None,
             abandoned: None,
@@ -1475,6 +1482,7 @@ impl Hub {
             failed_logout_saves: Default::default(),
             moves_listened: false,
             packets_listened: false,
+            body_packet_ids: Vec::new(),
             heard: None,
             heard_pass: None,
             move_packets_listened: false,
@@ -1683,6 +1691,7 @@ impl Hub {
                 health: g.health,
                 game_mode: g.game_mode,
                 won_game: g.won_game,
+                seen_credits: g.seen_credits,
             }),
         });
     }
@@ -2091,15 +2100,29 @@ impl Hub {
     /// `DedicatedServer.sendLowDiskSpaceWarning`: the players with
     /// `PermissionLevel.ADMINS` (3) or more get `ClientboundLowDiskSpaceWarningPacket`.
     pub fn send_low_disk_space_warning(&self) {
-        let body =
-            super::Body::shared(C::LowDiskSpaceWarning(horizon_protocol::packets::Empty).encode());
-        for g in self
-            .guests
+        self.send_to_players(
+            &C::LowDiskSpaceWarning(horizon_protocol::packets::Empty),
+            |_, _, permission| permission >= 3,
+        );
+    }
+    /// Sends `packet` to the placed players of the whole server that `hears` picks by connection, UUID and
+    /// permission level: this hub's own and those of the other hubs (a region holds them), as
+    /// `PlayerList.getPlayers()` is every player.
+    pub(super) fn send_to_players(&self, packet: &C, hears: impl Fn(u32, u128, u8) -> bool) {
+        let mut body = None;
+        let mut send = |sender: &super::PlayerSender| {
+            let body = body.get_or_insert_with(|| super::Body::shared(packet.encode()));
+            sender.send_many([body.clone()]);
+        };
+        self.guests
             .iter()
-            .filter(|g| g.placed && g.participates_online() && g.permission >= 3)
-        {
-            g.sender.send_many([body.clone()]);
-        }
+            .filter(|g| g.placed && g.participates_online())
+            .filter(|g| hears(g.conn, g.uuid, g.permission))
+            .for_each(|g| send(&g.sender));
+        self.roster_others_list()
+            .iter()
+            .filter(|e| hears(e.conn, e.uuid, e.permission))
+            .for_each(|e| send(&e.sender));
     }
     pub fn broadcast_except(&self, conn: u32, packet: &C) {
         let mut body = None;
@@ -2395,6 +2418,7 @@ impl Hub {
             &C::Transfer(horizon_protocol::packets::configuration::Transfer {
                 host: host.to_owned(),
                 port,
+                properties: Vec::new(),
             }),
         );
     }
@@ -3866,6 +3890,7 @@ impl Hub {
                         health: g.health,
                         game_mode: g.game_mode,
                         won_game: g.won_game,
+                        seen_credits: g.seen_credits,
                     },
                 )
             })
@@ -3900,6 +3925,12 @@ impl Hub {
             .iter()
             .filter(|g| g.participates_online())
             .map(|g| (g.uuid, g.latency.load(Ordering::Relaxed)))
+            // And of the players a region holds: no region's hub ends a server tick.
+            .chain(
+                self.roster_others_list()
+                    .iter()
+                    .map(|e| (e.uuid, e.latency.load(Ordering::Relaxed))),
+            )
             .collect();
         if !latencies.is_empty() {
             let entries = latencies
@@ -5445,6 +5476,7 @@ impl Hub {
         self.entities.clear();
         self.solids.clear();
         self.lids.clear();
+        self.geysers.clear();
     }
 
     pub(in crate::lan) fn track_entities(&mut self, ctx: &mut TickCtx) {

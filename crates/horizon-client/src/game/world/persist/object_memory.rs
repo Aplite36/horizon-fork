@@ -209,11 +209,12 @@ impl Game<'_> {
 
     pub(in crate::game) fn load_fireball_transferred(
         &mut self,
-        tag: Tag,
+        mut tag: Tag,
         uuid: Option<[i32; 4]>,
         player_uuid: Option<[i32; 4]>,
         transferred: Option<crate::game::entity_initialization::TransferredEntityState>,
     ) {
+        self.clean_saved_stack(&mut tag, "Item");
         if let Some(mut p) = entity_nbt::fireball_from_nbt(&tag, player_uuid) {
             self.claim_owner(&mut p);
             // A projectile that came through a portal keeps its cooldown.
@@ -233,11 +234,12 @@ impl Game<'_> {
 
     pub(in crate::game) fn load_throwable_transferred(
         &mut self,
-        tag: Tag,
+        mut tag: Tag,
         uuid: Option<[i32; 4]>,
         player_uuid: Option<[i32; 4]>,
         transferred: Option<crate::game::entity_initialization::TransferredEntityState>,
     ) {
+        self.clean_saved_stack(&mut tag, "Item");
         if let Some(mut p) = entity_nbt::throwable_from_nbt(&tag, player_uuid) {
             self.claim_owner(&mut p);
             // A projectile that came through a portal keeps its cooldown.
@@ -277,7 +279,7 @@ impl Game<'_> {
             }
             self.remember_uuid(self.next_entity, uuid, &tag);
             let uuid = self.uuid_for(self.next_entity);
-            self.falling.push(FallingBlock {
+            self.falling.push(Box::new(FallingBlock {
                 attachment_lifetime: Default::default(),
                 // Entity.load: the saved Rotation, as the save writes it back.
                 rotation: entity_nbt::loaded_rotation(&tag),
@@ -308,16 +310,17 @@ impl Game<'_> {
                 ),
                 saved: Some(Box::new((uuid, tag.clone()))),
                 size_answer: None,
-            });
+            }));
         }
     }
 
     pub(in crate::game) fn load_trident_transferred(
         &mut self,
-        tag: Tag,
+        mut tag: Tag,
         uuid: Option<[i32; 4]>,
         transferred: Option<crate::game::entity_initialization::TransferredEntityState>,
     ) {
+        self.clean_saved_stack(&mut tag, "item");
         if let Some(n) = entity_nbt::trident_from_nbt(&tag) {
             let mut t =
                 crate::game::trident::ThrownTrident::from_nbt(n, &tag, self.pack.assets.registry);
@@ -335,11 +338,12 @@ impl Game<'_> {
 
     pub(in crate::game) fn load_rocket_transferred(
         &mut self,
-        tag: Tag,
+        mut tag: Tag,
         uuid: Option<[i32; 4]>,
         player_uuid: Option<[i32; 4]>,
         transferred: Option<crate::game::entity_initialization::TransferredEntityState>,
     ) {
+        self.clean_saved_stack(&mut tag, "FireworksItem");
         if let Some(r) = entity_nbt::firework_rocket_from_nbt(&tag, player_uuid) {
             let id = self.take_entity_id();
             let mut rocket = crate::game::fireworks::Rocket::from_nbt(r);
@@ -1210,5 +1214,47 @@ mod provenance_tests {
                 if active { id.raw() } else { 0 }
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod saved_stack_tests {
+    use crate::game::native_entity_refs::tests::with_game;
+
+    /// `ItemStack.CODEC` drops a component equal to the item's prototype. Vanilla
+    /// 26.4.1 `/data get entity` after a `/summon` with `max_stack_size` 64 on a
+    /// stone answers `{components: {"minecraft:custom_data": {keep: 881}}, count: 1,
+    /// id: "minecraft:stone"}` for each of these.
+    #[test]
+    #[ignore = "daily"]
+    fn a_loaded_projectile_drops_the_components_its_items_prototype_has() {
+        with_game(|game| {
+            for (kind, key) in [
+                ("snowball", "Item"),
+                ("ender_pearl", "Item"),
+                ("splash_potion", "Item"),
+                ("fireball", "Item"),
+                ("small_fireball", "Item"),
+                ("eye_of_ender", "Item"),
+                ("trident", "item"),
+                ("firework_rocket", "FireworksItem"),
+            ] {
+                let snbt = format!(
+                    r#"{{id:"minecraft:{kind}",Pos:[0.5d,64d,0.5d],{key}:{{id:"minecraft:stone",count:1,components:{{"minecraft:max_stack_size":64,"minecraft:custom_data":{{keep:881}}}}}}}}"#
+                );
+                let tag = horizon_core::nbt::parse_snbt(&snbt).unwrap().0;
+                let target = game.spawn_entity_from_nbt(tag).expect(kind);
+                let saved = game.command_target_nbt(target).unwrap();
+                let expected =
+                    horizon_core::nbt::parse_snbt(r#"{"minecraft:custom_data":{keep:881}}"#)
+                        .unwrap()
+                        .0;
+                assert_eq!(
+                    saved.get(key).and_then(|item| item.get("components")),
+                    Some(&expected),
+                    "{kind}"
+                );
+            }
+        });
     }
 }

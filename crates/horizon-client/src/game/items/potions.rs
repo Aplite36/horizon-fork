@@ -348,7 +348,7 @@ pub(super) struct PotionCloud {
     /// `AreaEffectCloud.owner`'s stored UUID (`EntityReference`): the live
     /// `owner`/`guest` it resolves to at load, and again at each dose while
     /// unresolved (the owner may load after the cloud).
-    owner_uuid: Option<[i32; 4]>,
+    pub(super) owner_uuid: Option<[i32; 4]>,
     /// `PotionContents.customColor` is present, even at the base colour:
     /// present is not equal to absent, so the save gate writes it.
     has_custom_color: bool,
@@ -921,6 +921,13 @@ impl PotionState {
     }
 }
 
+/// The drinks whose own effects `Game::drink` gives.
+pub(super) fn is_drink(stack: &ItemStack) -> bool {
+    matches!(
+        &*stack.item,
+        "minecraft:potion" | "minecraft:ominous_bottle"
+    )
+}
 /// The entity type of a thrown potion or bottle.
 fn thrown_kind(kind: &str) -> &'static str {
     match kind {
@@ -962,9 +969,11 @@ impl Game<'_> {
     /// Right-click with a potion, splash/lingering potion or glass bottle.
     pub(super) fn use_potion_item(&mut self, stack: &ItemStack) -> horizon_client::Result<bool> {
         match &*stack.item {
+            // `Item.use`, as for any consumable: nothing without the component, and a
+            // stack with a `food` of its own only for a player who can eat it.
             "minecraft:potion" | "minecraft:ominous_bottle" => {
-                self.start_using_item();
-                Ok(true)
+                let info = self.items().get(&stack.item).cloned();
+                Ok(info.is_some_and(|info| self.start_eating(&info)))
             }
             "minecraft:splash_potion"
             | "minecraft:lingering_potion"
@@ -1169,8 +1178,7 @@ impl Game<'_> {
     }
     /// Drinking a potion while right-click is held; true when handled.
     pub(super) fn tick_drinking(&mut self, slot: usize, ticks: u32, stack: &ItemStack) -> bool {
-        let ominous = &*stack.item == "minecraft:ominous_bottle";
-        if &*stack.item != "minecraft:potion" && !ominous {
+        if !is_drink(stack) {
             return false;
         }
         // the duration the use started with (32, as a mod's Start or Tick left it).
@@ -1201,21 +1209,25 @@ impl Game<'_> {
     /// `PotionItem.finishUsingItem` (and `OminousBottleItem`'s) of `stack` in
     /// `slot`, the use complete: false for anything else.
     pub(super) fn finish_drinking(&mut self, slot: usize, stack: &ItemStack) -> bool {
-        let ominous = &*stack.item == "minecraft:ominous_bottle";
-        if &*stack.item != "minecraft:potion" && !ominous {
+        if !is_drink(stack) {
             return false;
         }
-        let eye = self.eye_position().unwrap_or_default();
         self.using = None;
         self.send_use_item_complete();
+        self.drink(slot, stack);
+        true
+    }
+    /// `Consumable.onConsume` of the potion or ominous bottle `stack` in `slot`.
+    pub(super) fn drink(&mut self, slot: usize, stack: &ItemStack) {
+        let eye = self.eye_position().unwrap_or_default();
         // Consumable.onConsume: the used statistic and the consume_item
         // trigger, with the stack as drunk (before it shrinks).
         self.award_stat("used", &stack.item, 1);
         self.trigger_item("minecraft:consume_item", stack);
         self.post_entity_event("minecraft:drink", horizon_client::mobs::Who::Player);
-        if ominous {
+        if &*stack.item == "minecraft:ominous_bottle" {
             self.drink_ominous_bottle(slot, stack);
-            return true;
+            return;
         }
         // PotionContents.onConsume: the potion's and the custom effects, at the
         // stack's POTION_DURATION_SCALE, each with its own flags.
@@ -1243,7 +1255,6 @@ impl Game<'_> {
                 self.spawn_item(rest, eye, [0.0, 0.1, 0.0], 40);
             }
         }
-        true
     }
     /// `Arrow.doPostHurtEffects` and `SpectralArrow.doPostHurtEffects`: the
     /// arrow's item gives its target Glowing (spectral) or its potion contents

@@ -73,6 +73,10 @@ if scenario.get('unrelated_same_basename'):
 if scenario.get('missing_reference'):
     manifest['render_files_sha256']['absent.txt'] = ZERO_SHA
 (out / 'horizon-resources.json').write_text(json.dumps(manifest))
+if extra := scenario.get('unmanifested_report', {}).get(label):
+    report = cwd / '.local' / 'minecraft' / '26.3' / 'datagen' / 'reports' / 'blocks.json'
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_bytes(bytes.fromhex(extra[4:]))
 if n >= 2 and label in scenario.get('export', []):
     print('Exporting fixture again')
 '''
@@ -236,6 +240,20 @@ class ComparePrepareContractTests(unittest.TestCase):
                 self.assertEqual(report['rerun_resource_changes'], {'python-2': [], 'rust': []})
                 self.assertEqual(json.loads((work / 'report.json').read_text()), report)
                 self.assertIn('FAILED CONDITIONS: port differences, manifest differences', proc.stdout)
+
+    def test_report_present_in_both_references_is_required_even_if_its_bytes_vary(self):
+        path = 'minecraft/26.3/datagen/reports/blocks.json'
+        for both_python_runs in (True, False):
+            with self.subTest(both_python_runs=both_python_runs):
+                reference_outputs = {'python-in-python-1': h(NOISE_A)}
+                if both_python_runs:
+                    reference_outputs['python-in-python-2'] = h(NOISE_B)
+                proc, report, _ = self.run_tool(
+                    scenario(unmanifested_report=reference_outputs), f'presence-{both_python_runs}',
+                )
+                self.assertEqual(proc.returncode, int(both_python_runs), proc.stderr + proc.stdout)
+                self.assertEqual(report['port_differences'], [path] if both_python_runs else [])
+                self.assertEqual(report['exporter_noise'], [] if both_python_runs else [path])
 
 
 if __name__ == '__main__':

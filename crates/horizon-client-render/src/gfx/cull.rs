@@ -74,6 +74,18 @@ const RETEST: u32 = 8;
 /// more than they save. Else one frame in `PROBE` tests every section.
 const MIN_SHARE: f32 = 0.1;
 const PROBE: u32 = 64;
+/// Nor does it run while the last result hid fewer indices than this, whatever their
+/// share: the pyramid and the test cost the same GPU time in an almost empty view
+/// (about 0.06 ms at 1080p on an RTX 4060) and there have nothing worth saving.
+const MIN_HIDDEN_INDICES: u64 = 100_000;
+/// The hidden share the gate goes by: none of a result that hid too little to pay.
+fn worth(share: f32, total: u64) -> f32 {
+    if (f64::from(share) * total as f64) < MIN_HIDDEN_INDICES as f64 {
+        0.0
+    } else {
+        share
+    }
+}
 /// The gate, for frame `stamp`, with `share` the newest result's hidden share:
 /// whether the frame culls, and whether it probes (tests every section). GPU
 /// culling's frames take it too.
@@ -1096,6 +1108,8 @@ pub struct Cull {
     /// Of the boxes the last test read back drew, how many it did not see
     /// and how many it drew, and the share of solid indices hidden.
     pub hidden: ([usize; 2], f32),
+    /// `hidden`'s share as the gate takes it (`worth`).
+    gated: f32,
     /// Cull every frame, whatever the hidden share (A/B checks).
     pub always: bool,
     /// Frames with fewer sections in view than this do not cull.
@@ -1588,6 +1602,7 @@ impl Cull {
             seen_tiles: Vec::new(),
             stamp: 0,
             hidden: ([0; 2], 1.0),
+            gated: 1.0,
             always: false,
             min_sections: 0,
         };
@@ -1619,6 +1634,7 @@ impl Cull {
                     &mut self.seen,
                     &mut self.seen_tiles,
                 );
+                self.gated = worth(self.hidden.1, r.total);
             }
             r.buffer.unmap();
             r.state.store(FREE, Ordering::Release);
@@ -1630,7 +1646,7 @@ impl Cull {
         self.total = 0;
         let (culls, probe) = match self.always || always {
             true => (true, false),
-            false => gate(self.hidden.1, self.stamp),
+            false => gate(self.gated, self.stamp),
         };
         self.probe = probe;
         culls
@@ -1830,6 +1846,7 @@ impl Cull {
         self.seen_tiles.clear();
         self.seen_tiles.shrink_to_fit();
         self.hidden = ([0; 2], 1.0);
+        self.gated = 1.0;
     }
 
     /// Before the world pass (`Compute` and `InShader`): the binding of the depth
@@ -2972,6 +2989,13 @@ struct Rect {
             (seen_tiles.capacity(), seen_tiles.as_ptr()),
             (tile_cap, tile_ptr)
         );
+    }
+
+    /// A result that hid few quads doesn't pay for the next test, however large its share.
+    #[test]
+    fn a_small_hidden_count_leaves_the_gate_probing() {
+        assert_eq!(gate(worth(0.9, 60_000), 3), (false, true));
+        assert_eq!(gate(worth(0.9, 6_000_000), 3), (true, false));
     }
 
     #[test]

@@ -226,10 +226,11 @@ fn narrow_with(
     // A material's words in the palette, the indices of its records between them, and a
     // grey entry's words.
     let (stride, step, gray_words) = if sourced { (6, 2, 2) } else { (3, 1, 1) };
-    for (i, w) in layout[..quads].iter_mut().enumerate() {
+    for (i, w) in layout[..quads].iter().enumerate() {
         let source = sources.get(i).copied().unwrap_or_default();
-        // A face's place stands for its source's cell.
-        let pick = (is_cube(w, sourced) && (!sourced || own_face(w, source.cell)))
+        // A face's place stands for its source's cell. `layout` stays as it is until
+        // nothing can reject it, so this only asks.
+        let pick = (is_cube(w, sourced) && (!sourced || own_face(&mut { *w }, source.cell)))
             .then(|| {
                 // With sources the alpha is the grey entry's.
                 let (tint, alpha) = if sourced {
@@ -299,6 +300,10 @@ fn narrow_with(
             ]
         } else {
             let (m, g) = (pick >> 16, pick & 0xFFFF);
+            if sourced {
+                let w: &mut [u32; 6] = (&mut words[6 * i..6 * i + 6]).try_into().expect("6 words");
+                own_face(w, sources[i].cell);
+            }
             let [w3, w4, w5] = [words[6 * i + 3], words[6 * i + 4], words[6 * i + 5]];
             [
                 (w3 >> 16 & 0xFFF) | (w4 & 0xFFF) << 12 | m << 24,

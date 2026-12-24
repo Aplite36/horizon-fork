@@ -162,15 +162,24 @@ impl Loading {
             || self.ui_at.is_none_or(|at| at.elapsed() >= TITLE_FRAME_WAIT)
     }
     /// `start_game` joins the world resources before the mods hear `client_setup`, and that join
-    /// blocks the event loop. The game takes over only once their worker is done, so the title
-    /// keeps answering meanwhile (#21696). A failed worker is done as well: the join reports it.
+    /// blocks the event loop, as does the one of the textures' upload. The game takes over only
+    /// once both workers are done, so the title keeps answering meanwhile (#21696). A failed
+    /// worker is done as well: the join reports it.
     fn world_resources_done(&self) -> bool {
         match &self.loaded {
-            Some(Ok(loaded)) => loaded
-                .rest_loader
-                .as_ref()
-                .is_none_or(|loader| loader.handle.is_finished()),
+            Some(Ok(loaded)) => {
+                (loaded.rest_loader.as_ref()).is_none_or(|loader| loader.handle.is_finished())
+                    && (loaded.renderer_upload.as_ref()).is_none_or(|upload| upload.is_finished())
+            }
             _ => true,
+        }
+    }
+    /// The boot sound's volume. The sound is a Horizon extra; a fork without them boots silent.
+    pub(super) fn boot_volume(&self) -> f32 {
+        if cfg!(feature = "horizon-extras") {
+            self.settings.master_volume
+        } else {
+            0.0
         }
     }
     pub(super) fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -200,8 +209,8 @@ impl Loading {
         };
         drop(window_step);
         // The renderer takes seconds to build and winit's window sits white
-        // until the first frame presents, so keep the window pure black until
-        // the wgpu frames start the boot animation. GDI is unsafe:
+        // until the first frame presents, so a thread draws the boot animation
+        // on the CPU until the wgpu frames carry it on. GDI is unsafe:
         // horizon-threads holds it (this crate forbids unsafe code).
         #[cfg(windows)]
         let paint_target =
@@ -218,18 +227,28 @@ impl Loading {
         #[cfg(windows)]
         let window = {
             let repaint = paint.clone();
-            std::thread::spawn(move || {
+            let volume = self.boot_volume();
+            let root = self.vanilla_root.clone();
+            let device = self.settings.sound_device.clone();
+            // An `--offscreen` window is hidden: nothing to paint, and no boot sound from here.
+            let painting = move || {
+                let mut painter = horizon_client::ui_theme::BootPainter::default();
                 loop {
                     {
                         let target = repaint.lock().unwrap();
-                        let Some((hwnd, _window)) = target.as_ref() else {
+                        let Some((hwnd, window)) = target.as_ref() else {
                             break;
                         };
-                        horizon_threads::boot_paint::paint(*hwnd);
+                        let [w, h]: [u32; 2] = window.inner_size().into();
+                        let frame = painter.frame([w, h], volume, &root, &device);
+                        horizon_threads::boot_paint::paint(*hwnd, frame, w, h);
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    std::thread::sleep(std::time::Duration::from_millis(16));
                 }
-            });
+            };
+            if !offscreen {
+                std::thread::spawn(painting);
+            }
             horizon_client::gfx::RendererWindow::startup(window, &mut recreate)
         };
         #[cfg(not(windows))]
@@ -286,7 +305,11 @@ impl Loading {
             .window
             .clone()
             .ok_or("no window for graphics recovery")?;
-        // Drop the old surface and device before opening another on this window.
+        // Drop the old surface and device before opening another on this window, and the textures
+        // that went there: the handoff makes them again.
+        if let Some(Ok(loaded)) = &mut self.loaded {
+            loaded.renderer_upload = None;
+        }
         let lost = self.renderer.take().and_then(|old| old.graphics_api());
         let picked = self.settings.horizon.effective_api().with_env();
         let (preferred, fallback) = recovery_apis(self.device_recoveries, lost, picked)?;
@@ -398,8 +421,8 @@ impl Loading {
         ) {
             Ok(r) => {
                 self.renderer = Some(r);
-                // The GPU holds the atlas now: keep its copy compressed until the world
-                // renderer reads it at the handoff, as the game does after its first frame.
+                // The GPU holds the atlas now, and the world renderer takes it from there: keep
+                // this copy compressed, as the game does after its first frame.
                 if let Some(gui) = &mut self.gui {
                     gui.atlas.pack_pixels();
                 }
@@ -505,15 +528,22 @@ impl Loading {
         let gui = self.gui.take().ok_or("missing menu bundle")?;
         let window = self.window.clone().ok_or("window closed")?;
         // Keep the loader's device and swap in the real textures in one step. The loading
-        // screen draws no frame after this: its atlas texture is freed before the world
-        // renderer uploads its own, so a phone never holds both (#15608).
+        // screen draws no frame after this, so the world renderer takes its atlas texture: a
+        // phone never holds two (#15608), and the menu doesn't wait for another one (#27765).
         let mut previous = self.renderer.take();
-        if let Some(renderer) = &mut previous {
+        let atlas = previous.as_mut().and_then(|renderer| {
             renderer.release_surface();
-            if let Some(atlas) = &renderer.hud.atlas_texture {
-                atlas.destroy();
-            }
-        }
+            renderer.hud.atlas_texture.take()
+        });
+        let atlas = atlas
+            .filter(|atlas| (atlas.width(), atlas.height()) == (gui.atlas.width, gui.atlas.height));
+        let textures = match loaded.renderer_upload.take() {
+            Some(upload) => upload.join(),
+            None => loaded.renderer_cpu.take(),
+        };
+        let prepared = textures
+            .unwrap_or_else(|| prepare_renderer_textures(&loaded.pack))
+            .with_atlas(atlas);
         let renderer_at = Instant::now();
         let api = self.settings.horizon.effective_api();
         let display = previous
@@ -541,7 +571,7 @@ impl Loading {
             )
         };
         let renderer = startup::time("renderer.world", || -> Result<Renderer> {
-            match build(previous.as_ref(), loaded.renderer_cpu.take(), api) {
+            match build(previous.as_ref(), Some(prepared), api) {
                 // The loading screen's device was lost under it: start over on a new one.
                 Err(e) if previous.as_ref().is_some_and(Renderer::device_lost) => {
                     log::warn!("Horizon: rebuilding the world renderer: {e}");
@@ -570,8 +600,13 @@ impl Loading {
         let audio = if !options.execution_role.is_client() {
             Audio::silent(&loaded.pack.source)
         } else {
-            Audio::with_device(
-                &loaded.pack.source,
+            let source = &loaded.pack.source;
+            Audio::with_registry(
+                source,
+                loaded
+                    .sounds
+                    .take()
+                    .unwrap_or_else(|| horizon_client::sound_events::SoundRegistry::load(source)),
                 &self.settings.sound_device,
                 self.settings.directional_audio(),
             )

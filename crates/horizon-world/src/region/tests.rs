@@ -302,6 +302,8 @@ pub(super) mod sim {
         /// The write that stores only its first `.1` bytes and then
         /// fails, once.
         pub(crate) tear: Option<(usize, usize)>,
+        /// What other threads do while a sync waits for this drive.
+        pub(crate) meanwhile: Option<Rc<dyn Fn()>>,
     }
     impl Drive {
         pub(crate) fn new(cut: Option<(usize, u64)>, folder: PathBuf) -> Self {
@@ -389,6 +391,7 @@ pub(super) mod sim {
     }
 
     /// A handle on a [`Drive`], with its own position.
+    #[derive(Clone)]
     pub(crate) struct Handle {
         drive: Rc<RefCell<Drive>>,
         at: u64,
@@ -444,6 +447,10 @@ pub(super) mod sim {
             Ok(self.at)
         }
         pub(crate) fn sync_data(&self) -> io::Result<()> {
+            let meanwhile = self.drive.borrow().meanwhile.clone();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile();
+            }
             let mut drive = self.drive.borrow_mut();
             if let Err(e) = drive.before_op() {
                 // As Linux after a failed fsync: what was written since
@@ -565,7 +572,7 @@ fn untag_record(record: &ChunkRecord) -> Option<(usize, u32)> {
 
 #[derive(Clone, Copy)]
 enum Order {
-    /// `write`, `clear` and `sync`.
+    /// `write`, `clear` and `sync_shared`, as the game saves.
     Synced,
     /// The order before it: the header written after each chunk's sectors
     /// with no sync between, the old sectors free at once, one sync a batch.
@@ -708,7 +715,11 @@ fn power_cut_run(
             }
         }
         match order {
-            Order::Synced => region.sync().unwrap(),
+            Order::Synced => {
+                let shared = Mutex::new(region);
+                RegionFile::sync_shared(&shared).unwrap();
+                region = shared.into_inner().unwrap();
+            }
             Order::Unsynced => region.file.sync_data().unwrap(),
         }
         for &(s, v, _) in &writes {
@@ -1070,6 +1081,107 @@ fn slot_0(codec: Compression, version: u32, oversized: bool) -> ChunkRecord {
         compressed: codec.encode(&tagged(0, version, len)).unwrap(),
         timestamp: version,
     }
+}
+
+/// Chunks load and generate while the disk works on a batch: a reader gets in
+/// during both syncs and finds what the region was given. Nobody else may
+/// change the region then.
+#[test]
+fn a_shared_sync_lets_readers_in_and_writers_not() {
+    let folder = scratch_folder();
+    let (mut region, drive) = sim_region(&folder);
+    let chunk = |slot| position(ChunkPos::new(0, 0), slot);
+    let record = |slot, version| ChunkRecord {
+        compression: Compression::None,
+        compressed: tagged(slot, version, 5000),
+        timestamp: version,
+    };
+    region.write(chunk(0), &record(0, 1)).unwrap();
+    region.sync().unwrap();
+    region.write(chunk(1), &record(1, 2)).unwrap();
+    let region = Rc::new(Mutex::new(region));
+    let syncs = Rc::new(std::cell::Cell::new(0));
+    let (shared, counted) = (region.clone(), syncs.clone());
+    drive.borrow_mut().meanwhile = Some(Rc::new(move || {
+        let mut region = shared.try_lock().expect("locked while the disk works");
+        let found: Vec<_> = (0..3)
+            .map(|slot| region.read(chunk(slot)).unwrap())
+            .map(|record| record.as_ref().and_then(untag_record))
+            .collect();
+        assert_eq!(found, [Some((0, 1)), Some((1, 2)), None]);
+        assert!(region.write(chunk(2), &record(2, 3)).is_err());
+        assert!(region.clear(chunk(0), 3).is_err());
+        assert!(region.flush().is_err());
+        assert!(region.sync().is_err());
+        counted.set(counted.get() + 1);
+    }));
+    RegionFile::sync_shared(&region).unwrap();
+    drive.borrow_mut().meanwhile = None;
+    assert_eq!(syncs.get(), 2, "the chunk's sectors, then the header");
+    assert_eq!(
+        read_image_slots(&folder, drive.borrow().synced_bytes(), 3),
+        [(Some((0, 1)), 1), (Some((1, 2)), 2), (None, 0)]
+    );
+    // And it can be written again.
+    region
+        .lock()
+        .unwrap()
+        .write(chunk(2), &record(2, 3))
+        .unwrap();
+}
+
+/// The disk refuses a batch while a reader is in: until then it finds what the
+/// region was given, a chunk replaced and one cleared, and afterwards what the
+/// disk has, never a mix. The batch written again is stored.
+#[test]
+fn a_reader_during_a_failed_shared_sync_finds_the_batch_until_it_is_dropped() {
+    let folder = scratch_folder();
+    let (mut region, drive) = sim_region(&folder);
+    let chunk = |slot| position(ChunkPos::new(0, 0), slot);
+    let record = |slot, version| ChunkRecord {
+        compression: Compression::None,
+        compressed: tagged(slot, version, 5000),
+        timestamp: version,
+    };
+    let change = move |region: &mut RegionFile| {
+        region.write(chunk(0), &record(0, 2)).unwrap();
+        assert!(region.clear(chunk(1), 2).unwrap());
+    };
+    let found = move |region: &Mutex<RegionFile>| {
+        let mut region = region.try_lock().expect("locked while the disk works");
+        [0, 1].map(|slot| {
+            let record = region.read(chunk(slot)).unwrap();
+            record.as_ref().and_then(untag_record)
+        })
+    };
+    let (before, after) = ([Some((0, 1)), Some((1, 1))], [Some((0, 2)), None]);
+    region.write(chunk(0), &record(0, 1)).unwrap();
+    region.write(chunk(1), &record(1, 1)).unwrap();
+    region.sync().unwrap();
+    change(&mut region);
+    let region = Rc::new(Mutex::new(region));
+    let reads = Rc::new(std::cell::Cell::new(0));
+    let (shared, counted) = (region.clone(), reads.clone());
+    drive.borrow_mut().meanwhile = Some(Rc::new(move || {
+        assert_eq!(found(&shared), after);
+        counted.set(counted.get() + 1);
+    }));
+
+    // The sync's first operation: the sectors' sync.
+    let ops = drive.borrow().ops;
+    drive.borrow_mut().fail = Some(ops);
+    assert!(RegionFile::sync_shared(&region).is_err());
+    assert_eq!(reads.get(), 1);
+    assert_eq!(found(&region), before);
+
+    change(&mut region.lock().unwrap());
+    RegionFile::sync_shared(&region).unwrap();
+    drive.borrow_mut().meanwhile = None;
+    assert_eq!(found(&region), after);
+    assert_eq!(
+        read_image_slots(&folder, drive.borrow().synced_bytes(), 2),
+        [(Some((0, 2)), 2), (None, 2)]
+    );
 }
 
 /// A sync whose header reached the file but whose own sync failed: the

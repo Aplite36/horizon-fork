@@ -94,6 +94,20 @@ def needs_windows_wasm_cache(paths):
                for path in paths)
 
 
+ANDROID_CHECK = {".github/workflows/android-arm64.yml", ".github/workflows/ci.yml",
+                 "tools/ci/rust_changes.py", "tools/ci/rust-version"}
+ANDROID_CHECK_PREFIXES = ("crates/horizon-threads/", "crates/horizon-system/", "crates/horizon-client-input/",
+                          "crates/horizon-client-render/", "crates/horizon-client/", "crates/horizon-client-lib/",
+                          ".cargo/", "third_party/")
+
+
+def needs_android(paths):
+    # Focus pull requests on the checked crates and build configuration. Main checks the full selection.
+    return any(path in ROOT_RUST or path in ANDROID_CHECK
+               or path.startswith(ANDROID_CHECK_PREFIXES) and needs_rust_alone([path])
+               for path in with_embedders(paths))
+
+
 # Stands for "everything changed" when no diff can be computed: a root manifest every check and shard selector
 # treats as touching all of them.
 UNKNOWN_CHANGE = "Cargo.lock"
@@ -268,3 +282,4 @@ if __name__ == "__main__":
                                     declared_internals(args.base, args.head))
             print(f"mod_api={str(mod_api).lower()}")
             print(f"windows_wasm_cache={str(needs_windows_wasm_cache(paths)).lower()}")
+            print(f"android={str(needs_android(paths)).lower()}")

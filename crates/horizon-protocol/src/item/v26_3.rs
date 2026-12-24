@@ -101,14 +101,7 @@ pub(super) fn write(kind: i32, bytes: &[u8]) -> Option<Result<Vec<u8>>> {
 fn consumable(r: &mut Reader, w: &mut Writer, up: bool) -> Result<()> {
     w.f32(r.f32()?);
     w.varint(r.varint()?);
-    if up {
-        w.bool(true);
-        sound(r, w)?;
-    } else if r.bool()? {
-        sound(r, w)?;
-    } else {
-        direct_sound(w, "minecraft:entity.generic.eat");
-    }
+    required_on_26_3_sound(r, w, up)?;
     w.bool(r.bool()?);
     let n = r.count(r.remaining())?;
     w.varint(n as i32);
@@ -120,14 +113,7 @@ fn consumable(r: &mut Reader, w: &mut Writer, up: bool) -> Result<()> {
 
 fn equippable(r: &mut Reader, w: &mut Writer, up: bool) -> Result<()> {
     w.varint(r.varint()?);
-    if up {
-        w.bool(true);
-        sound(r, w)?;
-    } else if r.bool()? {
-        sound(r, w)?;
-    } else {
-        direct_sound(w, "minecraft:item.armor.equip_generic");
-    }
+    required_on_26_3_sound(r, w, up)?;
     optional_ident(r, w)?;
     optional_ident(r, w)?;
     if r.bool()? {
@@ -139,14 +125,7 @@ fn equippable(r: &mut Reader, w: &mut Writer, up: bool) -> Result<()> {
     for _ in 0..5 {
         w.bool(r.bool()?);
     }
-    if up {
-        w.bool(true);
-        sound(r, w)?;
-    } else if r.bool()? {
-        sound(r, w)?;
-    } else {
-        direct_sound(w, "minecraft:item.shears.snip");
-    }
+    required_on_26_3_sound(r, w, up)?;
     Ok(())
 }
 
@@ -528,6 +507,30 @@ fn direct_sound(w: &mut Writer, id: &str) {
     w.bool(false);
 }
 
+/// A sound 26.4 made optional and 26.3 requires. No sound goes down as vanilla's silent event, and
+/// that event sent back up (a creative client returning the item) is no sound again.
+fn required_on_26_3_sound(r: &mut Reader, w: &mut Writer, up: bool) -> Result<()> {
+    const SILENT: &str = "minecraft:intentionally_empty";
+    if !up {
+        return if r.bool()? {
+            sound(r, w)
+        } else {
+            direct_sound(w, SILENT);
+            Ok(())
+        };
+    }
+    let (mut read, mut silent) = (Writer::new(), Writer::new());
+    sound(r, &mut read)?;
+    direct_sound(&mut silent, SILENT);
+    if read.data == silent.data {
+        w.bool(false);
+    } else {
+        w.bool(true);
+        w.bytes(&read.data);
+    }
+    Ok(())
+}
+
 fn sound(r: &mut Reader, w: &mut Writer) -> Result<()> {
     match r.varint()? {
         0 => {
@@ -703,6 +706,31 @@ mod tests {
             }
             assert_eq!(w.data, old);
         }
+    }
+
+    #[test]
+    fn a_silent_item_is_silent_on_26_3_and_stays_silent_when_it_comes_back() {
+        // 1.6 seconds, eating, no sound, particles, no effects.
+        let pinned = bytes("3fcccccd01000100");
+        let mut w = Writer::new();
+        {
+            let _down = ids::renumbering(ServerVersion::V26_3.ids().unwrap(), ids::Way::Down);
+            crate::item::write_value(
+                component::CONSUMABLE,
+                &Component::Raw(pinned.clone()),
+                &mut w,
+            );
+        }
+        let mut old = Writer::new();
+        old.f32(1.6);
+        old.varint(1);
+        old.varint(0);
+        old.string("minecraft:intentionally_empty");
+        old.bool(false);
+        old.bool(true);
+        old.varint(0);
+        assert_eq!(w.data, old.data);
+        assert_eq!(normalise(component::CONSUMABLE, &old.data).1, pinned);
     }
 
     #[test]

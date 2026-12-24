@@ -78,6 +78,14 @@ jobs:
         env:
           HOSTED: "true"
         run: tools/ci/install_rust.sh pkg-config libasound2-dev libudev-dev mold
+      # rustc needs 17 to 20 GB for horizon-client's tests, all in one process; the runner has 16 and little swap.
+      - name: Swap for the compiler
+        run: |
+          sudo fallocate -l 16G /swap-daily
+          sudo chmod 600 /swap-daily
+          sudo mkswap /swap-daily
+          sudo swapon /swap-daily
+          free -h; df -h /
       # ci.yml's mold flags.
       - name: Link with mold
         run: echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C linker-features=-lld -C link-arg=-fuse-ld=mold -Zthreads=8" >> "$GITHUB_ENV"

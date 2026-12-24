@@ -76,7 +76,7 @@ Raw rows are deleted after `HORIZON_TELEMETRY_RETENTION_DAYS` (180). The daily t
 
 All are environment variables:
 
-- `PORT`
+- `HOST`, the IP address to listen on (`0.0.0.0`, every interface), and `PORT` (8080). A value that doesn't parse (`HOST=localhost`, an address with its port) stops the server at start, and the start line names the address bound
 - `HORIZON_TELEMETRY_DB`
 - `HORIZON_TELEMETRY_RETENTION_DAYS` (180)
 - `HORIZON_TELEMETRY_MIN_INSTALL_DAYS` (5)

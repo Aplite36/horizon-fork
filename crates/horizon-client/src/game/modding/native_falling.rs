@@ -78,7 +78,7 @@ impl Game<'_> {
         }
         let at = Vec3::new(pos[0], pos[1], pos[2]);
         self.next_entity += 1;
-        self.falling.push(FallingBlock {
+        self.falling.push(Box::new(FallingBlock {
             attachment_lifetime: Default::default(),
             rotation: [0.0, 0.0],
             join: Default::default(),
@@ -100,7 +100,7 @@ impl Game<'_> {
             saved: None,
             portal: Default::default(),
             size_answer: None,
-        });
+        }));
         true
     }
 }
@@ -294,7 +294,7 @@ mod tests {
                 .default_state("minecraft:sand")
                 .unwrap();
             let at = Vec3::new(0.5, 70.0, 0.5);
-            game.falling.push(FallingBlock {
+            game.falling.push(Box::new(FallingBlock {
                 on_ground: false,
                 support: Default::default(),
                 attachment_lifetime: Default::default(),
@@ -316,7 +316,7 @@ mod tests {
                 damage: Default::default(),
                 saved: None,
                 size_answer: None,
-            });
+            }));
             let id = game.falling[0].id;
             let holder = mod_api::EntityRef::new(game.native_lifecycle.epoch().unwrap(), id);
             let index = Arc::new(Mutex::new(AttachmentIndex::default()));

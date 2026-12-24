@@ -351,6 +351,22 @@ fn open_lock(
     })
 }
 
+/// Opens `name` in `directory` with `options`, which create it when it is missing. While another
+/// thread or process creates the same file, macOS answers "No such file or directory" to all but
+/// one (`openat` does, `open` with a whole path does not). The file is there by then: once more.
+pub fn open_or_create(
+    directory: &Dir,
+    name: impl AsRef<Path>,
+    options: &OpenOptions,
+) -> io::Result<cap_std::fs::File> {
+    match directory.open_with(&name, options) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            directory.open_with(&name, options)
+        }
+        opened => opened,
+    }
+}
+
 /// Resolve an authoritative absolute directory with no symlink/reparse traversal.
 pub fn open_directory(path: &Path) -> Result<Dir, Error> {
     use std::path::Component;
@@ -473,6 +489,12 @@ pub mod cleanup;
 mod filesystem;
 #[cfg(test)]
 mod tests;
+
+// A lease refuses a path that goes through a link, and macOS reaches its temporary folder through one (`/var`).
+#[cfg(test)]
+pub(crate) fn real_tempdir() -> tempfile::TempDir {
+    tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
+}
 
 // Unrelated libtest threads can fork while a close-owned claim is live. Its inherited
 // descriptor can outlive a test's local Drop, although production retains claims to exit.

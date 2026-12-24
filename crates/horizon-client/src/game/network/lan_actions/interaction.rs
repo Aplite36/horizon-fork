@@ -1263,7 +1263,7 @@ impl Game<'_> {
             consumed = used.is_some_and(|u| u.1);
             let swung = used.map(|u| u.0);
             self.lan_swing_back(conn, swung);
-            self.guest_use_sounds(conn, logged, heard);
+            self.guest_use_sounds(conn, hit.pos, logged, heard);
             // A placement that did nothing at the top or bottom of the
             // world says why. Vanilla asks twice for the top (once
             // before the swing, once in the check that also has the

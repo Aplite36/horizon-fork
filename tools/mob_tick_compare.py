@@ -10,18 +10,19 @@ import json
 import sys
 
 
-def load(path):
-    with open(path) as f:
-        report = json.load(f)
-    return report["phases"]
-
-
 def main():
     if len(sys.argv) != 3:
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    base = load(sys.argv[1])
-    branch = load(sys.argv[2])
+    phases = []
+    for path in sys.argv[1:]:
+        with open(path, encoding="utf-8") as f:
+            report = json.load(f)
+        if report.get("deterministic") is False:
+            print(f"{path}: benchmark repeats diverged", file=sys.stderr)
+            return 2
+        phases.append(report["phases"])
+    base, branch = phases
     print(f"{'phase':<28} {'base ns/tick':>14} {'branch ns/tick':>14} {'delta':>9}")
     for name in sorted(set(base) | set(branch), key=lambda n: -(branch.get(n, {}).get("median_ns_per_tick", 0.0))):
         b = base.get(name, {}).get("median_ns_per_tick")

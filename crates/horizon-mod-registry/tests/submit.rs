@@ -1590,6 +1590,35 @@ async fn a_forged_client_address_does_not_dodge_the_poll_limit() {
     assert!(statuses[120..].iter().all(|s| *s == 429), "{statuses:?}");
 }
 
+/// Whoever holds one IPv6 address usually holds its whole /64: the polls sent from all over one /64
+/// share one address's cap, so they can't use up the hour's polls everyone shares.
+#[tokio::test]
+async fn one_ipv6_network_cannot_use_up_everyones_polls() {
+    let (client, _) = setup().await;
+    let poll = |ip: String| {
+        let app = client.app.clone();
+        async move {
+            let mut request = Request::get("/api/native-builds?base=x&target=t&key=k")
+                .body(Body::empty())
+                .unwrap();
+            let peer = std::net::SocketAddr::new(ip.parse().unwrap(), 5000);
+            request
+                .extensions_mut()
+                .insert(axum::extract::ConnectInfo(peer));
+            app.oneshot(request).await.unwrap().status()
+        }
+    };
+    // A malformed base answers 400 once the limit let the request in.
+    let mut let_in = 0;
+    for n in 0..1300 {
+        if poll(format!("2001:db8:0:1::{n:x}")).await == StatusCode::BAD_REQUEST {
+            let_in += 1;
+        }
+    }
+    let someone_else = poll("198.51.100.7".into()).await;
+    assert_eq!((let_in, someone_else), (120, StatusCode::BAD_REQUEST));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_edit_of_a_malformed_id_never_reaches_github() {
     let (mut client, mock) = setup().await;

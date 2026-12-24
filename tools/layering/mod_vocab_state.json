@@ -89,6 +89,11 @@
     "category": "immutable cache",
     "reason": "Empty or set-once resolved registry lookup returned when no installed Parts inventory supplies one."
   },
+  "parts/extension.rs::warn_identity::WARNED": {
+    "type": "std::sync::Mutex<Option<HashSet<(String,String)>>>",
+    "category": "diagnostic latch",
+    "reason": "Pairs of extension trait names already warned about (a provider of another version of the trait passed over by a lookup), so each pair is logged once per process. It only gates the log line, never which provider a lookup takes."
+  },
   "parts/fluids.rs::resolved_fluids::EMPTY": {
     "type": "OnceLock<horizon_mod_runtime::registry_keys::Names>",
     "category": "immutable cache",
@@ -288,5 +293,10 @@
     "type": "std::cell::RefCell<PhaseRefusalState>",
     "category": "scoped dispatch state",
     "reason": "Latches the refusal for the active world-phase callback so its caller can report it. The guard restores the outer scope after the callback."
+  },
+  "text/death_message.rs::limit_death_message::WARNED": {
+    "type": "Mutex<Option<HashSet<&str>>>",
+    "category": "diagnostic latch",
+    "reason": "Mods already warned about an over-long death message, so each is logged once per process. It only gates the log line, never the message a player sees."
   }
 }

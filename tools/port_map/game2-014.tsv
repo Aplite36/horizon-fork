@@ -20,7 +20,7 @@ JukeboxBlock.setPlacedBy	port	crates/horizon-client/src/game/blocks/jukebox.rs::
 JukeboxBlock.useWithoutItem	port	crates/horizon-client/src/game/blocks/jukebox.rs::Game::use_jukebox	takes the disc out through eject_record when one is in
 JukeboxBlock.ownSignal	port	crates/horizon-client/src/game/blocks/jukebox.rs::jukebox_signals	15 while a song plays
 JukeboxBlock.getAnalogOutputSignal	port	crates/horizon-client/src/game/blocks/jukebox.rs::jukebox_signals	comparator output of the song
-JukeboxBlock.getTicker	port	crates/horizon-client/src/game/blocks/jukebox.rs::Game::tick_jukebox	ticks only while a song plays
+JukeboxBlock.getTicker	port	crates/horizon-client/src/game/blocks/jukebox.rs::Game::tick_jukebox	the song's tick while it plays, else the playlist container above
 LayeredCauldronBlock.isFull	inline	crates/horizon-client/src/cauldron.rs::interact	the level 3 test that gates bucket filling
 LayeredCauldronBlock.canReceiveStalactiteDrip	port	crates/horizon-world/src/level/speleothem.rs::Sim::cauldron_can_receive	the water cauldron is the rain type here
 LayeredCauldronBlock.handlePrecipitation	port	crates/horizon-world/src/level/tick.rs::Sim::precipitation_tick	rain or snow chance, cycles the level below 3

@@ -415,6 +415,18 @@ impl StructureTemplate {
     /// full collision blocks, then other blocks, then block entities, each
     /// sorted by Y, X, Z.
     pub fn from_nbt(tag: &Tag, registry: &BlockRegistry, transforms: &StateTransforms) -> Self {
+        let mut template = Self::from_nbt_without_entities(tag, registry, transforms);
+        if let Some(Tag::List(list)) = tag.get("entities") {
+            template.entities = entities_of(list);
+        }
+        template
+    }
+    /// [`from_nbt`](Self::from_nbt) with the template's entities left out.
+    pub fn from_nbt_without_entities(
+        tag: &Tag,
+        registry: &BlockRegistry,
+        transforms: &StateTransforms,
+    ) -> Self {
         let empty = Compound::new();
         let root = match tag {
             Tag::Compound(c) => c,
@@ -444,15 +456,11 @@ impl StructureTemplate {
                 palettes.push(load_palette(states, &blocks, registry, transforms));
             }
         }
-        let entities = match get(root, "entities") {
-            Some(Tag::List(list)) => entities_of(list),
-            _ => Vec::new(),
-        };
         Self {
             location: "".into(),
             size,
             palettes,
-            entities,
+            entities: Vec::new(),
         }
     }
     /// `StructureTemplate.load` without the `Tag` tree: the decompressed
