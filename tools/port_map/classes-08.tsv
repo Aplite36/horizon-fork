@@ -120,7 +120,7 @@ LootItemConditionalFunction.commonFields	skip:java		codec fields
 LootItemFunction.decorate	port	crates/horizon-world/src/loot.rs::Context::modify	function applied to a drop
 ModifyContainerContents.run	port	crates/horizon-world/src/loot.rs::Context::modify	minor: a bundle keeps its order and has no weight limit
 SequenceFunction.compose	port	crates/horizon-world/src/loot.rs::Context::run	sequence arm: a list, one function or a #tag of item modifiers
-SetAttributesFunction	port	crates/horizon-world/src/loot.rs::Context::modify	
+SetAttributesFunction.run	port	crates/horizon-world/src/loot.rs::Context::modify	
 SetAttributesFunction.ModifierBuilder.build	skip:java		builder
 SetBannerPatternFunction.run	port	crates/horizon-world/src/loot.rs::Context::run	the set_banner_pattern arm: the table's layers replace the component's list, or with append follow it; `crates/horizon-items/src/item_data.rs::StackData::set_loot_component` dresses the banner from the component
 SetBannerPatternFunction.Builder	skip:java		builder
