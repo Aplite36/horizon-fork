@@ -412,18 +412,31 @@ def main():
     tables = loot_tables()
     driver.corpus_module.groups = lambda: [('World loot item functions', ops)]
     driver.corpus_module.advancement_loot_fixtures = lambda groups: ({}, dict(tables))
+    install_pack_files(PACK_FILES)
+    sys.argv.append('--allow-gaps')
+    driver.main()
+    compare(build, recorded, unpacked)
+
+
+def unpacked(side, op, text):
+    if op['label'].endswith(': chest'):
+        assert 'Items' in text and 'LootTable' not in text, (side, 'chest not unpacked', op['label'], text)
+
+
+def install_pack_files(files):
+    """The driver writes no item modifiers or their tags."""
     install = driver.install_datapack_fixtures
 
-    def with_modifiers(world, *args, **kwargs):
-        # The driver writes no item modifiers or their tags.
+    def with_files(world, *args, **kwargs):
         install(world, *args, **kwargs)
-        for relative, value in PACK_FILES.items():
+        for relative, value in files.items():
             target = world / 'datapacks/command-selector-fixture/data/parity' / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(json.dumps(value), encoding='utf-8')
-    driver.install_datapack_fixtures = with_modifiers
-    sys.argv.append('--allow-gaps')
-    driver.main()
+    driver.install_datapack_fixtures = with_files
+
+
+def compare(build, recorded, check=lambda side, op, text: None):
     java = [json.loads(s) for s in (build / 'vanilla.jsonl').read_bytes().splitlines()]
     sides = [('Java', java)]
     if '--reference-only' not in sys.argv:
@@ -432,9 +445,7 @@ def main():
     for side, rows in sides:
         assert len(recorded) == len(rows), side
         for op, row in zip(recorded, rows):
-            if op['label'].endswith(': chest'):
-                text = json.dumps(row['messages'])
-                assert 'Items' in text and 'LootTable' not in text, (side, 'chest not unpacked', op['label'], text)
+            check(side, op, json.dumps(row['messages']))
     for op, row in zip(recorded, java):
         if 'expect_result' in op:
             assert row.get('results') == [[True, op['expect_result']]], ('Java fixture', op, row)

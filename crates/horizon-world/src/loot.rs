@@ -1384,77 +1384,9 @@ pub fn apply_copy_ops(target: &mut horizon_core::nbt::Compound, source: &Tag, op
 /// A generated stack as an `ItemStackTemplate` tag, for the container
 /// components `set_contents`/`modify_contents` carry: the modelled fields
 /// in their saved component forms, then the stack's component patch in
-/// order over them (the order the item layer applies them back).
+/// order over them ([`LootStack::patch`]).
 fn loot_stack_template(stack: &LootStack) -> Tag {
-    let mut components = horizon_core::nbt::Compound::new();
-    let put = |components: &mut horizon_core::nbt::Compound, id: &str, tag: Tag| {
-        components.insert(id.into(), tag);
-    };
-    if stack.damage != 0 {
-        put(&mut components, "minecraft:damage", Tag::Int(stack.damage));
-    }
-    if !stack.enchantments.is_empty() {
-        let levels = Tag::compound([("levels", levels_tag(&stack.enchantments))]);
-        put(&mut components, stack.enchantments_id(), levels);
-    }
-    if let Some(potion) = &stack.potion {
-        put(
-            &mut components,
-            "minecraft:potion_contents",
-            Tag::compound([("potion", Tag::String(potion.as_str().into()))]),
-        );
-    }
-    if let Some(amplifier) = stack.ominous_amplifier.filter(|a| *a > 0) {
-        put(
-            &mut components,
-            "minecraft:ominous_bottle_amplifier",
-            Tag::Int(amplifier),
-        );
-    }
-    if !stack.stew_effects.is_empty() {
-        let effects = stack
-            .stew_effects
-            .iter()
-            .map(|(id, duration)| {
-                let mut fields = vec![("id", Tag::String(id.as_str().into()))];
-                if *duration != 160 {
-                    fields.push(("duration", Tag::Int(*duration)));
-                }
-                Tag::compound(fields)
-            })
-            .collect();
-        put(
-            &mut components,
-            "minecraft:suspicious_stew_effects",
-            Tag::List(effects),
-        );
-    }
-    for (id, text) in &stack.names {
-        put(
-            &mut components,
-            id,
-            horizon_core::json_nbt::json_to_tag(text).unwrap_or(Tag::End),
-        );
-    }
-    for (id, value) in &stack.components {
-        match value {
-            Some(tag) => {
-                let removed: horizon_core::nbt::JavaString = format!("!{id}").as_str().into();
-                components.remove(&removed);
-                put(&mut components, id, tag.clone());
-            }
-            None => {
-                // A removal is a `!`-prefixed empty-compound patch entry,
-                // as the item layer reads them, so a template keeps the
-                // removal instead of merely dropping the modelled entry:
-                // a plain absence would read back as the item's default.
-                let key: horizon_core::nbt::JavaString = id.as_str().into();
-                components.remove(&key);
-                let removed: horizon_core::nbt::JavaString = format!("!{id}").as_str().into();
-                components.insert(removed, Tag::Compound(Default::default()));
-            }
-        }
-    }
+    let components = stack.patch();
     let mut fields = vec![("id", Tag::String(stack.item.as_str().into()))];
     if stack.count != 1 {
         fields.push(("count", Tag::Int(stack.count)));
@@ -1465,10 +1397,86 @@ fn loot_stack_template(stack: &LootStack) -> Tag {
     Tag::compound(fields)
 }
 
+impl LootStack {
+    /// The stack's component patch as saved: the modelled fields, then the patch over them.
+    pub fn patch(&self) -> horizon_core::nbt::Compound {
+        let mut components = horizon_core::nbt::Compound::new();
+        let put = |components: &mut horizon_core::nbt::Compound, id: &str, tag: Tag| {
+            components.insert(id.into(), tag);
+        };
+        if self.damage != 0 {
+            put(&mut components, "minecraft:damage", Tag::Int(self.damage));
+        }
+        if !self.enchantments.is_empty() {
+            let levels = Tag::compound([("levels", levels_tag(&self.enchantments))]);
+            put(&mut components, self.enchantments_id(), levels);
+        }
+        if let Some(potion) = &self.potion {
+            put(
+                &mut components,
+                "minecraft:potion_contents",
+                Tag::compound([("potion", Tag::String(potion.as_str().into()))]),
+            );
+        }
+        if let Some(amplifier) = self.ominous_amplifier.filter(|a| *a > 0) {
+            put(
+                &mut components,
+                "minecraft:ominous_bottle_amplifier",
+                Tag::Int(amplifier),
+            );
+        }
+        if !self.stew_effects.is_empty() {
+            let effects = self
+                .stew_effects
+                .iter()
+                .map(|(id, duration)| {
+                    let mut fields = vec![("id", Tag::String(id.as_str().into()))];
+                    if *duration != 160 {
+                        fields.push(("duration", Tag::Int(*duration)));
+                    }
+                    Tag::compound(fields)
+                })
+                .collect();
+            put(
+                &mut components,
+                "minecraft:suspicious_stew_effects",
+                Tag::List(effects),
+            );
+        }
+        for (id, text) in &self.names {
+            put(
+                &mut components,
+                id,
+                horizon_core::json_nbt::json_to_tag(text).unwrap_or(Tag::End),
+            );
+        }
+        for (id, value) in &self.components {
+            match value {
+                Some(tag) => {
+                    let removed: horizon_core::nbt::JavaString = format!("!{id}").as_str().into();
+                    components.remove(&removed);
+                    put(&mut components, id, tag.clone());
+                }
+                None => {
+                    // A removal is a `!`-prefixed empty-compound patch entry,
+                    // as the item layer reads them, so a template keeps the
+                    // removal instead of merely dropping the modelled entry:
+                    // a plain absence would read back as the item's default.
+                    let key: horizon_core::nbt::JavaString = id.as_str().into();
+                    components.remove(&key);
+                    let removed: horizon_core::nbt::JavaString = format!("!{id}").as_str().into();
+                    components.insert(removed, Tag::Compound(Default::default()));
+                }
+            }
+        }
+        components
+    }
+}
+
 impl LootData {
     /// A stack from its saved template, as `PatchedDataComponentMap.fromPatch` reads it:
     /// what the item's defaults make redundant is dropped.
-    fn stack_from_template(&self, tag: &Tag) -> Option<LootStack> {
+    pub fn stack_from_template(&self, tag: &Tag) -> Option<LootStack> {
         let Some(Tag::String(item)) = tag.get("id") else {
             return None;
         };
@@ -1892,7 +1900,7 @@ impl LootData {
         let mut c = Context {
             query: query::current_query(),
             data: self,
-            random: LegacyRandom::new(0),
+            random: &mut LegacyRandom::new(0),
             biome: None,
             visited: Vec::new(),
             luck: 0.0,
@@ -1991,10 +1999,11 @@ impl LootData {
         let Some(json) = self.tables.get(table) else {
             return Vec::new();
         };
+        let mut drawn = random.clone();
         let mut c = Context {
             query: query::current_query(),
             data: self,
-            random: random.clone(),
+            random: &mut drawn,
             biome: None,
             visited: Vec::new(),
             luck: params.luck,
@@ -2008,7 +2017,7 @@ impl LootData {
         let mut items = Vec::new();
         c.table_raw(table, json, &mut |c, stack| c.data.split(stack, &mut items));
         c.query.finish(Some(table));
-        *random = c.random;
+        *random = drawn;
         items
     }
     /// LootTable.getRandomItems with an empty context (a trial spawner's
@@ -2021,6 +2030,35 @@ impl LootData {
     ) -> Vec<LootStack> {
         self.roll_container_with(table, random, ContainerLootContext::default())
             .unwrap_or_default()
+    }
+    /// The function `f` on one stack, its `condition` already tested: for the items engine,
+    /// which runs its own conditions and its own `sequence`, `filtered` and `discard`.
+    pub fn run_function<R: RandomSource>(
+        &self,
+        f: &Value,
+        stack: LootStack,
+        random: &mut R,
+    ) -> LootStack {
+        let mut c = Context {
+            query: query::current_query(),
+            data: self,
+            random,
+            biome: None,
+            visited: Vec::new(),
+            luck: 0.0,
+            open_water: None,
+            entity: None,
+            enchanted_level: None,
+            origin: None,
+            enchant_level: 0,
+            thrown: false,
+        };
+        c.run(f, stack)
+    }
+    /// The item modifiers a `modifier` string names (`HolderSet`): an id, or a tag's in order.
+    pub fn named_modifiers(&self, name: &Value) -> Vec<&Value> {
+        let ids = self.holder_set("item_modifier", name);
+        ids.iter().filter_map(|id| self.modifiers.get(id)).collect()
     }
     /// `ItemStack.getMaxStackSize` of a rolled stack: its last `max_stack_size`
     /// patch, 1 when that patch removes it (`getOrDefault(MAX_STACK_SIZE, 1)`;
@@ -2204,10 +2242,10 @@ fn shuffle_and_split(result: &mut Vec<LootStack>, slots: usize, random: &mut imp
     shuffle(result, random);
 }
 
-struct Context<'a, R> {
+struct Context<'a, 'r, R> {
     query: std::rc::Rc<query::LootQuery>,
     data: &'a LootData,
-    random: R,
+    random: &'r mut R,
     biome: Option<&'a str>,
     visited: Vec<String>,
     /// LootContext.getLuck.
@@ -2237,7 +2275,7 @@ struct Context<'a, R> {
     /// throwing draw itself).
     thrown: bool,
 }
-type Sink<'s, R> = dyn FnMut(&mut Context<'_, R>, LootStack) + 's;
+type Sink<'s, R> = dyn FnMut(&mut Context<'_, '_, R>, LootStack) + 's;
 
 /// `LocationCheck.test` / `LocationPredicate.matches` against a captured
 /// [`LootPlace`]: the predicate at `ORIGIN + offset`. A field whose data the
@@ -2495,7 +2533,7 @@ pub fn block_predicate_matches(
         .is_some_and(|p| !p.is_empty())
 }
 
-impl<R: RandomSource> Context<'_, R> {
+impl<R: RandomSource> Context<'_, '_, R> {
     /// A `LootContext.EntityTarget` parameter.
     fn target(&self, name: &str) -> Option<&LootEntity> {
         let p = self.entity?;
@@ -2521,7 +2559,7 @@ impl<R: RandomSource> Context<'_, R> {
             .living_attacker()
             .map_or(0, |a| data.enchantment_level(enchantment, a));
         let level = match &mut self.enchanted_level {
-            Some(ask) => ask(&mut self.random, enchantment, level),
+            Some(ask) => ask(self.random, enchantment, level),
             None => level,
         };
         level.min(MAX_LOOT_LEVEL)
@@ -2606,7 +2644,7 @@ impl<R: RandomSource> Context<'_, R> {
                 "minecraft:uniform" => {
                     let min = self.int(&v["min"]);
                     let max = self.int(&v["max"]);
-                    next_int(&mut self.random, min, max)
+                    next_int(self.random, min, max)
                 }
                 "minecraft:binomial" => {
                     let n = self.int(&v["n"]);
@@ -2762,8 +2800,7 @@ impl<R: RandomSource> Context<'_, R> {
             Value::Array(list) => list.iter().fold(stack, |s, f| self.modify(f, s)),
             // `HolderSet`: a tag, one function or a list.
             Value::String(_) => {
-                let ids = data.holder_set("item_modifier", m);
-                let named = ids.iter().filter_map(|id| data.modifiers.get(id));
+                let named = data.named_modifiers(m).into_iter();
                 named.fold(stack, |s, f| self.modify(f, s))
             }
             Value::Object(_) => {
@@ -2840,7 +2877,7 @@ impl<R: RandomSource> Context<'_, R> {
                         .next_int_bound(options.len() as i32)
                         .unwrap_or(0) as usize;
                     let e = &data.enchantments[options[pick]];
-                    let level = next_int(&mut self.random, 1, e.max_level);
+                    let level = next_int(self.random, 1, e.max_level);
                     // A new book: the count and components don't carry over.
                     if book {
                         stack = LootStack::new("minecraft:enchanted_book");
@@ -3675,7 +3712,7 @@ impl<R: RandomSource> Context<'_, R> {
         let pick = |random: &mut R, list: &[(usize, i32)]| weighted_enchantment(data, random, list);
         // A `WeightedRandom` throw discards the picks made so far and
         // propagates out of the roll (see `Context::thrown`).
-        match pick(&mut self.random, &available) {
+        match pick(self.random, &available) {
             Ok(one) => results.extend(one),
             Err(_) => {
                 self.thrown = true;
@@ -3689,7 +3726,7 @@ impl<R: RandomSource> Context<'_, R> {
             if available.is_empty() {
                 break;
             }
-            match pick(&mut self.random, &available) {
+            match pick(self.random, &available) {
                 Ok(one) => results.extend(one),
                 Err(_) => {
                     self.thrown = true;
@@ -3930,7 +3967,7 @@ impl<R: RandomSource> Context<'_, R> {
     fn create(&mut self, choice: &Choice<'_>, sink: &mut Sink<'_, R>) {
         let entry = choice.entry;
         let modifier = &entry["modifier"];
-        let mut out = |c: &mut Context<'_, R>, stack: LootStack| {
+        let mut out = |c: &mut Context<'_, '_, R>, stack: LootStack| {
             if c.thrown {
                 return;
             }
@@ -7368,7 +7405,7 @@ impl LootData {
         })
     }
     /// `ItemPredicate.test`.
-    fn item_matches(&self, p: &Value, stack: &LootStack) -> bool {
+    pub fn item_matches(&self, p: &Value, stack: &LootStack) -> bool {
         p.is_null()
             || (p["items"].is_null() || self.item_in(stack.item(), &p["items"]))
                 && matches!(json_tag(p), Some(Tag::Compound(p)) if matches_stack(self, &p, stack, 0))

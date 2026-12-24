@@ -1362,6 +1362,7 @@ impl Game<'_> {
         };
         if let Some(loot) = &loot {
             self.sync_loot_enchantment_answers(loot);
+            self.items().set_loot_data(loot);
         }
         if !mod_api::__private::mods().is_empty()
             && let Some(loot) = &loot

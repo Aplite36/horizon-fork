@@ -518,6 +518,21 @@ impl Game<'_> {
                 (items.split_stacks(drops), Some(table))
             }
         };
+        let mut drops = drops;
+        if drops.iter().any(horizon_client::items::holds_pending_map) {
+            // ORIGIN: the block for `dropBlockLoot` and `dropFishingLoot`, else the source.
+            let origin = match id {
+                "loot.loot" | "loot.kill" => self.source_position(),
+                _ => self
+                    .block_pos_arg(ctx, "pos")?
+                    .map(|v| f64::from(v) + 0.5),
+            };
+            for drop in &mut drops {
+                if !self.search_loot_maps(drop, origin) {
+                    *drop = ItemStack::new("minecraft:air", 0);
+                }
+            }
+        }
         let drops: Vec<ItemStack> = drops
             .into_iter()
             .filter(|d| keep_empty || (d.count > 0 && &*d.item != "minecraft:air"))

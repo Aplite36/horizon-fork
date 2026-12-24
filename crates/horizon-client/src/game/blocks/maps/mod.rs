@@ -1244,7 +1244,34 @@ impl Game<'_> {
         let Some(map) = horizon_client::structure_blocks::take_pending_map(item) else {
             return true;
         };
-        self.materialize_exploration_map(item, &map, origin)
+        self.materialize_exploration_map(item, &map.search, origin)
+    }
+    /// `ExplorationMapFunction.run` for the maps a loot roll at `origin` left unsearched
+    /// in `item` and in what it holds. A search that finds nothing leaves its map as it
+    /// was; false when a later `filtered` of the roll then discards `item`.
+    pub(super) fn search_loot_maps(&mut self, item: &mut ItemStack, origin: [f64; 3]) -> bool {
+        if !horizon_client::items::holds_pending_map(item) {
+            return true;
+        }
+        if let Some(map) = horizon_client::structure_blocks::take_pending_map(item)
+            && !self.materialize_exploration_map(item, &map.search, origin)
+            && map.required
+        {
+            return false;
+        }
+        let data = item.data_mut();
+        let mut container = std::mem::take(&mut data.container);
+        let mut bundle = std::mem::take(&mut data.bundle_contents);
+        let mut charged = std::mem::take(&mut data.charged);
+        container.retain_mut(|(_, held)| self.search_loot_maps(held, origin));
+        bundle.retain_mut(|held| self.search_loot_maps(held, origin));
+        charged.retain_mut(|held| self.search_loot_maps(held, origin));
+        let data = item.data_mut();
+        (data.container, data.bundle_contents, data.charged) = (container, bundle, charged);
+        if data.is_empty() {
+            item.extra = None;
+        }
+        true
     }
     /// The existing exploration-map materialization, shared with command modifiers.
     pub(super) fn materialize_exploration_map(

@@ -3,6 +3,8 @@
 //! for the condition, entry and modifier types used by block drops).
 #[path = "ingredient_defaults.rs"]
 mod ingredient_defaults;
+#[path = "loot_functions.rs"]
+mod loot_functions;
 #[path = "loot_query.rs"]
 mod loot_query;
 use crate::{Result, blocks::BlockFacts};
@@ -12,6 +14,9 @@ use horizon_world::{
     item_defaults::ItemDefaults,
     loot::{MAX_LOOT_LEVEL, PackOverlay},
     worldgen::tags::TagDefinitions,
+};
+pub use loot_functions::{
+    PendingMap, has_pending_map, holds_pending_map, put_pending_map, take_pending_map,
 };
 use serde_json::Value;
 use std::{
@@ -613,6 +618,7 @@ pub struct Items {
     /// Whether the block entity type tag table is authoritative.
     pub block_entity_type_tags_available: bool,
     loot: Arc<horizon_world::loot::LootTables>,
+    shared_loot: loot_functions::SharedLoot,
     /// `Registries.PREDICATE`: what a table's string condition names, which a
     /// pack replaces or adds to (`LootItemCondition.CODEC`).
     predicates: Arc<HashMap<String, Value>>,
@@ -1430,6 +1436,7 @@ impl Items {
             biome_tag_order: load_tag_lists(root, "worldgen/biome", overlay)?,
             structure_tag_order: load_tag_lists(root, "worldgen/structure", overlay)?,
             potion_tag_order: load_tag_lists(root, "potion", overlay)?,
+            shared_loot: Default::default(),
             entity_type_tags: Arc::new(entity_tags),
             entity_type_tag_order: entity_tag_order,
             entity_type_tags_available: true,
@@ -1527,6 +1534,7 @@ impl Items {
             biome_tag_order: HashMap::new(),
             structure_tag_order: HashMap::new(),
             potion_tag_order: HashMap::new(),
+            shared_loot: Default::default(),
             entity_type_tags: Default::default(),
             entity_type_tag_order: HashMap::new(),
             entity_type_tags_available: true,
@@ -3185,19 +3193,27 @@ impl<R: RandomSource> LootContext<'_, R> {
             _ => e.list.iter().map(|x| Arc::clone(&x.id)).collect(),
         }
     }
-    /// Apply a modifier chain to `stack`. Returns true when vanilla would
-    /// have thrown out of the roll mid-chain (an enchantment selection's
-    /// `WeightedRandom` throw): the chain stops immediately with no
-    /// further draws, the throwing stack is discarded by the caller (it
-    /// was never accepted), and the roll aborts. A legitimately empty
-    /// selection (`Ok(None)` from `weighted`) does not abort.
-    fn modifiers(&self, m: &Value, stack: &mut ItemStack, random: &mut R) -> bool {
+    /// [`Self::modifiers`] with the exploration map the stack waits for held apart
+    /// from its components.
+    fn modifiers_with_map(
+        &self,
+        m: &Value,
+        stack: &mut ItemStack,
+        map: &mut Option<PendingMap>,
+        random: &mut R,
+    ) -> bool {
         let list: Vec<&Value> = match m {
             Value::Array(a) => a.iter().collect(),
-            Value::Object(_) => vec![m],
+            Value::Object(_) | Value::String(_) => vec![m],
             _ => return false,
         };
         for f in list {
+            if f.is_string() {
+                if self.named_modifiers(f, stack, map, random) {
+                    return true;
+                }
+                continue;
+            }
             if !self.conditions(f, random) {
                 continue;
             }
@@ -3862,7 +3878,58 @@ impl<R: RandomSource> LootContext<'_, R> {
                         stack.data_mut().potion = Some(Arc::from(id.as_str()));
                     }
                 }
-                "minecraft:set_components" => apply_components(stack, &f["components"], self.items),
+                "minecraft:set_components" => {
+                    apply_components(stack, &f["components"], self.items);
+                    let sets_map = |key: &String| {
+                        loot_namespaced(key.trim_start_matches('!')) == "minecraft:map_id"
+                    };
+                    if f["components"]
+                        .as_object()
+                        .is_some_and(|c| c.keys().any(sets_map))
+                    {
+                        *map = None;
+                    }
+                }
+                "minecraft:sequence" => {
+                    if self.modifiers_with_map(&f["functions"], stack, map, random) {
+                        return true;
+                    }
+                }
+                "minecraft:filtered" => {
+                    if self.filtered(f, stack, map, random) {
+                        return true;
+                    }
+                }
+                "minecraft:discard" => {
+                    *stack = ItemStack::new("minecraft:air", 0);
+                    *map = None;
+                }
+                "minecraft:exploration_map" => {
+                    // `LootContextParamSets.ENTITY_INTERACT` has no ORIGIN to search from.
+                    if !stack.is_empty() && self.interact_target.is_none() {
+                        let search = horizon_world::loot::ExplorationMap::from_json(f);
+                        *map = Some(PendingMap {
+                            search,
+                            required: false,
+                        });
+                    }
+                }
+                "minecraft:set_item"
+                | "minecraft:furnace_smelt"
+                | "minecraft:set_custom_data"
+                | "minecraft:set_custom_model_data"
+                | "minecraft:set_enchantments"
+                | "minecraft:set_lore"
+                | "minecraft:toggle_tooltips"
+                | "minecraft:set_instrument"
+                | "minecraft:set_ominous_bottle_amplifier"
+                | "minecraft:set_stew_effect"
+                | "minecraft:set_banner_pattern"
+                | "minecraft:set_book_cover"
+                | "minecraft:set_writable_book_pages"
+                | "minecraft:set_written_book_pages" => {
+                    self.shared_function(f, stack, map, random);
+                }
                 // A mod's own kind: the function hook changes the stack, as it
                 // does in the main loot engine.
                 k if k.contains(':') && !k.starts_with("minecraft:") => {

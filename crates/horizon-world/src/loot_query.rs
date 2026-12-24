@@ -1,5 +1,5 @@
 use super::*;
-impl<R: RandomSource> Context<'_, R> {
+impl<R: RandomSource> Context<'_, '_, R> {
     /// The context a mod's own loot kinds see: drawn lazily, only when
     /// the table has a mod's kind, so the random stays untouched without.
     pub(super) fn native_ctx(&mut self) -> LootContext<'_> {
@@ -45,10 +45,11 @@ impl LootData {
         let Some(json) = self.tables.get(table) else {
             return Vec::new();
         };
+        let mut drawn = random.clone();
         let mut c = Context {
             query: query::current_query(),
             data: self,
-            random: random.clone(),
+            random: &mut drawn,
             biome,
             visited: Vec::new(),
             luck,
@@ -62,7 +63,7 @@ impl LootData {
         let mut items = Vec::new();
         c.table_raw(table, json, &mut |c, stack| c.data.split(stack, &mut items));
         c.query.finish(Some(table));
-        *random = c.random;
+        *random = drawn;
         items
     }
 
@@ -72,10 +73,11 @@ impl LootData {
         table: &Value,
         random: &mut R,
     ) -> Vec<LootStack> {
+        let mut drawn = random.clone();
         let mut c = Context {
             query: query::current_query(),
             data: self,
-            random: random.clone(),
+            random: &mut drawn,
             biome: None,
             visited: Vec::new(),
             luck: 0.0,
@@ -91,7 +93,7 @@ impl LootData {
             c.data.split(stack, &mut items)
         });
         c.query.finish(None);
-        *random = c.random;
+        *random = drawn;
         items
     }
 }

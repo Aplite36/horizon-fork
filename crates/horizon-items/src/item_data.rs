@@ -1624,6 +1624,10 @@ fn template_tag(stack: &ItemStack, disk: bool, live: bool) -> Tag {
     crate::item_nbt::encode_stack_id(&mut entries, stack.stack_id, disk);
     Tag::compound(entries)
 }
+/// `stack` as `ItemStackTemplate.CODEC` saves it.
+pub(crate) fn saved_template(stack: &ItemStack) -> Tag {
+    template_tag(stack, false, false)
+}
 /// The pot prototype's decorations: a brick on every side.
 pub fn all_bricks(sides: &[Option<ItemStack>; 4]) -> bool {
     sides.iter().all(|s| {
