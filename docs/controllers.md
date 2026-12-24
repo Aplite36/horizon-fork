@@ -935,7 +935,10 @@ shared, so gilrs keeps reading the same pad), the HID API on Windows.
   until gilrs sees a controller come or go; one that worked longer is looked
   for at once (`retry.rs`, #21990). The Xbox writer follows the same rule.
 - **Off-safe.** Quitting (and the thread ending any other way) frees the
-  triggers and stops the motors before the pad is closed. Another game on the
+  triggers and stops the motors before the pad is closed. The game doesn't
+  wait for that, as a write to the pad can hang: the thread releases the pad
+  and ends by itself, and the next one writes nothing before then. Only
+  quitting waits, 200 ms at most. Another game on the
   same pad is left alone: nothing is written while this window is unfocused.
 - **Fallback.** If the pad can't be opened (Linux without access to its
   hidraw node), vibration silently stays with gilrs, as before.
@@ -1037,7 +1040,10 @@ Over HID they drive the motors' emulation (the compatible-vibration bytes).
 Measured on the pad, that emulation has inertia: after a full-strength step it
 takes about half a second to settle, so short shapes blur. The Xbox output
 (below) starts a broken block in the handles, then adds the triggers after
-150 ms without stopping the handles; a hit gives the grips 220 ms. Its shaped fade had dropped the
+150 ms without stopping the handles. A hit starts all enabled motors at once.
+For a network player, the pad reacts to the player's own damage event with
+the hurt sound, using a short hit since the event has no amount. A health
+drop without that event still uses the amount lost. The shaped fade had dropped the
 handle motors below what they answer, while starting all four together let the
 immediate trigger motors mask the slower handles. A split remains one step on
 either path.
@@ -1270,7 +1276,8 @@ ids.
   both (the handles carry it too), and the radial menu's ticks neither. The
   broken block's tick keeps the grips at 70%/65% for 250 ms and adds the
   triggers at 45% after the first 150 ms, so the grips have time to spin up
-  before the faster trigger motors enter. A hit gives its grips a 220 ms lead
+  before the faster trigger motors enter. With the grips muted, the triggers
+  start immediately instead. A hit has no lead
   (both handles 100%, the triggers 65%, 350–600 ms). Turning Impulse Triggers
   off uses the controller driver's native grip-only force feedback instead of a
   four-channel Windows state with two zero trigger channels; three tested Xbox
@@ -1283,11 +1290,20 @@ ids.
   the split's.
 - **Handles and triggers.** Windows lists an Xbox pad twice, the WGI gamepad
   with force feedback and a raw HID entry without one; when the pad in use is
-  the second, falling back to gilrs' rumble goes to its gamepad twin. That
-  fallback only runs while the pad's own output isn't open.
+  the second, grip fallback goes to its gamepad twin. With direct output
+  enabled, native grip feedback uses an on-demand WGI writer. The gilrs
+  mixer would send zeroes every 50 ms even when idle, interrupting direct
+  reports. With `HORIZON_CONTROLLER_OUTPUT=0`, gilrs remains the only writer.
 - **Thread.** A report can block for milliseconds, so a thread of its own owns
   the pad, as the DualSense's does: the game hands it the vibration's steps, it
   writes the motors and ends them, and it looks for the pad again when it goes.
+  Letting go of an Xbox pad doesn't wait for its thread: a Windows call can hang.
+  The thread stops the motors and ends by itself, and until then nothing else
+  writes to that model of pad. Quitting waits 200 ms at most.
+- **Two identical pads on Windows.** Gilrs doesn't say which Windows device a
+  pad is, so the outputs count it among the pads with its ids. After one of the
+  two reconnects, Windows may list them the other way round and their vibration
+  can swap until the game restarts.
 - **Failures.** A failed write drops the handle and the thread scans again
   after the usual second: a pad that refuses every report is not opened and
   dropped thousands of times a second, which is what a report ID its Bluetooth

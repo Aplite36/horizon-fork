@@ -97,7 +97,6 @@ pub(super) fn bind(
     for kind in [
         "damage_type",
         "worldgen/structure",
-        "item_modifier",
         "trim_material",
         "trim_pattern",
         "jukebox_song",
@@ -135,6 +134,7 @@ pub(super) fn bind(
         "worldgen/biome",
         "worldgen/structure",
         "loot_table",
+        "predicate",
         "item_modifier",
         "trim_material",
         "trim_pattern",

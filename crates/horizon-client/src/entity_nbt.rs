@@ -3202,8 +3202,13 @@ fn item_entity_to_nbt_saved(e: &ItemEntity, uuid: [i32; 4], raw: Option<&Tag>, i
         fall_distance: e.fall_distance,
     };
     let mut tag = base.tag(raw);
+    // ItemEntity.addAdditionalSaveData only writes a nonempty stack.
+    if !e.stack.is_empty() {
+        put_tag(&mut tag, "Item", item);
+    } else if let Tag::Compound(map) = &mut tag {
+        remove_map(map, "Item");
+    }
     for (key, value) in [
-        ("Item", item),
         ("Health", Tag::Short(e.health as i16)),
         ("Fire", Tag::Short(e.fire_ticks as i16)),
         (

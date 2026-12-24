@@ -31,7 +31,7 @@ use std::{
     },
 };
 
-const FORMAT: &str = "horizon-lod-bake 4";
+const FORMAT: &str = "horizon-lod-bake 5";
 const FOLDER: &str = "horizon_lod";
 const FINGERPRINT: &str = "fingerprint.txt";
 /// Tiles per bucket file side.

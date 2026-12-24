@@ -72,6 +72,8 @@ pub mod keypad;
 pub mod terrain_model;
 pub mod terrain_tiers;
 pub use horizon_world::json_folder;
+#[cfg(test)]
+mod bundled_text;
 pub mod dimension_transition;
 pub mod fluid_models;
 #[cfg(test)]

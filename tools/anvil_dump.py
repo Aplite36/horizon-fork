@@ -98,7 +98,7 @@ def read_dat(path):
     return read_named(raw)
 
 
-def region_payloads(path, *, strict_inline=False):
+def region_payloads(path, *, strict_inline=False, chunk=None):
     """Yield (local chunk coordinates, uncompressed bytes) before decoding NBT.
 
     Exact comparisons require complete, disjoint inline records. The dump tool
@@ -110,7 +110,8 @@ def region_payloads(path, *, strict_inline=False):
         if len(data) < 8192:
             raise ValueError(f'{path}: truncated region header')
         used = set()
-    for i in range(1024):
+    indices = range(1024) if chunk is None else (chunk[0] + 32 * chunk[1],)
+    for i in indices:
         off = int.from_bytes(data[i * 4:i * 4 + 3], 'big')
         if not off and (not strict_inline or not data[i * 4 + 3]):
             continue
@@ -158,8 +159,8 @@ def region_payloads(path, *, strict_inline=False):
         yield pos, payload
 
 
-def region_chunks(path):
-    return {pos: read_named(payload) for pos, payload in region_payloads(path)}
+def region_chunks(path, *, chunk=None):
+    return {pos: read_named(payload) for pos, payload in region_payloads(path, chunk=chunk)}
 
 
 def plain(v, full, typed=False):
@@ -201,13 +202,12 @@ def main(argv):
     path = argv[0]
     rest = argv[1:]
     if path.endswith('.mca'):
-        chunks = region_chunks(path)
         if len(rest) >= 2 and rest[0].lstrip('-').isdigit():
-            cx, cz = int(rest[0]) & 31, int(rest[1]) & 31
-            value = chunks[(cx, cz)]
+            chunk = int(rest[0]) & 31, int(rest[1]) & 31
+            value = region_chunks(path, chunk=chunk)[chunk]
             rest = rest[2:]
         else:
-            print(json.dumps(sorted(chunks)))
+            print(json.dumps(sorted(region_chunks(path))))
             return 0
     else:
         value = read_dat(path)

@@ -1458,3 +1458,46 @@ fn a_read_only_handle_reads_a_pending_header_without_taking_its_commit() {
         [(Some((0, 3)), 3), (Some((1, 1)), 1), (Some((2, 1)), 1)]
     );
 }
+
+/// A damaged chunk's place reaches into a healthy one's: replacing the first must not give the second's sector away.
+#[test]
+fn replacing_a_chunk_leaves_a_sector_another_chunk_shares() {
+    let folder = scratch_folder();
+    let path = folder.join("r.0.0.mca");
+    let record = |byte: u8| ChunkRecord {
+        compression: Compression::None,
+        compressed: vec![byte; 100],
+        timestamp: 1,
+    };
+    let [damaged, healthy] = [0, 1].map(|x| ChunkPos::new(x, 0));
+    let mut region = RegionFile::open_writable(&path, true).unwrap();
+    region.write(damaged, &record(1)).unwrap();
+    region.write(healthy, &record(2)).unwrap();
+    region.sync().unwrap();
+    drop(region);
+    // The first chunk claims sectors 2 and 3; the second is in 3.
+    let mut bytes = fs::read(&path).unwrap();
+    assert_eq!(bytes[..8], [0, 0, 2, 1, 0, 0, 3, 1]);
+    bytes[3] = 2;
+    fs::write(&path, bytes).unwrap();
+
+    let mut region = RegionFile::open_writable(&path, false).unwrap();
+    region.write(damaged, &record(3)).unwrap();
+    region.sync().unwrap();
+    for x in 2..6 {
+        region
+            .write(ChunkPos::new(x, 0), &record(x as u8 + 2))
+            .unwrap();
+    }
+    region.sync().unwrap();
+    drop(region);
+    let mut region = RegionFile::open(&path).unwrap();
+    let read = |region: &mut RegionFile, x| region.read(ChunkPos::new(x, 0)).unwrap().unwrap();
+    assert_eq!(read(&mut region, 1).compressed, vec![2; 100]);
+    assert_eq!(read(&mut region, 0).compressed, vec![3; 100]);
+    for x in 2..6 {
+        assert_eq!(read(&mut region, x).compressed, vec![x as u8 + 2; 100]);
+    }
+    // The sector only the damaged chunk had is used again.
+    assert_eq!(region.offsets[2] >> 8, 2);
+}

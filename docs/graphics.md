@@ -127,7 +127,9 @@ decodes and is cached with it, so the option costs nothing while it is off.
 - **Solid Aggressive** also marks a leaf with exactly one open side, thinning the cutout shell by one layer. Concave edges and one-block holes look chunkier; this is the largest change to a canopy's visible surface of the two solid modes.
 - **Hollow** removes a quad only when the block on the other side is a known leaf. Faces toward air, cavities, partial models, missing chunks, a section boundary and the end of a column stay. This saves the most geometry but gaps can see straight through a canopy.
 
-A full opaque cube means `RenderShape::Model`, `can_occlude`, `solid_render` and a full collision shape. Glass, water, slabs, stairs, chests and unknown or partial models are not opaque neighbours, so they always expose a leaf. Missing chunks, missing sections, the column's Y limits, section boundaries and the mask's outer shell are unknown rather than assumed to continue, so nothing is hidden at an edge the worker cannot see (or that the neighbouring section may not have meshed yet). A resource pack that may replace block models (anything besides `vanilla`) turns leaf culling off, as it does for entity culling.
+Hidden and Hollow also cover the side faces two mangrove roots share. Vanilla skips only the up and down ones (`MangroveRootsBlock.skipRendering`), so Off, Solid and Solid Aggressive draw every shared side. For Hidden, the block behind may be more roots, a leaf or a full opaque cube.
+
+A full opaque cube means `RenderShape::Model`, `can_occlude`, `solid_render` and a full collision shape. Glass, water, slabs, stairs, chests and unknown or partial models are not opaque neighbours, so they always expose a leaf. Missing chunks, missing sections, the column's Y limits, section boundaries and the mask's outer shell are unknown rather than assumed to continue, so nothing is hidden at an edge the worker cannot see (or that the neighbouring section may not have meshed yet). A resource pack that overrides or filters leaf assets turns leaf culling off, mangrove roots included. One that changes only the roots does not.
 
 ## Simple distant chunks
 

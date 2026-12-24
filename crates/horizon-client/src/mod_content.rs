@@ -1759,6 +1759,16 @@ impl<'a> Plan<'a> {
                         context_shapes.insert(format!("{channel}_{}", kind.name()), resolve(spec)?);
                     }
                 }
+                // A shulker box's outline follows its lid, but one the mod gives stays as given.
+                if let (Some(_), Some(shapes)) = (&decl.shapes, &shapes)
+                    && decl.template.ends_with("shulker_box")
+                {
+                    for kind in ["item", "player", "living", "other"] {
+                        context_shapes
+                            .entry(format!("outline_{kind}"))
+                            .or_insert_with(|| shapes.clone());
+                    }
+                }
                 if let Some(spec) = &decl.interaction_shapes {
                     context_shapes.insert("interaction".into(), resolve(spec)?);
                 }
@@ -2366,6 +2376,9 @@ impl<'a> Plan<'a> {
                     let id = b.rename.id(default).ok_or("a default outside its block")?;
                     defaults.set(&b.decl.id, J::Num(id.into()));
                 }
+                let template = |b: &NewBlock| (b.decl.id.clone(), J::Str(b.decl.template.clone()));
+                let templates = self.blocks.iter().map(template).collect();
+                doc.set("templates", J::Obj(templates));
             }
             "gameplay-facts.json" => states(doc, "states", false, true)?,
             "creative-inventory.json" => self.creative_tabs(doc)?,

@@ -501,6 +501,12 @@ impl Launcher {
                 version.as_deref().and_then(native_status::built_profile),
                 profile,
             );
+            let state = native_status::in_rules(
+                state,
+                version
+                    .as_deref()
+                    .is_some_and(native_status::built_by_these_rules),
+            );
             // A build in another mode rebuilds every mod; otherwise only the changed ones.
             let unbuilt = match state {
                 State::NotBuilt => enabled.into_iter().map(|m| m.0).collect(),

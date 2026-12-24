@@ -283,7 +283,7 @@ pub fn main() -> Result<()> {
                                         pos.x, pos.y, pos.z, air.0
                                     ));
                                 }
-                                BlockReaction::Light(lit) => {
+                                BlockReaction::Light(lit) | BlockReaction::LightCandle(lit) => {
                                     scene.set(pos.x, pos.y, pos.z, lit)?;
                                     events.push(format!(
                                         "write {},{},{} {} 11",

@@ -630,6 +630,8 @@ pub struct SectionMesh {
     pub packed: Vec<[u32; 6]>,
     /// `packed` is in the narrow form (`narrow`).
     pub narrow: bool,
+    /// The narrow records carry each quad's source (`narrow::source_quads`).
+    pub narrow_sourced: bool,
     /// The translucent quads as records (`fluid_records`), where they are smaller.
     pub translucent_packed: Vec<[u32; 6]>,
     /// Pre-built sub-section meshlets (`meshlet`) when hardware mesh shaders are enabled
@@ -677,6 +679,7 @@ impl Default for SectionMesh {
             meshlets: Vec::new(),
             packed_far: false,
             narrow: false,
+            narrow_sourced: false,
             translucent_packed: Vec::new(),
             solid_tints: Vec::new(),
             solid_greedy: Vec::new(),
@@ -724,6 +727,7 @@ impl SectionMesh {
         self.meshlets.clear();
         self.packed_far = false;
         self.narrow = false;
+        self.narrow_sourced = false;
         self.translucent_packed.clear();
         self.solid_tints.clear();
         self.solid_greedy.clear();
@@ -761,6 +765,10 @@ impl SectionMesh {
             self.greedy_merge_solid();
         }
         let quads = self.solid.len() / 4;
+        // Quads past the last block's have none; the sort needs one a quad.
+        if !self.solid_sources.is_empty() {
+            self.solid_sources.resize(quads, TerrainSource::default());
+        }
         if !self.solid_tints.is_empty() {
             self.solid_tints.resize(quads, packed::UNKNOWN_TINT);
         }
@@ -774,6 +782,7 @@ impl SectionMesh {
         self.packed.clear();
         self.packed_far = false;
         self.narrow = false;
+        self.narrow_sourced = false;
         if packed::packing() && quads > 0 && self.solid_tints.len() == quads {
             packed::layout_into_with_greedy(
                 &self.solid,
@@ -801,10 +810,17 @@ impl SectionMesh {
         };
         // After the meshlets, which read the 24-byte records.
         if narrow::narrowing() && !self.packed.is_empty() {
-            self.narrow = narrow::narrow(&mut self.packed, quads);
+            let sources = if narrow::sourcing() {
+                &self.solid_sources[..]
+            } else {
+                &[]
+            };
+            self.narrow = narrow::narrow(&mut self.packed, quads, sources);
+            self.narrow_sourced = self.narrow && !sources.is_empty();
         }
         self.translucent_packed.clear();
-        if narrow::narrowing() {
+        // A shader pack draws translucent vertices.
+        if narrow::narrowing() && !narrow::sourcing() {
             fluid_records::pack(&self.translucent, &mut self.translucent_packed);
         }
     }
@@ -843,6 +859,7 @@ impl SectionMesh {
         self.meshlets.clear();
         self.packed_far = false;
         self.narrow = false;
+        self.narrow_sourced = false;
         self.translucent_packed.clear();
     }
 
@@ -1475,6 +1492,9 @@ struct Info {
     /// Regular ice, the block the Opaque Ice option draws opaque; frosted ice
     /// keeps its see-through, cracking look.
     opaque_ice: bool,
+    /// `MangroveRootsBlock`: vanilla skips only the up and down faces two of them share; leaf
+    /// culling takes the sides too.
+    roots: bool,
     sturdy: u8,
     /// Occlusion face per direction: 0 empty, 1 the full-block singleton, 2 partial.
     face: [u8; 6],
@@ -1513,6 +1533,7 @@ impl horizon_core::interned_table::Interned for Info {
             ice,
             opaque_ice,
             small_plant,
+            roots,
             sturdy,
             face,
             cover,
@@ -1534,6 +1555,7 @@ impl horizon_core::interned_table::Interned for Info {
                 ice,
                 opaque_ice,
                 small_plant,
+                roots,
             ],
             (shade.to_bits(), emission, tier, tint_count, sturdy),
             fluid,
@@ -1547,7 +1569,7 @@ impl horizon_core::interned_table::Interned for Info {
 }
 #[derive(PartialEq, Eq, Hash)]
 struct InfoKey(
-    [bool; 15],
+    [bool; 16],
     (u32, u8, u8, u8, u8),
     FluidState,
     [Tint; 2],
@@ -1596,6 +1618,7 @@ impl StateFlags {
     const EMITS_LIGHT: u8 = 1 << 3;
     const OPAQUE_ICE: u8 = 1 << 4;
     const SMALL_PLANT: u8 = 1 << 5;
+    const ROOTS: u8 = 1 << 6;
     const SPECIAL: u8 = Self::BLOCK_ENTITY | Self::EMITS_LIGHT;
     const LEAF_OR_OPAQUE: u8 = Self::LEAF | Self::OPAQUE_CUBE;
 
@@ -1619,6 +1642,9 @@ impl StateFlags {
         }
         if info.small_plant {
             bits |= Self::SMALL_PLANT;
+        }
+        if info.roots {
+            bits |= Self::ROOTS;
         }
         Self(bits)
     }
@@ -1650,6 +1676,11 @@ impl StateFlags {
     #[inline]
     const fn is_opaque_ice(self) -> bool {
         self.0 & Self::OPAQUE_ICE != 0
+    }
+
+    #[inline]
+    const fn is_roots(self) -> bool {
+        self.0 & Self::ROOTS != 0
     }
 
     #[inline]
@@ -2007,6 +2038,7 @@ impl MeshTables {
                 ice: s.has_class("IceBlock"),
                 opaque_ice: s.has_class("IceBlock") && !s.has_class("FrostedIceBlock"),
                 small_plant,
+                roots: s.has_class("MangroveRootsBlock"),
                 sturdy: s.sturdy_full,
                 face,
                 cover,
@@ -3739,6 +3771,23 @@ impl Mesher<'_> {
                                         }
                                         _ => false,
                                     };
+                            } else if state.roots
+                                && state_flags[neighbor as usize].is_roots()
+                                && leaf_culling::in_section(x + dx, y + dy, z + dz)
+                            {
+                                // Mangrove roots, cutout cubes like leaves, by the same rules. The
+                                // solid modes leave them alone: their texture is mostly holes.
+                                skip = match self.leaf_culling {
+                                    LeafCullingMode::Hollow => true,
+                                    LeafCullingMode::Hidden => leaf_culling::roots_backed(
+                                        pad,
+                                        state_flags,
+                                        region,
+                                        base_y,
+                                        [x + 2 * dx, y + 2 * dy, z + 2 * dz],
+                                    ),
+                                    _ => false,
+                                };
                             }
                             if !skip
                                 && self.opaque_ice

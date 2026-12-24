@@ -475,7 +475,9 @@ value tuples, malformed boxes and duplicate property names reject the mod with a
 than silently ignoring a typo. Omitted `shapes` preserves the template outline (or the connecting
 block's `thickness` outline). Omitted `collision_shapes` preserves the existing behavior: a declared
 outline also becomes collision, otherwise the template collision is retained. An explicit collision
-table can be used without an outline override, and overrides `thickness` collision too.
+table can be used without an outline override, and overrides `thickness` collision too. Without either,
+a block on a template whose shape depends on more than its state (dripstone, icicle, bamboo, powder snow,
+a shulker box with its lid) has that changing shape too.
 
 `"scaffolding_collision": true` (native: `scaffolding_collision` on `mod_api::Block`) gives every state
 of the block the collision of vanilla's supported scaffolding: a full top face to stand on when the

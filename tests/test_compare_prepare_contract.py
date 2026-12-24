@@ -62,6 +62,10 @@ data = bytes.fromhex(raw[4:])
 actual = hashlib.sha256(data).hexdigest()
 recorded = ZERO_SHA if label in scenario.get('stale', []) else actual
 manifest = {'schema': 7, 'render_files_sha256': {'data.txt': recorded}}
+if label in scenario.get('extra_manifest_field', []):
+    manifest['extra'] = True
+if label in scenario.get('missing_manifest_field', []):
+    del manifest['schema']
 if scenario.get('unrelated_same_basename'):
     other = cwd / '.local' / 'other'
     other.mkdir(parents=True, exist_ok=True)
@@ -219,6 +223,19 @@ class ComparePrepareContractTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertTrue(report['port_differences'])
         self.assertIn('FAILED CONDITIONS: port differences', proc.stdout)
+
+    def test_manifest_root_field_differences_are_reported(self):
+        cases = [('extra_manifest_field', 'extra'), ('missing_manifest_field', 'schema')]
+        for change, field in cases:
+            with self.subTest(field=field):
+                # The rerun in rust must preserve its manifest; only the initial schema differs.
+                config = scenario(**{change: ['rust-in-rust', 'python-in-rust']})
+                proc, report, work = self.run_tool(config, change)
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertEqual(report['manifest_differences'], [field])
+                self.assertEqual(report['rerun_resource_changes'], {'python-2': [], 'rust': []})
+                self.assertEqual(json.loads((work / 'report.json').read_text()), report)
+                self.assertIn('FAILED CONDITIONS: port differences, manifest differences', proc.stdout)
 
 
 if __name__ == '__main__':

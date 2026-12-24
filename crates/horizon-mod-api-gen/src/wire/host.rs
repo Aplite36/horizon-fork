@@ -1255,6 +1255,8 @@ fn host_and_coverage(root: &std::path::Path) -> Result<(String, String), String>
         }
         let name = format!("{}::{}", m.owner, m.name);
         let dropped = surface.dropped.iter().any(|d| std::ptr::eq(d, m));
+        // A frame accessor kept out of the import table is still a local proxy on wasm.
+        let dropped = dropped && !super::frame_accessor(m);
         let gap = dropped
             || if super::exports().contains(&m.owner) {
                 exports.contains(&format!("{name:?}"))

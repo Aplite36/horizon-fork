@@ -42,7 +42,7 @@ pub fn key_exchange(
     let keys = SessionKeys::derive(
         &shared,
         SessionInfo {
-            protocol: crate::PROTOCOL_VERSION,
+            protocol: c.session_protocol(),
             salt,
             authentication_requested: true,
         },
@@ -82,4 +82,54 @@ pub fn apply_encryption(c: &mut Connection, keys: &SessionKeys) -> Result<()> {
         (&outbound, &server_to_client),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{adapter::ServerVersion, connection::Pipe};
+
+    /// A 26.4 client signs with its own protocol number, 778.
+    #[test]
+    fn a_26_4_client_passes_the_key_exchange() {
+        let (server, client) = Pipe::pair();
+        let client = std::thread::spawn(move || {
+            let mut c = Connection::local(client);
+            let (id, payload) = c.recv().unwrap();
+            let login::Clientbound::Key(hello) = login::Clientbound::decode(id, &payload).unwrap()
+            else {
+                panic!("expected the server's key");
+            };
+            let exchange = KeyExchange::from_secret([2; 32]);
+            let der = exchange.public_key_der();
+            let server_key = public_key_from_der(&hello.public_key).unwrap();
+            let keys = SessionKeys::derive(
+                &exchange.agree(&server_key).unwrap(),
+                SessionInfo {
+                    protocol: 778,
+                    salt: hello.salt,
+                    authentication_requested: true,
+                },
+                Peer {
+                    name: "server",
+                    key_der: &hello.public_key,
+                },
+                Peer {
+                    name: "Alex",
+                    key_der: &der,
+                },
+            );
+            let reply = login::ClientKey {
+                client_key: der.to_vec(),
+                signature: keys.integrity_digest(),
+            };
+            c.send(&login::Serverbound::Key(reply).encode()).unwrap();
+        });
+        let mut c = Connection::local(server);
+        c.serve_older(ServerVersion::V26_4);
+        let exchange = KeyExchange::from_secret([1; 32]);
+        let keys = key_exchange(&mut c, &exchange, &exchange.public_key_der(), "Alex");
+        client.join().unwrap();
+        keys.unwrap();
+    }
 }

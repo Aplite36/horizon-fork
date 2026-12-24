@@ -64,15 +64,39 @@ def package_name(manifest: Path) -> str:
     return tomllib.loads(manifest.read_text(encoding="utf-8-sig"))["package"]["name"]
 
 
+def without_workspace_tables(text: str) -> str:
+    """Remove a mod's nested workspace tables before joining the CI workspace."""
+    if "workspace" not in tomllib.loads(text):
+        return text
+
+    parts = []
+    previous = 0
+    in_workspace = False
+    for header in re.finditer(r"(?m)^[ \t]*\[[^\r\n]*", text):
+        try:
+            table = tomllib.loads(header[0])
+            # A header-shaped line inside a multiline value leaves an unfinished prefix.
+            tomllib.loads(text[:header.start()])
+        except tomllib.TOMLDecodeError:
+            continue
+        if not in_workspace:
+            parts.append(text[previous:header.start()])
+        previous = header.start()
+        in_workspace = "workspace" in table
+    if not in_workspace:
+        parts.append(text[previous:])
+    return "".join(parts)
+
+
 def prepare(manifest: Path, crates: Path, needs: list[str]) -> None:
     """Point the mod's Cargo.toml at `crates`, and at the mods it needs, as the launcher does."""
     text = SDK_PATH.sub(lambda found: json.dumps(f"{crates}/{found[2]}"), manifest.read_text(encoding="utf-8-sig"))
-    text = re.sub(r"(?m)^\[workspace\]\s*$", "", text)
+    text = without_workspace_tables(text)
     for mod in needs:
         name = package_name(manifest.parent.parent / mod / "Cargo.toml")
         text = re.sub(r"(?m)^\[dependencies\][^\S\n]*(#.*)?$",
                       f"[dependencies]\n{mod} = {{ path = \"../{mod}\", package = \"{name}\" }}", text, count=1)
-    manifest.write_text(text)
+    manifest.write_text(text, encoding="utf-8")
 
 
 def lay_out(sources: Path, workspace: Path, tree: Path, mods: list[str]) -> dict[str, str]:

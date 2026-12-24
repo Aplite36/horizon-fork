@@ -6388,7 +6388,7 @@ impl Game<'_> {
     /// its projectile's own `can_break` predicate matching, an adventure
     /// player owner that predicate matching). Other owner paths retain
     /// their existing policy. A pot is cracked first (flags 260).
-    fn projectile_breaks_block(&mut self, p: &Projectile, pos: [i32; 3]) {
+    pub(in crate::game) fn projectile_breaks_block(&mut self, p: &Projectile, pos: [i32; 3]) {
         use horizon_client::command::args::GameMode;
         let impact = matches!(
             p.kind,
@@ -6426,20 +6426,30 @@ impl Game<'_> {
             }
         };
         let shooter_may_break = match p.owner {
-            // ServerPlayer.mayInteract (this runs as the shooter), then
-            // Player.mayBreak's adventure-mode refusal, which the
-            // projectile's own predicate can still answer.
-            Some(Who::Player) => {
-                self.may_interact_at(BlockPos::new(pos[0], pos[1], pos[2]))
-                    && (self.mode != GameMode::Adventure || predicate_allows(self))
-            }
             Some(Who::Mob(_)) => {
                 self.ui
                     .rules
                     .bool_at(horizon_client::gamerules::vanilla::MOB_GRIEFING)
                     && predicate_allows(self)
             }
-            None => !p.owner_uuid.is_some_and(|u| self.non_player_entity(u)),
+            owner => {
+                let at = BlockPos::new(pos[0], pos[1], pos[2]);
+                match self.player_shot_may_interact(owner, p.guest, p.owner_uuid, at) {
+                    // ServerPlayer.mayInteract, then Player.mayBreak's adventure-mode refusal,
+                    // which the projectile's own predicate can still answer.
+                    Some(may_interact) => {
+                        let uuid = p.owner_uuid.map(horizon_client::lan::playerdata::ints_uuid);
+                        // A present shooter's hit runs as them; another level or region holds the rest.
+                        let mode = match owner {
+                            Some(_) => self.mode,
+                            None => (uuid.and_then(|u| self.online_player_mode(u)))
+                                .map_or(GameMode::Survival, super::game_mode::mode_from_id),
+                        };
+                        may_interact && (mode != GameMode::Adventure || predicate_allows(self))
+                    }
+                    None => !p.owner_uuid.is_some_and(|u| self.non_player_entity(u)),
+                }
+            }
         };
         if !impact
             || !shooter_may_break
@@ -6538,19 +6548,21 @@ impl Game<'_> {
                     .play_on(6, name, Some([at.x, at.y, at.z]), volume, pitch);
             }
             ArrowEvent::BubbleColumnParticles { pos } => self.bubble_column_particles(pos),
-            // `Projectile.mayInteract` of a player's arrow: the shooter's
-            // spawn protection and the world border (a mob's was asked in the tick).
-            // A guest's arrow carries the guest's entity as its owner during the
-            // tick (`tick_projectiles_now`), so its `guest` names it too.
-            ArrowEvent::Block {
-                pos, owner, guest, ..
-            } if (owner == Some(Who::Player) || guest.is_some())
-                && !self.shooter_may_interact_at(guest, pos) => {}
+            // `Projectile.mayInteract` of a player's shot (a mob's was asked in the tick).
             ArrowEvent::Block {
                 pos,
                 reaction,
                 owner,
                 guest,
+                owner_uuid,
+            } if !matches!(reaction, BlockReaction::LightCandle(_))
+                && self.player_shot_may_interact(owner, guest, owner_uuid, pos) == Some(false) => {}
+            ArrowEvent::Block {
+                pos,
+                reaction,
+                owner,
+                guest,
+                ..
             } => match reaction {
                 BlockReaction::PrimeTnt => {
                     // `TntBlock.onProjectileHit`: the arrow's owner lights it.
@@ -6561,7 +6573,7 @@ impl Game<'_> {
                         let _ = self.process_level_events();
                     }
                 }
-                BlockReaction::Light(lit) => {
+                BlockReaction::Light(lit) | BlockReaction::LightCandle(lit) => {
                     let _ = self.level_set([pos.x, pos.y, pos.z], lit);
                 }
             },
@@ -6812,6 +6824,10 @@ impl Game<'_> {
         {
             self.projectile_block_impact(&ProjectileHitter::of(p), pos, at, face)?;
             self.projectile_breaks_block(p, pos);
+            // An arrow's own tick lights what it hits (`ArrowEvent::Block`).
+            if p.arrow.is_none() && p.on_fire() && p.fire_ticks > 0 {
+                self.burning_projectile_hit(p, pos);
+            }
         }
         self.combat.projectile_owner = match p.owner {
             Some(Who::Mob(id)) => Some(id),
@@ -9798,7 +9814,8 @@ impl Game<'_> {
             if !culling.rays_only() {
                 self.rendered_mobs.set(self.rendered_mobs.get() + 1);
             }
-            let packed = posed.map_or_else(|| self.mob_packed_light(mob, alpha), |(_, light)| light);
+            let packed =
+                posed.map_or_else(|| self.mob_packed_light(mob, alpha), |(_, light)| light);
             // The mods' pre hooks (a player's `render_player_pre`, then `render_living_pre`),
             // before any of the vanilla model's parts (a sulfur cube's swallowed block) are
             // drawn. A cancel skips the rest of the entity's drawing and its post hooks; the
