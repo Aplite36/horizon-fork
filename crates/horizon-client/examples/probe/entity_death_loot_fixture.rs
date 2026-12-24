@@ -18,7 +18,7 @@ use horizon_core::{
     nbt::Tag,
     random::{LegacyRandom, RandomSource},
 };
-use horizon_world::item_predicate::ItemLookup;
+use horizon_world::item_predicate::{ItemLookup, int_of};
 use horizon_world::loot::{LootDamage, LootData, LootEntity, LootStack, PackOverlay};
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path, sync::Arc};
 
@@ -108,7 +108,8 @@ fn line(loot: &LootData, s: &LootStack) -> String {
         let _ = write!(out, " potion={p}");
     }
     // `ItemStack.get`, which also reads the item's default.
-    if let Some(Tag::Int(a)) = loot.component(s, "minecraft:ominous_bottle_amplifier") {
+    let amplifier = loot.component(s, "minecraft:ominous_bottle_amplifier");
+    if let Some(a) = amplifier.and_then(|tag| int_of(&tag)) {
         let _ = write!(out, " ominous={a}");
     }
     out
