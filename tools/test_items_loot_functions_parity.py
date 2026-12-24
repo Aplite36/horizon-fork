@@ -8,8 +8,6 @@ and `data get` reports the whole block entity. The block cases replace a wool's 
 table, break it and read the dropped item. Every record is compared whole, with no
 masks. `test_loot_functions_parity` holds the same functions in the world's engine.
 """
-import hashlib
-import json
 import sys
 import tempfile
 from pathlib import Path
@@ -21,10 +19,10 @@ except ImportError:
     import test_command_exec_parity as driver
     import test_loot_functions_parity as shared
 
-fn, count, when, has, patch, item, lore, data, ench = (
-    shared.fn, shared.count, shared.when, shared.has, shared.patch, shared.item,
+fn, count, when, has, item, lore, data, ench = (
+    shared.fn, shared.count, shared.when, shared.has, shared.item,
     shared.lore, shared.data, shared.ench)
-DISCARD, DRAWS, EMPTY = shared.DISCARD, shared.DRAWS, shared.EMPTY
+DISCARD, DRAWS = shared.DISCARD, shared.DRAWS
 
 # What the items engine leaves to the world's, and the functions around them in a case.
 SHARED = {'discard', 'filtered', 'sequence', 'set_item', 'furnace_smelt', 'set_custom_data',
@@ -51,7 +49,7 @@ WRITTEN = fn('set_written_book_pages', pages=[{'text': 'one'}, {'text': 'two'}],
 LAYERS = [{'pattern': 'minecraft:creeper', 'color': 'black'}, {'pattern': 'minecraft:border', 'color': 'red'}]
 RANDOM_HALF = {'type': 'minecraft:random_chance', 'chance': 0.5}
 
-CASES = [case for case in shared.CASES if kinds(case[2]) <= SHARED and case[0] != 'map on empty'] + [
+CASES = [case for case in shared.CASES if kinds(case[2]) <= SHARED] + [
     ('discard', 'diamond', [DISCARD]),
     ('sequence', 'diamond', [fn('sequence', functions=[count(3), lore('append', 'a')]), DRAWS]),
     ('sequence condition', 'diamond', [fn('sequence', functions=[DRAWS], condition=RANDOM_HALF), DRAWS]),
@@ -63,7 +61,8 @@ CASES = [case for case in shared.CASES if kinds(case[2]) <= SHARED and case[0] !
            strings={'values': ['a'], 'mode': 'append'}, flags={'values': [True], 'mode': 'append'})]),
     ('enchant', 'diamond_sword', [ench('sharpness', 3), DRAWS]),
     ('enchant a book', 'book', [ench('sharpness', 3)]),
-    ('tooltips', 'diamond_sword', [ench('sharpness', 1), fn('toggle_tooltips', toggles={'minecraft:enchantments': False})]),
+    ('tooltips', 'diamond_sword', [
+        ench('sharpness', 1), fn('toggle_tooltips', toggles={'minecraft:enchantments': False})]),
     ('instrument', 'goat_horn', [fn('set_instrument', options='#minecraft:regular_goat_horns'), DRAWS]),
     ('ominous', 'ominous_bottle', [
         fn('set_ominous_bottle_amplifier', amplifier={'type': 'minecraft:uniform', 'min': 0, 'max': 4}), DRAWS]),
@@ -75,7 +74,30 @@ CASES = [case for case in shared.CASES if kinds(case[2]) <= SHARED and case[0] !
     ('map found, data after', 'map', [VILLAGE, data('{a:1b}'), lore('append', 'a')]),
     ('map not found', 'map', [NOWHERE, lore('append', 'a')]),
     ('map not found, filtered', 'map', [NOWHERE, MAP_ONLY]),
-    ('map discarded', 'map', [VILLAGE, item('stick')]),
+    ('map, then another item', 'map', [VILLAGE, item('stick')]),
+    ('map not found, list', 'map', [NOWHERE, when(on_fail=[DISCARD], predicates=has(map_id={}))]),
+    ('map not found, sequence', 'map', [
+        NOWHERE, when(on_fail=fn('sequence', functions=[DISCARD]), predicates=has(map_id={}))]),
+    ('map not found, reference', 'map', [NOWHERE, when(on_fail='parity:lf_drop', predicates=has(map_id={}))]),
+    ('maps in a box', 'shulker_box', [fn('set_contents', component='minecraft:container', entries=[
+        {'type': 'minecraft:item', 'name': 'minecraft:map', 'modifier': modifier}
+        for modifier in ([VILLAGE, MAP_ONLY], [NOWHERE, MAP_ONLY], [NOWHERE])])]),
+    ('reference with a condition', 'diamond', [when(items='minecraft:diamond', on_pass='parity:lf_maybe'), DRAWS]),
+    ('long flight', 'firework_rocket', [fn('set_fireworks', flight_duration=200), lore('append', 'a')]),
+    ('trimmed armour', 'iron_chestplate', [shared.TRIM, lore('append', 'a')]),
+    ('mixed potion', 'potion', [shared.patch(potion_contents={
+        'potion': 'minecraft:swiftness', 'custom_color': 255,
+        'custom_effects': [{'id': 'minecraft:speed', 'duration': 20, 'amplifier': 1}]}), lore('append', 'a')]),
+    ('loaded crossbow', 'crossbow', [
+        shared.patch(charged_projectiles=[{'id': 'minecraft:arrow'}]), lore('append', 'a')]),
+    ('sherds', 'decorated_pot', [shared.patch(pot_decorations=[
+        'minecraft:brick', 'minecraft:arms_up_pottery_sherd', 'minecraft:brick', 'minecraft:brick']), lore('append', 'a')]),
+    ('food', 'diamond', [shared.patch(consumable={'consume_seconds': 3.5}), lore('append', 'a')]),
+    ('totem', 'diamond', [shared.patch(death_protection={}), lore('append', 'a')]),
+    ('stored levels', 'enchanted_book', [
+        shared.patch(stored_enchantments={'minecraft:sharpness': 2}), lore('append', 'a')]),
+    ('dyed and named', 'leather_boots', [
+        shared.patch(dyed_color=255, custom_name={'text': 'N', 'color': 'red'}, repair_cost=3), lore('append', 'a')]),
 ]
 BLOCKS = [
     ('white', 'diamond', [lore('append', 'a')]),
@@ -88,6 +110,12 @@ BLOCKS = [
     ('gray', 'map', [VILLAGE, MAP_ONLY]),
     ('light_gray', 'map', [NOWHERE, MAP_ONLY]),
 ]
+PACK_FILES = {
+    **shared.PACK_FILES,
+    'item_modifier/lf_drop.json': DISCARD,
+    'item_modifier/lf_maybe.json': {**count(3), 'condition': RANDOM_HALF},
+    'tags/worldgen/structure/lf_nowhere.json': {'values': []},
+}
 
 
 def table(kind, name, functions, sequence):
@@ -146,7 +174,7 @@ def main():
     recorded = [op for op in ops if op['op'] == 'cmd' and op.get('record', True)]
     driver.corpus_module.groups = lambda: [('Items loot functions', ops)]
     driver.corpus_module.advancement_loot_fixtures = lambda groups: ({}, loot_tables())
-    shared.install_pack_files({**shared.PACK_FILES, 'tags/worldgen/structure/lf_nowhere.json': {'values': []}})
+    shared.install_pack_files(PACK_FILES)
     sys.argv.append('--allow-gaps')
     driver.main()
     shared.compare(build, recorded)

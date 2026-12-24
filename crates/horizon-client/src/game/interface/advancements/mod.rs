@@ -1983,9 +1983,11 @@ impl Game<'_> {
             .add_recipes(&world_stations!(self).recipe_index, &rewards);
         for table in &a.rewards.loot {
             let mut items = self.roll_advancement_loot(table);
-            if let Some(at) = self.player.as_ref().map(|p| p.position) {
-                items.retain_mut(|s| self.search_loot_maps(s, [at.x, at.y, at.z]));
-            }
+            let origin = self
+                .player
+                .as_ref()
+                .map(|p| [p.position.x, p.position.y, p.position.z]);
+            self.search_drop_maps(&mut items, origin, false);
             for s in items {
                 // Inventory.add returns false when anything is left, and
                 // AdvancementRewards then drops that remainder with no

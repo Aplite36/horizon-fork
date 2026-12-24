@@ -3116,11 +3116,8 @@ fn decode_component_patch(
         writable_filtered,
         written: seen.written_book_content.map(written_book_from_tag),
         fireworks: seen.fireworks.map(|f| {
-            let flight = f
-                .get("flight_duration")
-                .and_then(int)
-                .unwrap_or(0)
-                .clamp(0, 255) as u8;
+            // `ExtraCodecs.UNSIGNED_BYTE`
+            let flight = f.get("flight_duration").and_then(int).unwrap_or(0) as u8;
             let explosions = match f.get("explosions") {
                 Some(Tag::List(list)) => list.iter().map(explosion_from).collect(),
                 _ => Vec::new(),

@@ -15,9 +15,7 @@ use horizon_world::{
     loot::{MAX_LOOT_LEVEL, PackOverlay},
     worldgen::tags::TagDefinitions,
 };
-pub use loot_functions::{
-    PendingMap, has_pending_map, holds_pending_map, put_pending_map, take_pending_map,
-};
+pub use loot_functions::{has_pending_map, holds_pending_map, put_pending_map, take_pending_map};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -3204,7 +3202,7 @@ impl<R: RandomSource> LootContext<'_, R> {
         &self,
         m: &Value,
         stack: &mut ItemStack,
-        map: &mut Option<PendingMap>,
+        map: &mut Option<horizon_world::loot::ExplorationMap>,
         random: &mut R,
     ) -> bool {
         let list: Vec<&Value> = match m {
@@ -3214,7 +3212,7 @@ impl<R: RandomSource> LootContext<'_, R> {
         };
         for f in list {
             if f.is_string() {
-                if self.named_modifiers(f, stack, map, random) {
+                if self.run_named(f, stack, map, random) {
                     return true;
                 }
                 continue;
@@ -3231,7 +3229,10 @@ impl<R: RandomSource> LootContext<'_, R> {
                         0
                     };
                     let total = base.saturating_add(n).max(0);
-                    stack.count = total as u32;
+                    // `ItemStack.getCount` of a discarded stack stays 0.
+                    if &*stack.item != "minecraft:air" {
+                        stack.count = total as u32;
+                    }
                 }
                 // SetItemDamageFunction.run: check damageability before the
                 // float provider, so ineligible stacks do not draw randomness.
@@ -3885,12 +3886,14 @@ impl<R: RandomSource> LootContext<'_, R> {
                 }
                 "minecraft:set_components" => {
                     apply_components(stack, &f["components"], self.items);
-                    let sets_map = |key: &String| {
-                        loot_namespaced(key.trim_start_matches('!')) == "minecraft:map_id"
-                    };
+                    // The patch replaces or removes the `map_id` the search would set.
                     if f["components"]
                         .as_object()
-                        .is_some_and(|c| c.keys().any(sets_map))
+                        .into_iter()
+                        .flatten()
+                        .any(|(key, _)| {
+                            loot_namespaced(key.trim_start_matches('!')) == "minecraft:map_id"
+                        })
                     {
                         *map = None;
                     }
@@ -3910,30 +3913,9 @@ impl<R: RandomSource> LootContext<'_, R> {
                     *map = None;
                 }
                 "minecraft:exploration_map" => {
-                    // `LootContextParamSets.ENTITY_INTERACT` has no ORIGIN to search from.
-                    if !stack.is_empty() && self.interact_target.is_none() {
-                        let search = horizon_world::loot::ExplorationMap::from_json(f);
-                        *map = Some(PendingMap {
-                            search,
-                            required: false,
-                        });
+                    if !stack.is_empty() {
+                        *map = Some(horizon_world::loot::ExplorationMap::from_json(f));
                     }
-                }
-                "minecraft:set_item"
-                | "minecraft:furnace_smelt"
-                | "minecraft:set_custom_data"
-                | "minecraft:set_custom_model_data"
-                | "minecraft:set_enchantments"
-                | "minecraft:set_lore"
-                | "minecraft:toggle_tooltips"
-                | "minecraft:set_instrument"
-                | "minecraft:set_ominous_bottle_amplifier"
-                | "minecraft:set_stew_effect"
-                | "minecraft:set_banner_pattern"
-                | "minecraft:set_book_cover"
-                | "minecraft:set_writable_book_pages"
-                | "minecraft:set_written_book_pages" => {
-                    self.shared_function(f, stack, map, random);
                 }
                 // A mod's own kind: the function hook changes the stack, as it
                 // does in the main loot engine.
@@ -3945,7 +3927,8 @@ impl<R: RandomSource> LootContext<'_, R> {
                         );
                     });
                 }
-                _ => {}
+                // Every other vanilla function is the world's loot engine's.
+                _ => self.shared_function(f, stack, map, random),
             }
         }
         false

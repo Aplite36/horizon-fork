@@ -191,9 +191,12 @@ mod added_preservation_tests {
             enchantments: Vec::new(),
             potion: None,
             map: true,
-            exploration: Some(Box::new(ExplorationMap::from_json(&json!({
-                "destination": "#mapcmd:empty", "skip_existing_chunks": false
-            })))),
+            exploration: Some(Box::new(ExplorationMap {
+                required: true,
+                ..ExplorationMap::from_json(&json!({
+                    "destination": "#mapcmd:empty", "skip_existing_chunks": false
+                }))
+            })),
             ominous_amplifier: None,
             stew_effects: Vec::new(),
             names: Vec::new(),
@@ -215,14 +218,14 @@ mod added_preservation_tests {
         assert!(game.run_command("execute positioned -0.25 64.0 -0.25 run item modify entity @s hotbar.0 {type:\"minecraft:exploration_map\",destination:\"#mapcmd:empty\",skip_existing_chunks:false}"));
         assert_eq!(game.inventory[0].as_ref(), Some(&original));
         let mut no_request = original.clone();
-        assert!(game.resolve_pending_map(&mut no_request, [0.; 3]));
+        assert!(game.search_loot_maps(&mut no_request, Some([0.; 3])));
         assert_eq!(no_request, original);
         let mut request = pending();
         assert!(structure_blocks::has_pending_map(&request));
-        assert!(!game.resolve_pending_map(&mut request, [0.; 3]));
+        assert!(!game.search_loot_maps(&mut request, Some([0.; 3])));
         assert!(!structure_blocks::has_pending_map(&request));
         assert_eq!(request.count, 1);
-        assert!(game.resolve_pending_map(&mut request, [0.; 3]));
+        assert!(game.search_loot_maps(&mut request, Some([0.; 3])));
         game.world.block_entities.insert(
             (1, 200, 1),
             BlockEntity::Chest(vec![Some(pending()), Some(original.clone())]),
@@ -341,33 +344,25 @@ mod added_preservation_tests {
     #[test]
     #[ignore = "daily"]
     fn rolled_maps_are_searched_before_they_are_placed() {
-        use horizon_client::items::{PendingMap, put_pending_map};
         let mut game_resources = None;
         let mut game = game("map-loot-no-destination", &mut game_resources);
-        let search = || {
-            ExplorationMap::from_json(&json!({
-                "destination": "#mapcmd:empty", "skip_existing_chunks": false
-            }))
-        };
         let map = |required| {
             let mut map = ItemStack::new("minecraft:map", 1);
-            put_pending_map(
-                &mut map,
-                &PendingMap {
-                    search: search(),
-                    required,
-                },
-            );
+            let search = ExplorationMap::from_json(&json!({
+                "destination": "#mapcmd:empty", "skip_existing_chunks": false
+            }));
+            let search = ExplorationMap { required, ..search };
+            horizon_client::items::put_pending_map(&mut map, &search);
             map
         };
         let plain = ItemStack::new("minecraft:map", 1);
         let mut kept = map(false);
-        assert!(game.search_loot_maps(&mut kept, [0.; 3]));
+        assert!(game.search_loot_maps(&mut kept, Some([0.; 3])));
         assert_eq!(kept, plain);
-        assert!(!game.search_loot_maps(&mut map(true), [0.; 3]));
+        assert!(!game.search_loot_maps(&mut map(true), None));
         let mut shulker_box = ItemStack::new("minecraft:shulker_box", 1);
         shulker_box.data_mut().container = vec![(0, map(false)), (1, map(true))];
-        assert!(game.search_loot_maps(&mut shulker_box, [0.; 3]));
+        assert!(game.search_loot_maps(&mut shulker_box, Some([0.; 3])));
         assert_eq!(shulker_box.data().unwrap().container, [(0, plain.clone())]);
         let dropped = game.dropped.len();
         assert!(game.spawn_item(map(true), [0.5; 3], [0.; 3], 0).is_none());

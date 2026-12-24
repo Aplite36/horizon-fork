@@ -4,8 +4,8 @@
 Each case is one chest loot table with one entry and a list of functions.
 `setblock` places a chest holding that table with a fixed `LootTableSeed`,
 `execute if items` reads its slots, which unpacks the table, and `data get`
-reports the whole block entity. `/loot` and block drops use the items engine, so
-they would not reach `horizon-world`'s. Functions that draw random numbers are
+reports the whole block entity. `/loot` and block drops use the items engine, which
+`test_items_loot_functions_parity` covers. Functions that draw random numbers are
 followed by a random `set_count`, so a wrong number of draws shows. Every record
 is compared whole, with no masks, and each chest must have dropped its
 `LootTable` on both sides.

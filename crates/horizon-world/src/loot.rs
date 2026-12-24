@@ -343,6 +343,8 @@ pub struct ExplorationMap {
     pub zoom: u8,
     pub search_radius: i32,
     pub skip_existing_chunks: bool,
+    /// A later `filtered` discards the stack when the search finds nothing.
+    pub required: bool,
 }
 impl ExplorationMap {
     /// The function's fields with their codec defaults (`DEFAULT_DESTINATION`
@@ -362,6 +364,7 @@ impl ExplorationMap {
             zoom: f["zoom"].as_u64().unwrap_or(2) as u8,
             search_radius: f["search_radius"].as_i64().unwrap_or(50) as i32,
             skip_existing_chunks: f["skip_existing_chunks"].as_bool().unwrap_or(true),
+            required: false,
         }
     }
 }
@@ -1494,7 +1497,9 @@ impl LootData {
             }
             let id = loot_id(&id);
             match id.as_str() {
-                id if id == stack.enchantments_id() => {
+                id if id == stack.enchantments_id()
+                    && !stack_components::levels(value).is_empty() =>
+                {
                     stack.enchantments = stack_components::levels(value);
                 }
                 "minecraft:damage" | "minecraft:ominous_bottle_amplifier" => {
@@ -1999,11 +2004,10 @@ impl LootData {
         let Some(json) = self.tables.get(table) else {
             return Vec::new();
         };
-        let mut drawn = random.clone();
         let mut c = Context {
             query: query::current_query(),
             data: self,
-            random: &mut drawn,
+            random,
             biome: None,
             visited: Vec::new(),
             luck: params.luck,
@@ -2017,7 +2021,6 @@ impl LootData {
         let mut items = Vec::new();
         c.table_raw(table, json, &mut |c, stack| c.data.split(stack, &mut items));
         c.query.finish(Some(table));
-        *random = drawn;
         items
     }
     /// LootTable.getRandomItems with an empty context (a trial spawner's
@@ -2059,6 +2062,36 @@ impl LootData {
     pub fn named_modifiers(&self, name: &Value) -> Vec<&Value> {
         let ids = self.holder_set("item_modifier", name);
         ids.iter().filter_map(|id| self.modifiers.get(id)).collect()
+    }
+    /// `FilteredFunction.run`: the function `stack` goes on to. A map still to be searched
+    /// counts as found, and is `required` when not finding it would discard the stack.
+    pub fn filtered_branch<'f>(&self, f: &'f Value, stack: &mut LootStack) -> &'f Value {
+        let branch = |pass| if pass { &f["on_pass"] } else { &f["on_fail"] };
+        let pass = self.item_matches(&f["item_filter"], stack);
+        if let Some(search) = stack.exploration.take() {
+            stack.map = false;
+            let unfound = self.item_matches(&f["item_filter"], stack);
+            let required = search.required || unfound != pass && self.discards(branch(unfound));
+            stack.map = true;
+            stack.exploration = Some(Box::new(ExplorationMap {
+                required,
+                ..*search
+            }));
+        }
+        branch(pass)
+    }
+    /// Whether the `modifier` `m` discards every stack.
+    fn discards(&self, m: &Value) -> bool {
+        match m {
+            Value::String(_) => self.named_modifiers(m).iter().any(|f| self.discards(f)),
+            Value::Array(list) => list.iter().any(|f| self.discards(f)),
+            _ if !m["condition"].is_null() => false,
+            _ => match m["type"].as_str() {
+                Some("minecraft:discard") => true,
+                Some("minecraft:sequence") => self.discards(&m["functions"]),
+                _ => false,
+            },
+        }
     }
     /// `ItemStack.getMaxStackSize` of a rolled stack: its last `max_stack_size`
     /// patch, 1 when that patch removes it (`getOrDefault(MAX_STACK_SIZE, 1)`;
@@ -3000,8 +3033,7 @@ impl<R: RandomSource> Context<'_, '_, R> {
                 }
             }
             "minecraft:filtered" => {
-                let pass = self.item_matches(&f["item_filter"], &stack);
-                let branch = if pass { &f["on_pass"] } else { &f["on_fail"] };
+                let branch = data.filtered_branch(f, &mut stack);
                 stack = self.modify(branch, stack);
             }
             "minecraft:discard" => stack = LootStack::empty(),
@@ -3671,9 +3703,6 @@ impl<R: RandomSource> Context<'_, '_, R> {
             _ => {}
         }
         stack
-    }
-    fn item_matches(&self, p: &Value, stack: &LootStack) -> bool {
-        self.data.item_matches(p, stack)
     }
     /// EnchantmentHelper.selectEnchantment.
     fn select_enchantments(

@@ -3027,9 +3027,9 @@ impl Game<'_> {
         pickup_delay: u32,
         random: Option<spill::ItemRandom>,
     ) -> Option<(u32, [f64; 3])> {
-        // A drop's exploration map is searched from where it drops, in the block or at the
-        // entity that the roll has as its ORIGIN.
-        if !self.search_loot_maps(&mut stack, position) {
+        // `ExplorationMapFunction.run` searches from the roll's ORIGIN: the broken block or
+        // the entity, which is where its drop appears.
+        if !self.search_loot_maps(&mut stack, Some(position)) {
             return None;
         }
         let (id, velocity) =

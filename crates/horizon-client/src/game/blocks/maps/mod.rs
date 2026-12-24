@@ -1235,26 +1235,20 @@ impl Game<'_> {
             self.render_biome_preview(id);
         }
     }
-    /// `ExplorationMapFunction.run` for an item a generated chest still holds
-    /// unsearched (`structure_blocks::take_pending_map`): the nearest
-    /// structure of the tag around `origin`, a new map centred on it with its
-    /// biome preview and target decoration. False when nothing is found: the
-    /// loot table's `filtered` map_id check would have discarded the item.
-    pub(super) fn resolve_pending_map(&mut self, item: &mut ItemStack, origin: [f64; 3]) -> bool {
-        let Some(map) = horizon_client::structure_blocks::take_pending_map(item) else {
-            return true;
-        };
-        self.materialize_exploration_map(item, &map.search, origin)
-    }
     /// `ExplorationMapFunction.run` for the maps a loot roll at `origin` left unsearched
     /// in `item` and in what it holds. A search that finds nothing leaves its map as it
-    /// was; false when a later `filtered` of the roll then discards `item`.
-    pub(super) fn search_loot_maps(&mut self, item: &mut ItemStack, origin: [f64; 3]) -> bool {
+    /// was, and so does a roll with no ORIGIN; false when a later `filtered` of the roll
+    /// then discards `item`.
+    pub(super) fn search_loot_maps(
+        &mut self,
+        item: &mut ItemStack,
+        origin: Option<[f64; 3]>,
+    ) -> bool {
         if !horizon_client::items::holds_pending_map(item) {
             return true;
         }
-        if let Some(map) = horizon_client::structure_blocks::take_pending_map(item)
-            && !self.materialize_exploration_map(item, &map.search, origin)
+        if let Some(map) = horizon_client::items::take_pending_map(item)
+            && !origin.is_some_and(|at| self.materialize_exploration_map(item, &map, at))
             && map.required
         {
             return false;
@@ -1268,9 +1262,7 @@ impl Game<'_> {
         charged.retain_mut(|held| self.search_loot_maps(held, origin));
         let data = item.data_mut();
         (data.container, data.bundle_contents, data.charged) = (container, bundle, charged);
-        if data.is_empty() {
-            item.extra = None;
-        }
+        item.tidy();
         true
     }
     /// The existing exploration-map materialization, shared with command modifiers.
@@ -1310,6 +1302,22 @@ impl Game<'_> {
         ));
         true
     }
+    /// [`Self::search_loot_maps`] for what a roll gave; `keep_empty` leaves an empty stack
+    /// in place of a discarded one.
+    pub(super) fn search_drop_maps(
+        &mut self,
+        drops: &mut Vec<ItemStack>,
+        origin: Option<[f64; 3]>,
+        keep_empty: bool,
+    ) {
+        drops.retain_mut(|drop| {
+            if self.search_loot_maps(drop, origin) {
+                return true;
+            }
+            *drop = ItemStack::new("minecraft:air", 0);
+            keep_empty
+        });
+    }
     /// The unsearched exploration maps of a container being opened
     /// (`RandomizableContainer.unpackLootTable` runs the function then).
     pub(super) fn resolve_container_maps(&mut self, key: (i32, i32, i32), origin: [f64; 3]) {
@@ -1322,7 +1330,7 @@ impl Game<'_> {
             .enumerate()
             .filter(|(_, s)| {
                 s.as_ref()
-                    .is_some_and(horizon_client::structure_blocks::has_pending_map)
+                    .is_some_and(horizon_client::items::holds_pending_map)
             })
             .map(|(i, _)| i)
             .collect();
@@ -1333,7 +1341,7 @@ impl Game<'_> {
             let Some(mut item) = slots[i].take() else {
                 continue;
             };
-            let keep = self.resolve_pending_map(&mut item, origin);
+            let keep = self.search_loot_maps(&mut item, Some(origin));
             if let Some(BlockEntity::Chest(slots)) = self.world.block_entities.get_mut(&key) {
                 slots[i] = keep.then_some(item);
             }
@@ -1608,14 +1616,14 @@ impl Game<'_> {
         for i in 0..self.inventory.len() {
             if self.inventory[i]
                 .as_ref()
-                .is_some_and(horizon_client::structure_blocks::has_pending_map)
+                .is_some_and(horizon_client::items::holds_pending_map)
                 && let Some(mut item) = self.inventory[i].take()
             {
                 // `ExplorationMapFunction.run`: no structure found returns
                 // the stack unchanged, so a failed search keeps the map
                 // (its pending marker is spent either way, and it will not
                 // be searched again from here).
-                let _ = self.resolve_pending_map(&mut item, [p.x, p.y, p.z]);
+                let _ = self.search_loot_maps(&mut item, Some([p.x, p.y, p.z]));
                 self.inventory[i] = Some(item);
             }
         }

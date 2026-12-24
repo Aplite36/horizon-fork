@@ -97,6 +97,8 @@ impl<C: ?Sized> TryIntoEngine<C> for api::LootStack {
                     zoom: map.zoom,
                     search_radius: map.search_radius,
                     skip_existing_chunks: map.skip_existing_chunks,
+                    // The API doesn't say; every vanilla table discards a map not found.
+                    required: true,
                 })
             }),
             ominous_amplifier: self.ominous_amplifier,

@@ -68,11 +68,10 @@ impl LootData {
             origin,
             ..Default::default()
         });
-        let mut drawn = random.clone();
         let mut c = Context {
             query: query::current_query(),
             data: self,
-            random: &mut drawn,
+            random,
             biome: context.biome,
             visited: Vec::new(),
             luck: context.luck,
@@ -91,7 +90,6 @@ impl LootData {
             None => c.table_raw(table, json, &mut |c, stack| c.data.split(stack, &mut items)),
         }
         c.query.finish(Some(table));
-        *random = drawn;
         Some(items)
     }
 

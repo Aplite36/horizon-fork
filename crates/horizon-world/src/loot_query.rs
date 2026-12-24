@@ -45,11 +45,10 @@ impl LootData {
         let Some(json) = self.tables.get(table) else {
             return Vec::new();
         };
-        let mut drawn = random.clone();
         let mut c = Context {
             query: query::current_query(),
             data: self,
-            random: &mut drawn,
+            random,
             biome,
             visited: Vec::new(),
             luck,
@@ -63,7 +62,6 @@ impl LootData {
         let mut items = Vec::new();
         c.table_raw(table, json, &mut |c, stack| c.data.split(stack, &mut items));
         c.query.finish(Some(table));
-        *random = drawn;
         items
     }
 
@@ -73,11 +71,10 @@ impl LootData {
         table: &Value,
         random: &mut R,
     ) -> Vec<LootStack> {
-        let mut drawn = random.clone();
         let mut c = Context {
             query: query::current_query(),
             data: self,
-            random: &mut drawn,
+            random,
             biome: None,
             visited: Vec::new(),
             luck: 0.0,
@@ -93,7 +90,6 @@ impl LootData {
             c.data.split(stack, &mut items)
         });
         c.query.finish(None);
-        *random = drawn;
         items
     }
 }

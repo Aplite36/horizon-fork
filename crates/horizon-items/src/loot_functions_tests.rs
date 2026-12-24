@@ -159,7 +159,7 @@ fn a_map_search_waits_for_the_game() {
     let (kept, _) = rolled("map", "map", json!([map, data, lore("a")]));
     let mut kept = kept.unwrap();
     let pending = take_pending_map(&mut kept).unwrap();
-    assert_eq!(pending.search.destination, "minecraft:village");
+    assert_eq!(pending.destination, "minecraft:village");
     assert!(!pending.required);
     assert_eq!(
         kept,

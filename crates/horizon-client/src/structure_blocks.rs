@@ -4,7 +4,7 @@
 pub use crate::items::{has_pending_map, take_pending_map};
 use crate::{
     containers::BlockEntity,
-    items::{ItemStack, PendingMap, put_pending_map},
+    items::{ItemStack, put_pending_map},
 };
 use std::{
     cell::RefCell,
@@ -26,11 +26,6 @@ fn loot_item(s: &horizon_world::loot::LootStack) -> ItemStack {
         damage: s.damage.max(0) as u32,
         extra: None,
     };
-    if let Some(search) = &s.exploration {
-        let search = (**search).clone();
-        let required = false;
-        put_pending_map(&mut item, &PendingMap { search, required });
-    }
     item
 }
 
@@ -63,6 +58,10 @@ pub fn loot_item_with_components(s: &horizon_world::loot::LootStack) -> ItemStac
     }
     for (id, value) in &s.components {
         item.data_mut().set_loot_component(id, value);
+    }
+    // After the components: the search shares `custom_data` with the stack's own.
+    if let Some(search) = &s.exploration {
+        put_pending_map(&mut item, search);
     }
     item
 }
@@ -513,7 +512,7 @@ mod tests {
             names: Vec::new(),
             components: Vec::new(),
         };
-        let mut item = loot_item(&stack);
+        let mut item = loot_item_with_components(&stack);
         assert!(has_pending_map(&item));
         // The rest of custom_data stays.
         if let Some(Tag::Compound(c)) = item
@@ -526,15 +525,15 @@ mod tests {
             c.insert("note".into(), Tag::Int(7));
         }
         let map = take_pending_map(&mut item).unwrap();
-        assert!(!map.required);
         assert_eq!(
-            map.search,
+            map,
             ExplorationMap {
                 destination: "minecraft:on_treasure_maps".into(),
                 decoration: "minecraft:red_x".into(),
                 zoom: 1,
                 search_radius: 50,
                 skip_existing_chunks: false,
+                required: false,
             }
         );
         assert!(!has_pending_map(&item));
@@ -544,12 +543,12 @@ mod tests {
         assert_eq!(custom[0].1.get("note"), Some(&Tag::Int(7)));
         // Only the search: the component goes away with it.
         stack.item = "minecraft:abandoned_camp_map".into();
-        let mut item = loot_item(&stack);
+        let mut item = loot_item_with_components(&stack);
         take_pending_map(&mut item).unwrap();
         assert!(item.data().unwrap().other.is_empty());
         // A plain item has nothing pending.
         stack.exploration = None;
-        assert!(!has_pending_map(&loot_item(&stack)));
+        assert!(!has_pending_map(&loot_item_with_components(&stack)));
     }
 
     /// The End cities' tower tops save their banners' patterns in the

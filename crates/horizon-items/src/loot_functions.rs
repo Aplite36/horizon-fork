@@ -10,18 +10,9 @@ use std::sync::{RwLock, Weak};
 const PENDING_MAP: &str = "horizon:exploration_map";
 const CUSTOM_DATA: &str = "minecraft:custom_data";
 
-/// A search an item waits for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingMap {
-    pub search: ExplorationMap,
-    /// A later `filtered` discards the item when the search finds nothing.
-    pub required: bool,
-}
-
-/// Keeps `map` in the item's `minecraft:custom_data` (which vanilla loads as is).
-pub fn put_pending_map(item: &mut ItemStack, map: &PendingMap) {
-    let search = &map.search;
-    let mut fields = vec![
+/// Keeps `search` in the item's `minecraft:custom_data` (which vanilla loads as is).
+pub fn put_pending_map(item: &mut ItemStack, search: &ExplorationMap) {
+    let fields = [
         (
             "destination",
             Tag::String(search.destination.as_str().into()),
@@ -33,10 +24,8 @@ pub fn put_pending_map(item: &mut ItemStack, map: &PendingMap) {
             "skip_existing_chunks",
             Tag::Byte(i8::from(search.skip_existing_chunks)),
         ),
+        ("required", Tag::Byte(i8::from(search.required))),
     ];
-    if map.required {
-        fields.push(("required", Tag::Byte(1)));
-    }
     let data = item.data_mut();
     let mut custom = match data.other(CUSTOM_DATA) {
         Some(Tag::Compound(custom)) => custom.clone(),
@@ -47,7 +36,7 @@ pub fn put_pending_map(item: &mut ItemStack, map: &PendingMap) {
 }
 
 /// The exploration map search an item still waits for, removed from it.
-pub fn take_pending_map(item: &mut ItemStack) -> Option<PendingMap> {
+pub fn take_pending_map(item: &mut ItemStack) -> Option<ExplorationMap> {
     if !has_pending_map(item) {
         return None;
     }
@@ -70,15 +59,14 @@ pub fn take_pending_map(item: &mut ItemStack) -> Option<PendingMap> {
         Some(Tag::Byte(v)) => Some(i32::from(*v)),
         _ => None,
     };
-    Some(PendingMap {
-        search: ExplorationMap {
-            destination: text("destination")?,
-            decoration: text("decoration")?,
-            zoom: int("zoom").unwrap_or(2).clamp(0, 4) as u8,
-            search_radius: int("search_radius").unwrap_or(50),
-            skip_existing_chunks: int("skip_existing_chunks").unwrap_or(1) != 0,
-        },
-        required: int("required").unwrap_or(0) != 0,
+    Some(ExplorationMap {
+        destination: text("destination")?,
+        decoration: text("decoration")?,
+        zoom: int("zoom").unwrap_or(2).clamp(0, 4) as u8,
+        search_radius: int("search_radius").unwrap_or(50),
+        skip_existing_chunks: int("skip_existing_chunks").unwrap_or(1) != 0,
+        // A world saved before this was kept discards what it doesn't find.
+        required: int("required").unwrap_or(1) != 0,
     })
 }
 
@@ -125,16 +113,18 @@ impl Items {
     }
 }
 
-/// `stack` as the world's loot engine holds it, from its saved form.
-fn to_loot(data: &LootData, stack: &ItemStack, map: bool) -> Option<LootStack> {
+/// `stack` as the world's loot engine holds it, from its saved form ([`loot_of`] keeps only
+/// what a mod's hook can change).
+fn to_loot(data: &LootData, stack: &ItemStack, map: &Option<ExplorationMap>) -> Option<LootStack> {
     let mut loot = data.stack_from_template(&crate::item_data::saved_template(stack))?;
-    loot.map = map;
+    loot.map = map.is_some();
+    loot.exploration = map.clone().map(Box::new);
     Some(loot)
 }
 
 impl<R: RandomSource> LootContext<'_, R> {
-    /// [`Self::modifiers`], with the exploration map the stack waits for held apart from
-    /// its components meanwhile.
+    /// [`Self::modifiers`], with the exploration map the stack waits for held apart, so no
+    /// function or filter reads its marker in `custom_data`.
     pub(super) fn modify(&self, m: &Value, stack: &mut ItemStack, random: &mut R) -> bool {
         if m.is_null() {
             return false;
@@ -147,47 +137,39 @@ impl<R: RandomSource> LootContext<'_, R> {
         threw
     }
 
-    /// The `HolderSet` a `modifier` string names: an id, or a tag's in order.
-    pub(super) fn named_modifiers(
+    /// Runs the item modifiers a `modifier` string names (`HolderSet`): an id, or a tag's in
+    /// order. True when one throws, as in [`Self::modifiers`].
+    pub(super) fn run_named(
         &self,
         name: &Value,
         stack: &mut ItemStack,
-        map: &mut Option<PendingMap>,
+        map: &mut Option<ExplorationMap>,
         random: &mut R,
     ) -> bool {
-        let Some(data) = self.items.loot_data() else {
-            return false;
-        };
-        let named = data.named_modifiers(name);
-        named
-            .into_iter()
-            .any(|f| self.modifiers(f, stack, map, random))
+        self.items.loot_data().is_some_and(|data| {
+            data.named_modifiers(name)
+                .into_iter()
+                .any(|f| self.modifiers(f, stack, map, random))
+        })
     }
 
-    /// `FilteredFunction.run`. A map still to be searched counts as found; when
-    /// not finding it would discard the item, the search decides.
+    /// `FilteredFunction.run`.
     pub(super) fn filtered(
         &self,
         f: &Value,
         stack: &mut ItemStack,
-        map: &mut Option<PendingMap>,
+        map: &mut Option<ExplorationMap>,
         random: &mut R,
     ) -> bool {
         let Some(data) = self.items.loot_data() else {
             return false;
         };
-        let Some(mut loot) = to_loot(&data, stack, map.is_some()) else {
+        let Some(mut loot) = to_loot(&data, stack, map) else {
             return false;
         };
-        let branch = |pass| if pass { &f["on_pass"] } else { &f["on_fail"] };
-        let pass = data.item_matches(&f["item_filter"], &loot);
-        if let Some(map) = map {
-            loot.map = false;
-            let unfound = data.item_matches(&f["item_filter"], &loot);
-            map.required |=
-                unfound != pass && branch(unfound)["type"].as_str() == Some("minecraft:discard");
-        }
-        self.modifiers(branch(pass), stack, map, random)
+        let branch = data.filtered_branch(f, &mut loot);
+        *map = loot.exploration.map(|search| *search);
+        self.modifiers(branch, stack, map, random)
     }
 
     /// `f` run by the world's loot engine, its `condition` already tested.
@@ -195,21 +177,18 @@ impl<R: RandomSource> LootContext<'_, R> {
         &self,
         f: &Value,
         stack: &mut ItemStack,
-        map: &mut Option<PendingMap>,
+        map: &mut Option<ExplorationMap>,
         random: &mut R,
     ) {
         let Some(data) = self.items.loot_data() else {
             return;
         };
-        let Some(before) = to_loot(&data, stack, map.is_some()) else {
+        let Some(before) = to_loot(&data, stack, map) else {
             return;
         };
         let after = data.run_function(f, before.clone(), random);
         if after == before {
             return;
-        }
-        if !after.map {
-            *map = None;
         }
         let patch = after.patch();
         let patch = (!patch.is_empty()).then_some(Tag::Compound(patch));
@@ -217,5 +196,6 @@ impl<R: RandomSource> LootContext<'_, R> {
             crate::item_data::decode_components_for_item(&after.item, patch.as_ref());
         stack.item = Arc::from(after.item.as_str());
         stack.count = after.count.max(0) as u32;
+        *map = after.exploration.map(|search| *search);
     }
 }
