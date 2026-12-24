@@ -1,2 +1,3 @@
 # What a rolled stack keeps on its way into the game: the fixture needs the prepared resources.
 horizon-client game::fishing::fishing_catch_tests::a_catch_keeps_every_component_of_its_loot lib daily resources
+horizon-client game::fishing::fishing_catch_tests::an_emptied_fish_gives_only_its_orb lib daily resources

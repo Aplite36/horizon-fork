@@ -3090,14 +3090,13 @@ impl<R: RandomSource> Context<'_, '_, R> {
                 let Some(Tag::Compound(tag)) = nbt_predicate_tag(&f["tag"]) else {
                     return stack;
                 };
-                let mut data = data.compound(&stack, id);
-                tag_merge_into(&mut data, &tag);
+                let mut merged = data.compound(&stack, id);
+                tag_merge_into(&mut merged, &tag);
                 // `CustomData.update` removes a component it leaves empty.
-                stack.unpatch(id);
-                if !data.is_empty() {
-                    stack
-                        .components
-                        .push((id.to_owned(), Some(Tag::Compound(data))));
+                if merged.is_empty() {
+                    data.remove_component(&mut stack, id);
+                } else {
+                    data.set_component(&mut stack, id, Tag::Compound(merged));
                 }
             }
             "minecraft:enchanted_count_increase" => {
@@ -3378,7 +3377,7 @@ impl<R: RandomSource> Context<'_, '_, R> {
                 if let Some(name) = name {
                     match name {
                         Some(name) => data.set_component(&mut stack, "minecraft:custom_name", name),
-                        None => stack.unpatch("minecraft:custom_name"),
+                        None => data.remove_component(&mut stack, "minecraft:custom_name"),
                     }
                 }
             }

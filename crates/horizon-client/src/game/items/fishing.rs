@@ -902,10 +902,11 @@ impl Game<'_> {
                 biome.as_deref(),
                 hook.open_water,
             );
-            let mut caught: Vec<ItemStack> = items
+            // An empty stack is no item, whatever it was, but still gives its orb.
+            let (mut caught, emptied): (Vec<ItemStack>, Vec<ItemStack>) = items
                 .into_iter()
                 .map(|stack| horizon_client::structure_blocks::loot_item_with_components(&stack))
-                .collect();
+                .partition(|stack| stack.count > 0);
             // ItemFishedEvent may change the catch, rod damage, or cancel rewards.
             let mut rod_damage = if hook.on_ground { 2 } else { 1 };
             if let Some(player) = self.lan_acting_uuid
@@ -942,33 +943,26 @@ impl Game<'_> {
                 let actor = self.provenance_player_actor(self.lan_acting_uuid);
                 let at = bobber.position.map(|v| v.floor() as i32);
                 self.provenance_minted(
-                    caught.iter_mut().filter(|stack| stack.count > 0),
+                    &mut caught,
                     horizon_core::provenance::MintSource::Fishing,
                     actor,
                     at,
                 );
             }
-            for item in caught.iter().cloned() {
-                let fish = self
-                    .res
-                    .items()
-                    .item_tags
-                    .get("minecraft:fishes")
-                    .is_some_and(|tags| tags.contains(&*item.item));
-                let (dx, dy, dz) = (
-                    owner.x - hook.position.x,
-                    owner.y - hook.position.y,
-                    owner.z - hook.position.z,
-                );
-                let v = [
-                    dx * 0.1,
-                    dy * 0.1 + (dx * dx + dy * dy + dz * dz).sqrt().sqrt() * 0.08,
-                    dz * 0.1,
-                ];
-                // An empty stack is no item but still gives its orb.
-                if item.count > 0 {
+            for item in caught.iter().map(Some).chain(emptied.iter().map(|_| None)) {
+                if let Some(item) = item {
+                    let (dx, dy, dz) = (
+                        owner.x - hook.position.x,
+                        owner.y - hook.position.y,
+                        owner.z - hook.position.z,
+                    );
+                    let v = [
+                        dx * 0.1,
+                        dy * 0.1 + (dx * dx + dy * dy + dz * dz).sqrt().sqrt() * 0.08,
+                        dz * 0.1,
+                    ];
                     self.spawn_item(
-                        item,
+                        item.clone(),
                         [hook.position.x, hook.position.y, hook.position.z],
                         v,
                         0,
@@ -978,7 +972,8 @@ impl Game<'_> {
                 // Vanilla constructs a single orb directly; ExperienceOrb.award
                 // would split it and draw a merge id from the level random.
                 self.add_orb([owner.x, owner.y + 0.5, owner.z + 0.5], xp);
-                if fish {
+                let fishes = self.res.items().item_tags.get("minecraft:fishes");
+                if item.is_some_and(|item| fishes.is_some_and(|tag| tag.contains(&*item.item))) {
                     self.award_custom_stat("fish_caught", 1);
                 }
             }
