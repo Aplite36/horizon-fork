@@ -507,6 +507,7 @@ pub(super) fn spawn_loader(
                     });
             let result = root
                 .and_then(|root| {
+                    let prepared = root.prepared().to_path_buf();
                     super::resource_load::load_resources_with_source(
                         root,
                         super::pack_finders::data_packs(&mod_sources),
@@ -522,6 +523,10 @@ pub(super) fn spawn_loader(
                                 sender.send(LoaderMsg::Ui(gui, root.to_path_buf(), source.clone()));
                         },
                     )
+                    .map_err(|error| {
+                        horizon_client::mod_content::discard_if_named(&prepared, &error.to_string())
+                            .map_or(error, Into::into)
+                    })
                 })
                 .map(|mut loaded| {
                     loaded.pack_error = loaded.pack_error.or(pack_error);

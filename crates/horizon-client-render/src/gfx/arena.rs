@@ -230,7 +230,7 @@ impl Arena {
         };
         Self::with_usage(device, 4, capacity, usage, PAGE_BYTES)
     }
-    /// Translucent quads' vertices, which no shader reads as storage: pages
+    /// Translucent quads' vertices: pages
     /// up to `LARGE_PAGE_BYTES`. A page this large has no others to empty into
     /// (`sparsest`): once the view has settled, one far larger than its ranges
     /// in use moves into a new page of their size (`oversized`, `open_page`;
@@ -246,7 +246,7 @@ impl Arena {
         Self::with_usage(device, 4, capacity, usage, LARGE_PAGE_BYTES)
     }
     /// The sorted-index arena and, when `split`, the translucent arena
-    /// (vertices of `stride`) with large pages, which no shader binds;
+    /// (vertices of `stride`) with large pages, which only flat page groups (`flat`) bind;
     /// otherwise translucent quads stay in the section arena. The indices go in
     /// large pages too, unless flat draws (`flat`) bind their pages as storage.
     /// The translucent arena's pages carry looks where the section arena's do (`looks`).
@@ -265,7 +265,13 @@ impl Arena {
         (
             indices,
             split.then(|| {
-                let mut arena = Self::translucent(device, stride, 1 << 18);
+                let mut arena = if flat {
+                    // Its draws read the pages (`vs_section`).
+                    let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE;
+                    Self::with_usage(device, stride, 1 << 18, usage, LARGE_PAGE_BYTES)
+                } else {
+                    Self::translucent(device, stride, 1 << 18)
+                };
                 arena.set_looks(device, looks);
                 arena
             }),
@@ -1805,7 +1811,13 @@ mod tests {
                     assert!(!storage || bytes <= limits.max_storage_buffer_binding_size);
                     assert_eq!(bytes > PAGE_BYTES, split && !flat && large, "{case}");
                     if let Some(t) = translucent {
-                        assert_eq!(t.page_vertices() * 24 > PAGE_BYTES, large, "{case}");
+                        // Flat draws bind them as storage.
+                        let binds = !flat || limits.max_storage_buffer_binding_size > PAGE_BYTES;
+                        assert_eq!(
+                            t.page_vertices() * 24 > PAGE_BYTES,
+                            large && binds,
+                            "{case}"
+                        );
                     }
                 }
             }
@@ -1886,6 +1898,11 @@ mod tests {
                 })
                 .collect();
             meshes.push((99, mesh((0, 0), 64, 0)));
+            // A range no mesh holds (the renderer's shared quad indices), which the
+            // caller moves itself: it must not keep the page from shrinking.
+            let loose = indices.then(|| arena.alloc(&device, &mut encoder, len).unwrap());
+            let held_loose = loose.map(|(page, _)| (page, len));
+            let extra = if indices { span } else { 0 };
             // Grown past `SHRINK_MIN_BYTES` in the same encoder (the writes before
             // reach the grown buffer), then mostly freed, as after a teleport.
             let big = (64u64 << 20).div_ceil(stride);
@@ -1899,7 +1916,14 @@ mod tests {
             arena.video_memory_full = true;
             let held = meshes.iter_mut().map(|(_, s)| s);
             assert_eq!(
-                begin_shrink(&mut arena, &device, held, part, Arena::oversized),
+                begin_shrink(
+                    &mut arena,
+                    &device,
+                    held,
+                    part,
+                    held_loose,
+                    Arena::oversized
+                ),
                 Some(false)
             );
             assert_eq!((arena.closing(), arena.pages.len()), (None, 1));
@@ -1907,12 +1931,23 @@ mod tests {
             arena.video_memory_full = false;
             let held = meshes.iter_mut().map(|(_, s)| s);
             assert_eq!(
-                begin_shrink(&mut arena, &device, held, part, Arena::oversized),
+                begin_shrink(
+                    &mut arena,
+                    &device,
+                    held,
+                    part,
+                    held_loose,
+                    Arena::oversized
+                ),
                 Some(true)
             );
             assert_eq!(arena.closing(), Some(0));
-            // Half as much again as the five meshes' ranges, rounded up to `GRAIN`.
-            let target = (5 * span + (5 * span) / 2).next_multiple_of(GRAIN);
+            // Half as much again as the ranges in use, rounded up to `GRAIN`.
+            let used = 5 * span + extra;
+            let target = (used + used / 2).next_multiple_of(GRAIN);
+            if let Some((page, start)) = loose {
+                arena.release(page, start, len);
+            }
             assert_eq!(arena.pages[1].as_ref().unwrap().capacity, target);
             // New ranges go to the new page meanwhile.
             let upload = arena.alloc(&device, &mut encoder, GRAIN).unwrap();
