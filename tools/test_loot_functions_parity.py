@@ -412,15 +412,20 @@ def program():
     return ops
 
 
-def main():
+def work_dir(prefix):
+    """The driver's `--work-dir`, a new one with `prefix` unless the caller gave one."""
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument('--work-dir', type=Path)
     build = parser.parse_known_args()[0].work_dir
     if build is None:
         driver.lab.LOCAL.mkdir(exist_ok=True)
-        build = Path(tempfile.mkdtemp(prefix='loot-functions-', dir=driver.lab.LOCAL)) / 'run'
+        build = Path(tempfile.mkdtemp(prefix=prefix, dir=driver.lab.LOCAL)) / 'run'
         sys.argv += ['--work-dir', str(build)]
-    build = build.resolve()
+    return build.resolve()
+
+
+def main():
+    build = work_dir('loot-functions-')
     ops = program()
     recorded = [op for op in ops if op['op'] == 'cmd' and op.get('record', True)]
     tables = loot_tables()

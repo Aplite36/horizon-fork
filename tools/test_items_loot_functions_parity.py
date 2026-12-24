@@ -9,8 +9,6 @@ table, break it and read the dropped item. Every record is compared whole, with 
 masks. `test_loot_functions_parity` holds the same functions in the world's engine.
 """
 import sys
-import tempfile
-from pathlib import Path
 
 try:
     from . import test_command_exec_parity as driver
@@ -171,11 +169,7 @@ def program():
 
 
 def main():
-    if '--work-dir' not in sys.argv:
-        driver.lab.LOCAL.mkdir(exist_ok=True)
-        parent = Path(tempfile.mkdtemp(prefix='items-loot-functions-', dir=driver.lab.LOCAL))
-        sys.argv += ['--work-dir', str(parent / 'run')]
-    build = Path(sys.argv[sys.argv.index('--work-dir') + 1]).resolve()
+    build = shared.work_dir('items-loot-functions-')
     ops = program()
     recorded = [op for op in ops if op['op'] == 'cmd' and op.get('record', True)]
     driver.corpus_module.groups = lambda: [('Items loot functions', ops)]

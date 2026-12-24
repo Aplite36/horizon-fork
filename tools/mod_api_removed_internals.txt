@@ -973,3 +973,5 @@ horizon_client::game::commands::item_predicate::unsigned_byte_of  #27686
 horizon_client_core::potions::Category  #27686
 horizon_client_core::potions::EffectDef  #27686
 horizon_client_core::potions::EffectModifierDef  #27686
+# Searches the maps of any roll now, held ones too (`search_loot_maps`).
+horizon_client::game::maps::Game<'_>::resolve_pending_map  #27684
