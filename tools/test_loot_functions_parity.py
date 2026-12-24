@@ -343,12 +343,13 @@ CASES = [
     ('stack size a new item has', 'diamond', [patch(max_stack_size=16), item('ender_pearl')]),
     ('rarity a new item has', 'diamond', [patch(rarity='rare'), item('beacon')]),
     ('removal a new item lacks', 'diamond_sword', [without('max_damage'), item('diamond')]),
-    ('default item name', 'diamond', [fn('set_name', name={'translate': 'item.minecraft.diamond'}, target='item_name')]),
+    ('default item name', 'diamond',
+     [fn('set_name', name={'translate': 'item.minecraft.diamond'}, target='item_name')]),
     ('inner redundant patches', 'shulker_box',
      [patch(container=[{'slot': 0, 'item': {'id': 'diamond', 'components': {'max_stack_size': 64, '!damage': {}}}}]),
       fn('modify_contents', component='container', modifier=ench('unbreaking', 1))]),
     ('inner damage to 0 and back', 'shulker_box',
-     [patch(container=[{'slot': 0, 'item': {'id': 'stick', 'components': {
+     [patch(container=[{'slot': 0, 'item': {'id': 'saddle', 'components': {
          'max_damage': 100000, 'damage': 50000}}}]),
       fn('modify_contents', component='container', modifier=[fn('set_damage', damage=1.0)]),
       fn('modify_contents', component='container', modifier=DAMAGED)]),
