@@ -37,7 +37,7 @@ impl LootStack {
             ..Self::new("minecraft:air")
         }
     }
-    /// `ItemStack.typeHolder`: air for an empty stack.
+    /// The item, or air for an empty stack, as `ItemStack.typeHolder` gives it.
     pub(super) fn item(&self) -> &str {
         if self.is_empty() {
             "minecraft:air"
@@ -48,7 +48,7 @@ impl LootStack {
     pub(super) fn is(&self, item: &str) -> bool {
         self.item() == item
     }
-    /// `EnchantmentHelper.getComponentType`: the component `enchantments` holds.
+    /// The component `enchantments` holds, as `EnchantmentHelper.getComponentType` picks it.
     pub(super) fn enchantments_id(&self) -> &'static str {
         if self.item == "minecraft:enchanted_book" {
             STORED_ENCHANTMENTS

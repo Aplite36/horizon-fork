@@ -24,7 +24,7 @@ pub trait ItemLookup {
     fn snbt(&self, text: &str) -> Option<Tag>;
     /// `Objects.equals` on two decoded values of the component `id`.
     fn component_equals(&self, id: &str, have: &Tag, want: &Tag, depth: usize) -> bool;
-    /// `Component.equals`.
+    /// `MutableComponent.equals`.
     fn text_equals(&self, a: &Tag, b: &Tag) -> bool;
 }
 
