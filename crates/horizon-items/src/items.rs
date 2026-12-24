@@ -2424,8 +2424,8 @@ impl<R: RandomSource> LootContext<'_, R> {
                 // A throw in this pool's or the table's functions unwinds
                 // before the stack is accepted: discard it, roll no more.
                 let mut pool_sink = |random: &mut R, mut stack: ItemStack, emitted: bool| -> bool {
-                    if ctx.modifiers(&pool["modifier"], &mut stack, random)
-                        || ctx.modifiers(&table["modifier"], &mut stack, random)
+                    if ctx.modify(&pool["modifier"], &mut stack, random)
+                        || ctx.modify(&table["modifier"], &mut stack, random)
                     {
                         return true;
                     }
