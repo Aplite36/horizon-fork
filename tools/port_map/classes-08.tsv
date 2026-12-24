@@ -118,9 +118,9 @@ LimitCount.run	port	crates/horizon-world/src/loot.rs::Context::run	gap: minor: l
 LootItemConditionalFunction.apply	port	crates/horizon-world/src/loot.rs::Context::modify	condition check, then run
 LootItemConditionalFunction.commonFields	skip:java		codec fields
 LootItemFunction.decorate	port	crates/horizon-world/src/loot.rs::Context::modify	function applied to a drop
-ModifyContainerContents.run	missing		minor: no vanilla loot table uses modify_contents
+ModifyContainerContents.run	port	crates/horizon-world/src/loot.rs::Context::modify	minor: a bundle keeps its order and has no weight limit
 SequenceFunction.compose	port	crates/horizon-world/src/loot.rs::Context::run	sequence arm: a list, one function or a #tag of item modifiers
-SetAttributesFunction	missing		minor: set_attributes is not ported; no vanilla loot table uses it
+SetAttributesFunction	port	crates/horizon-world/src/loot.rs::Context::modify	
 SetAttributesFunction.ModifierBuilder.build	skip:java		builder
 SetBannerPatternFunction.run	port	crates/horizon-world/src/loot.rs::Context::run	the set_banner_pattern arm: the table's layers replace the component's list, or with append follow it; `crates/horizon-items/src/item_data.rs::StackData::set_loot_component` dresses the banner from the component
 SetBannerPatternFunction.Builder	skip:java		builder
@@ -137,8 +137,8 @@ SetCustomModelDataFunction.validate	skip:data		validation at datapack load
 SetEnchantmentsFunction.run	port	crates/horizon-world/src/loot.rs::Context::run	set_enchantments arm
 SetEnchantmentsFunction.validate	skip:data		validation at datapack load
 SetEnchantmentsFunction.Builder	skip:java		builder
-SetFireworkExplosionFunction.apply	missing		minor: no vanilla loot table uses set_firework_explosion
-SetFireworksFunction.apply	missing		minor: no vanilla loot table uses set_fireworks
+SetFireworkExplosionFunction.apply	port	crates/horizon-world/src/loot.rs::Context::modify	
+SetFireworksFunction.apply	port	crates/horizon-world/src/loot.rs::Context::modify	
 SetInstrumentFunction.run	port	crates/horizon-world/src/loot.rs::Context::run	the random option becomes the item's minecraft:instrument component, unless it is the item's default
 SetItemCountFunction.run	port	crates/horizon-world/src/loot.rs::Context::run	set_count arm
 SetItemCountFunction.setCount	skip:java		builder factory

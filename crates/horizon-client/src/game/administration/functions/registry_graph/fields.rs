@@ -123,10 +123,17 @@ impl Fields {
             return;
         };
         let path = format!("{path}.{field}");
-        // `LootItemFunctions.DIRECT_CODEC` also reads `SequenceFunction.INLINE_CODEC`, which
-        // takes a tag where one modifier goes.
-        if registry == Registry::Modifier && child.as_str().is_some_and(|s| s.starts_with('#')) {
-            self.set(child, registry, &format!("{path}.functions"));
+        // `LootItemFunctions.DIRECT_CODEC` also reads `SequenceFunction.INLINE_CODEC`, and
+        // `SlotSources.DIRECT_CODEC` a group's: a tag where one modifier or source goes.
+        let inline = match registry {
+            Registry::Modifier => Some("functions"),
+            Registry::Slots => Some("terms"),
+            _ => None,
+        };
+        if let Some(list) = inline
+            && child.as_str().is_some_and(|s| s.starts_with('#'))
+        {
+            self.set(child, registry, &format!("{path}.{list}"));
         } else {
             self.holder(child, registry, &path);
         }

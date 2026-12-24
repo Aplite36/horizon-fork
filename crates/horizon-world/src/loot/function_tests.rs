@@ -1,5 +1,5 @@
-//! Chest loot's functions against what vanilla 26.4.1 left in the same chest
-//! (tools/test_loot_functions_parity.py runs both games).
+//! Chest loot's functions against what vanilla 26.4.1 left in a chest with the same functions;
+//! tools/test_loot_functions_parity.py runs both games over most of them.
 use super::*;
 use horizon_core::nbt::parse_snbt;
 use serde_json::json;
@@ -13,7 +13,7 @@ fn rolled(name: &str, item: &str, modifier: Value) -> Option<(LootData, LootStac
     let _ = std::fs::remove_dir_all(&root);
     let table = json!({"type": "minecraft:chest", "pools": [{"rolls": 1, "entries": [
         {"type": "minecraft:item", "name": format!("minecraft:{item}"), "modifier": modifier}]}]});
-    let sword = json!({"minecraft:max_damage": 1561, "minecraft:damage": 0, "minecraft:max_stack_size": 1,
+    let sword = json!({"minecraft:max_damage": 1561, "minecraft:damage": 0, "minecraft:max_stack_size": 1, "minecraft:enchantments": {},
         "minecraft:attribute_modifiers": [{"type": "minecraft:attack_damage", "id": "minecraft:base_attack_damage",
             "amount": 6, "operation": "add_value", "slot": "mainhand"}]});
     for (path, value) in [
@@ -566,6 +566,15 @@ fn a_function_replaces_earlier_patches_of_its_component() {
         ("diamond_sword", damage(true, 0.5), "damage", "219"),
         ("diamond_sword", damage(false, 1.0), "damage", ""),
         (
+            "diamond_sword",
+            json!([
+                function("set_damage", json!({"damage": 0.5})),
+                components(json!({"damage": 0}))
+            ]),
+            "damage",
+            "",
+        ),
+        (
             "firework_rocket",
             json!(function(
                 "set_fireworks",
@@ -573,6 +582,15 @@ fn a_function_replaces_earlier_patches_of_its_component() {
             )),
             "fireworks",
             "{explosions:[{shape:\"star\"}],flight_duration:1b}",
+        ),
+        (
+            "firework_rocket",
+            json!([
+                components(json!({"fireworks": {"flight_duration": 200}})),
+                function("set_fireworks", json!({"explosions": [{"shape": "star"}]}))
+            ]),
+            "fireworks",
+            "{explosions:[{shape:\"star\"}],flight_duration:-56b}",
         ),
         (
             "firework_rocket",
@@ -626,6 +644,27 @@ fn a_function_replaces_earlier_patches_of_its_component() {
             "",
         ),
     ];
+    let removals = [
+        (enchant(json!({"minecraft:sharpness": 3})), "enchantments"),
+        (function("set_damage", json!({"damage": 0.5})), "damage"),
+        (data("{a:1}"), "custom_data"),
+        (function("set_name", json!({"name": "hi"})), "custom_name"),
+        (components(json!({"max_damage": 5})), "max_damage"),
+    ];
+    for (i, (set, id)) in removals.into_iter().enumerate() {
+        let (data, stack) = rolled(
+            &format!("removed-{i}"),
+            "diamond_sword",
+            json!([set, removed(id)]),
+        )
+        .unwrap();
+        let id = format!("minecraft:{id}");
+        let kept = data.default_component(&stack.item, &id).is_some();
+        assert_eq!(data.component(&stack, &id), None, "{id}");
+        let removal = (format!("!{id}"), Some(Tag::Compound(Compound::default())));
+        assert_eq!(stack.components, if kept { vec![removal] } else { vec![] });
+        assert!(stack.names.is_empty() && stack.enchantments.is_empty() && stack.damage == 0);
+    }
     for (i, (item, modifier, id, want)) in cases.into_iter().enumerate() {
         let text = modifier.to_string();
         let (data, stack) = rolled(&format!("over-{i}"), item, modifier).unwrap();
@@ -640,10 +679,31 @@ fn a_function_replaces_earlier_patches_of_its_component() {
         } else {
             let have = data.component(&stack, &id).unwrap();
             let want = parse_snbt(want).unwrap().0;
-            assert!(same_value(&have, &want), "{have:?} {text}");
+            assert!(same_value(&have, &want, false), "{have:?} {text}");
             assert!(stack.components.len() < 2, "{:?} {text}", stack.components);
         }
     }
+    // The item goes on being damageable when only its patches make it so.
+    let patched = components(json!({"max_damage": 100, "damage": 50}));
+    let repaired = function("set_damage", json!({"damage": 1.0}));
+    let (data, stack) = rolled("over-zero", "stick", json!([patched, repaired])).unwrap();
+    assert_eq!(
+        data.component(&stack, "minecraft:damage"),
+        Some(Tag::Int(0))
+    );
+    // Ids inside a container get their namespaces too.
+    let inner = json!({"id": "diamond_sword", "components": {"damage": 5}});
+    let held = components(json!({"container": [{"slot": 0, "item": inner}]}));
+    let half = function("set_damage", json!({"damage": 0.5}));
+    let modify = function(
+        "modify_contents",
+        json!({"component": "container", "modifier": half}),
+    );
+    let (data, stack) = rolled("over-inner", "shulker_box", json!([held, modify])).unwrap();
+    let want =
+        "[{slot:0,item:{id:\"minecraft:diamond_sword\",components:{\"minecraft:damage\":780}}}]";
+    let want = parse_snbt(want).unwrap().0;
+    assert_eq!(data.component(&stack, "minecraft:container"), Some(want));
     let name = function("set_name", json!({"name": "hi"}));
     let (_, stack) = rolled(
         "over-name",

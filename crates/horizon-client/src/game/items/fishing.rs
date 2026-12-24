@@ -20,7 +20,6 @@ use horizon_core::{
     random::{EntityRandom, LegacyRandom, LevelRandom, RandomSource},
 };
 use horizon_protocol::entity_data::{Value, serializer};
-use std::sync::Arc;
 
 #[path = "fishing/impact.rs"]
 mod impact;
@@ -905,30 +904,8 @@ impl Game<'_> {
             );
             let mut caught: Vec<ItemStack> = items
                 .into_iter()
-                .map(|stack| {
-                    let mut item = ItemStack {
-                        stack_id: horizon_core::provenance::StackId::NONE,
-                        item: Arc::from(stack.item.as_str()),
-                        count: stack.count.max(1) as u32,
-                        damage: stack.damage.max(0) as u32,
-                        extra: None,
-                    };
-                    for (id, level) in &stack.enchantments {
-                        if &*item.item == "minecraft:enchanted_book" {
-                            horizon_client::item_data::set_level(
-                                &mut item.data_mut().stored_enchantments,
-                                id,
-                                (*level).max(0) as u32,
-                            );
-                        } else {
-                            item.enchant(id, (*level).max(0) as u32);
-                        }
-                    }
-                    if let Some(potion) = &stack.potion {
-                        item = item.with_potion(potion);
-                    }
-                    item
-                })
+                .filter(|stack| !stack.is_empty())
+                .map(|stack| horizon_client::structure_blocks::loot_item_with_components(&stack))
                 .collect();
             // ItemFishedEvent may change the catch, rod damage, or cancel rewards.
             let mut rod_damage = if hook.on_ground { 2 } else { 1 };

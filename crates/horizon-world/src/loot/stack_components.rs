@@ -66,11 +66,24 @@ impl LootStack {
                 None => (k == id).then_some(value.as_ref()),
             })
     }
-    /// Drop every patch of `id`, a removal and a set name included.
-    pub(super) fn unpatch(&mut self, id: &str) {
+    /// Drop the removal of `id` and the field that holds its value.
+    pub(super) fn forget(&mut self, id: &str) {
         self.names.retain(|(k, _)| k != id);
         self.components
-            .retain(|(k, _)| k.strip_prefix('!').unwrap_or(k) != id);
+            .retain(|(k, _)| k.strip_prefix('!') != Some(id));
+        match id {
+            "minecraft:damage" => self.damage = 0,
+            "minecraft:potion_contents" => self.potion = None,
+            "minecraft:ominous_bottle_amplifier" => self.ominous_amplifier = None,
+            "minecraft:suspicious_stew_effects" => self.stew_effects.clear(),
+            id if id == self.enchantments_id() => self.enchantments.clear(),
+            _ => {}
+        }
+    }
+    /// Drop every patch of `id`: its value or its removal.
+    pub(super) fn unpatch(&mut self, id: &str) {
+        self.forget(id);
+        self.components.retain(|(k, _)| k != id);
     }
     /// `PotionContents.withPotion` over the contents the stack has.
     pub(super) fn set_potion(&mut self, potion: String) {
@@ -98,8 +111,8 @@ impl LootStack {
             let id = tag_str(tag.get("id")?)?;
             Some((id, tag.get("duration").and_then(int_of)? as i32))
         };
-        self.stew_effects = effects.iter().filter_map(effect).collect();
         self.unpatch(ID);
+        self.stew_effects = effects.iter().filter_map(effect).collect();
     }
     /// Take a patched enchantment component into `enchantments`. False when the stack has
     /// none to write to (`EnchantmentHelper.updateEnchantments` returns there).
@@ -109,8 +122,9 @@ impl LootStack {
             return false;
         }
         if let Some(Some(tag)) = self.patched(id) {
-            self.enchantments = levels(tag);
+            let levels = levels(tag);
             self.unpatch(id);
+            self.enchantments = levels;
         }
         true
     }
@@ -139,12 +153,35 @@ impl LootData {
     fn default_component(&self, item: &str, id: &str) -> Option<Tag> {
         self.defaults.get(item)?.get(id).and_then(json_tag)
     }
+    pub(super) fn is_default(&self, item: &str, id: &str, value: &Tag) -> bool {
+        self.default_component(item, id)
+            .is_some_and(|default| self.component_equals(id, &default, value, 0))
+    }
     /// `PatchedDataComponentMap.set`: a value equal to the item's default is no patch.
     pub(super) fn set_component(&self, stack: &mut LootStack, id: &str, value: Tag) {
         stack.unpatch(id);
-        let default = self.default_component(&stack.item, id);
-        if default.is_none_or(|default| !same_value(&default, &value)) {
+        if !self.is_default(&stack.item, id, &value) {
             stack.components.push((id.to_owned(), Some(value)));
+        }
+    }
+    /// `PatchedDataComponentMap.remove`: only an item with a default keeps the removal.
+    pub(super) fn remove_component(&self, stack: &mut LootStack, id: &str) {
+        stack.unpatch(id);
+        if self.default_component(&stack.item, id).is_some() {
+            let removal = (format!("!{id}"), Some(Tag::Compound(Compound::default())));
+            stack.components.push(removal);
+        }
+    }
+    /// [`Self::set_component`] for the damage or an ominous bottle's amplifier, whose
+    /// fields can't tell a 0 from no value.
+    pub(super) fn set_number(&self, stack: &mut LootStack, id: &str, value: i32) {
+        self.set_component(stack, id, Tag::Int(value));
+        if value != 0 && stack.patched(id).is_some() {
+            stack.unpatch(id);
+            match id {
+                "minecraft:damage" => stack.damage = value,
+                _ => stack.ominous_amplifier = Some(value),
+            }
         }
     }
     /// The compound component `id`, empty when the stack has none.
@@ -216,16 +253,24 @@ impl ItemLookup for LootData {
         nbt_predicate_tag(&Value::String(text.to_owned()))
     }
     fn component_equals(&self, id: &str, have: &Tag, want: &Tag, _depth: usize) -> bool {
-        if !matches!(id, "minecraft:custom_data" | "minecraft:bucket_entity_data") {
-            return same_value(&decoded(id, have), &decoded(id, want));
-        }
-        match want {
-            Tag::String(text) => self.snbt(&text.to_string_lossy()).as_ref() == Some(have),
-            _ => have == want,
+        match (id, want) {
+            ("minecraft:custom_data" | "minecraft:bucket_entity_data", Tag::String(text)) => {
+                self.snbt(&text.to_string_lossy()).as_ref() == Some(have)
+            }
+            ("minecraft:custom_data" | "minecraft:bucket_entity_data", _) => have == want,
+            (
+                "minecraft:custom_name"
+                | "minecraft:item_name"
+                | "minecraft:lore"
+                | "minecraft:written_book_content"
+                | "minecraft:writable_book_content",
+                _,
+            ) => same_value(have, want, false),
+            _ => same_value(&decoded(id, have), &decoded(id, want), true),
         }
     }
     fn text_equals(&self, a: &Tag, b: &Tag) -> bool {
-        same_value(a, b)
+        same_value(a, b, false)
     }
 }
 
@@ -280,16 +325,11 @@ fn patch(tag: &Tag) -> Tag {
     Tag::Compound(entries.iter().map(entry).collect())
 }
 
-/// A saved value with what its codec fills in: default namespaces and omitted fields.
+/// A saved value with the fields its codec fills in.
 fn decoded(id: &str, tag: &Tag) -> Tag {
     match (id, tag) {
         (ENCHANTMENTS | STORED_ENCHANTMENTS, _) => levels_tag(&levels(tag)),
-        ("minecraft:potion_contents", Tag::String(_)) => Tag::compound([("potion", named(tag))]),
-        ("minecraft:potion_contents", _) => with(tag, &[("potion", named)]),
-        ("minecraft:instrument" | "minecraft:jukebox_playable" | "minecraft:item_model", _) => {
-            named(tag)
-        }
-        ("minecraft:trim", _) => with(tag, &[("material", named), ("pattern", named)]),
+        ("minecraft:potion_contents", Tag::String(_)) => Tag::compound([("potion", tag.clone())]),
         ("minecraft:bundle_contents" | "minecraft:charged_projectiles", Tag::List(items)) => {
             Tag::List(items.iter().map(template).collect())
         }
@@ -313,9 +353,10 @@ fn decoded(id: &str, tag: &Tag) -> Tag {
     }
 }
 
-/// Two saved values that decode alike: numbers by value whatever their width, and a text
-/// component with only a `text` as its plain string.
-fn same_value(a: &Tag, b: &Tag) -> bool {
+/// Two saved values that decode alike: numbers by value whatever their width, a text
+/// component with only a `text` as its plain string, and with `ids` a string without a
+/// namespace as the `minecraft` id (no other string a codec reads holds a colon).
+fn same_value(a: &Tag, b: &Tag, ids: bool) -> bool {
     let plain = |tag: &Tag| match tag {
         Tag::Compound(map) if map.len() == 1 + usize::from(tag.get("type").is_some()) => {
             tag.get("text").cloned()
@@ -324,15 +365,16 @@ fn same_value(a: &Tag, b: &Tag) -> bool {
     };
     match (a, b) {
         (Tag::List(a), Tag::List(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b, ids))
         }
         (Tag::Compound(x), Tag::Compound(y)) => {
             x.len() == y.len()
                 && x.iter()
-                    .all(|(key, a)| y.get(key).is_some_and(|b| same_value(a, b)))
+                    .all(|(key, a)| y.get(key).is_some_and(|b| same_value(a, b, ids)))
         }
         (Tag::Compound(_), Tag::String(_)) => plain(a).as_ref() == Some(b),
         (Tag::String(_), Tag::Compound(_)) => plain(b).as_ref() == Some(a),
+        (Tag::String(_), Tag::String(_)) if ids => named(a) == named(b),
         _ => match (double_of(a), double_of(b)) {
             (Some(a), Some(b)) => a == b,
             _ => a == b,

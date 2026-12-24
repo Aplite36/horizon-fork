@@ -75,6 +75,7 @@ DAMAGED = fn('set_damage', damage=0.5)
 SWIFT = fn('set_potion', id='minecraft:swiftness')
 ATTACK = {'id': 'example:x', 'attribute': 'minecraft:attack_damage', 'amount': 3,
           'operation': 'add_value', 'slot': ['mainhand', 'offhand']}
+INNER = patch(container=[{'slot': 0, 'item': {'id': 'diamond_pickaxe', 'components': {'damage': 5}}}])
 BRANCH = dict(on_pass=count(2), on_fail=count(7))
 
 TRIM = fn('set_components',
@@ -258,6 +259,58 @@ CASES = [
       fn('set_custom_model_data', floats={'values': [1.0], 'mode': 'replace_all'})]),
     ('loot table after removal', 'chest',
      [without('container_loot'), fn('set_loot_table', loot_table_id='minecraft:chests/simple_dungeon', seed=4)]),
+    ('pages after removal', 'written_book',
+     [without('written_book_content'), fn('set_written_book_pages', pages=['a'], mode='replace_all')]),
+    ('writable pages after removal', 'writable_book',
+     [without('writable_book_content'), fn('set_writable_book_pages', pages=['a'], mode='replace_all')]),
+    ('repaired saddle', 'saddle', [patch(max_damage=100000, damage=50), fn('set_damage', damage=1.0)]),
+    ('damage then default patch', 'diamond_pickaxe', [DAMAGED, patch(damage=0)]),
+    ('patch equal to the default', 'diamond', [patch(max_stack_size=64)]),
+    ('trail and twinkle', 'firework_star', [fn('set_firework_explosion', trail=True, twinkle=True)]),
+    ('amplifier too high', 'ominous_bottle', [fn('set_ominous_bottle_amplifier', amplifier=9)]),
+    ('amplifier 0 on a diamond', 'diamond', [fn('set_ominous_bottle_amplifier', amplifier=0)]),
+    ('tooltips by bare id', 'diamond',
+     [fn('toggle_tooltips', toggles={'minecraft:lore': False, 'minecraft:trim': False}),
+      fn('toggle_tooltips', toggles={'lore': True, 'trim': False})]),
+    # A removal takes an earlier value away.
+    ('bundle then removal', 'bundle', [BUNDLE, without('bundle_contents')]),
+    ('enchantments then removal', 'diamond_sword', [ench('sharpness', 3), without('enchantments')]),
+    ('name then removal', 'diamond', [fn('set_name', name='hi'), without('custom_name')]),
+    ('data then removal', 'diamond', [data('{a:1}'), without('custom_data')]),
+    ('lore then removal', 'diamond', [lore('replace_all', 'a'), without('lore')]),
+    ('damage then removal', 'diamond_pickaxe', [DAMAGED, without('damage')]),
+    ('potion then removal', 'potion', [SWIFT, without('potion_contents')]),
+    ('stew then removal', 'suspicious_stew', [STEW, without('suspicious_stew_effects')]),
+    ('amplifier then removal', 'ominous_bottle',
+     [fn('set_ominous_bottle_amplifier', amplifier=2), without('ominous_bottle_amplifier')]),
+    # Container contents.
+    ('bare ids in a container', 'shulker_box', [INNER, fn('modify_contents', component='container', modifier=DAMAGED)]),
+    ('filter bare ids in a container', 'shulker_box',
+     [INNER, when(on_pass=without('container'), predicates=has(container={'items': {'contains': [
+         {'items': 'minecraft:diamond_pickaxe', 'predicates': has(damage={'damage': 5})}]}}))]),
+    ('enchanted book in a box', 'shulker_box',
+     [fn('set_contents', component='minecraft:container', entries=[{
+         'type': 'minecraft:item', 'name': 'minecraft:diamond_sword',
+         'modifier': [ench('sharpness', 3), item('enchanted_book'), ench('mending', 1)]}]),
+      fn('modify_contents', component='minecraft:container', modifier=ench('unbreaking', 1))]),
+    # More empty stacks.
+    ('dyes on empty', 'leather_helmet', [EMPTY, fn('set_random_dyes', number_of_dyes=2)]),
+    ('map on empty', 'map', [EMPTY, fn('exploration_map', destination='#minecraft:on_treasure_maps'), ONE]),
+    ('random levels on empty', 'diamond_sword',
+     [EMPTY, fn('set_enchantments', enchantments={
+         'minecraft:sharpness': {'type': 'minecraft:uniform', 'min': 1, 'max': 5}}), DRAWS]),
+    # Tags and bare ids in filters.
+    ('trim pattern tag', 'iron_helmet',
+     [TRIM, when(predicates=has(trim={'pattern': '#parity:lf_coast'}), **BRANCH)]),
+    ('song tag', 'music_disc_13',
+     [when(predicates=has(jukebox_playable={'song': '#parity:lf_songs'}), **BRANCH)]),
+    ('attribute tag', 'diamond_sword',
+     [when(predicates=has(attribute_modifiers={'modifiers': {'contains': [
+         {'attribute': '#parity:lf_attack'}]}}), **BRANCH)]),
+    ('exact bare sound', 'diamond', [when(components={'minecraft:break_sound': 'entity.item.break'}, **BRANCH)]),
+    ('exact bare tooltip', 'diamond',
+     [fn('toggle_tooltips', toggles={'minecraft:lore': False}),
+      when(components={'minecraft:tooltip_display': {'hidden_components': ['lore']}}, **BRANCH)]),
     # Function references.
     ('single function object', 'diamond', [fn('sequence', functions=count(6))]),
     ('single function name', 'diamond', [fn('sequence', functions='parity:lf_four')]),
@@ -270,6 +323,9 @@ PACK_FILES = {
     'item_modifier/lf_four.json': count(4),
     'tags/item_modifier/lf_all.json': {'values': ['parity:lf_four']},
     'tags/trim_material/lf_metal.json': {'values': ['minecraft:gold']},
+    'tags/trim_pattern/lf_coast.json': {'values': ['minecraft:coast']},
+    'tags/jukebox_song/lf_songs.json': {'values': ['minecraft:13']},
+    'tags/attribute/lf_attack.json': {'values': ['minecraft:attack_damage']},
 }
 
 
@@ -294,10 +350,11 @@ def program():
     cmd('/forceload add 0 0 15 31', 'forceload', 2)
     ops.append(dict(op='settle', required_chunks=[[0, 0], [0, 1]]))
     cmd('/fill 0 199 0 15 199 31 stone', 'floor', 512)
+    cmd('/fill 0 203 0 15 203 31 stone', 'second-floor', 512)
     cmd('/tp @s 15.5 200 15.5 0 0', 'owner-position', 1)
     for i, (label, _, _) in enumerate(CASES):
         # A gap on every side, so no two chests join.
-        at = f'{2 * (i % 8)} 200 {2 * (i // 8)}'
+        at = f'{2 * (i % 8)} {200 + 4 * (i // 128)} {2 * (i // 8 % 16)}'
         cmd(f'/setblock {at} chest{{LootTable:"parity:lf_{i}",LootTableSeed:1L}}', f'{label}: place', 1)
         cmd(f'/execute if items block {at} container.* *', f'{label}: unpack', admission=False)
         cmd(f'/data get block {at}', f'{label}: chest', admission=False)
