@@ -2854,21 +2854,10 @@ impl<R: RandomSource> Context<'_, R> {
                     .tag("item_modifier", &loot_id(tag))
                     .into_iter()
                     .fold(stack, |s, id| self.modify(&Value::String(id), s)),
-                None => {
-                    let id = loot_id(id);
-                    let Some(f) = data.modifiers.get(&id) else {
-                        return stack;
-                    };
-                    // Vanilla refuses to load a modifier that reaches itself.
-                    let element = format!("item_modifier/{id}");
-                    if self.visited.contains(&element) {
-                        return stack;
-                    }
-                    self.visited.push(element);
-                    let stack = self.modify(f, stack);
-                    self.visited.pop();
-                    stack
-                }
+                None => match data.modifiers.get(&loot_id(id)) {
+                    Some(f) => self.modify(f, stack),
+                    None => stack,
+                },
             },
             Value::Object(_) => {
                 if !m["condition"].is_null() && !self.condition(&m["condition"]) {

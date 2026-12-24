@@ -522,3 +522,30 @@ fn a_mods_tag_entries_that_name_nothing_leave_the_others() {
     let error = check(&[&content, &hides]).err().unwrap();
     assert!(error.to_string().contains("minecraft:x"), "{error}");
 }
+
+/// `SequenceFunction.INLINE_CODEC`: a tag stands where one modifier goes, but not in a list.
+#[test]
+fn a_modifier_field_takes_a_tag() {
+    let graph = |modifier: Value| {
+        let mut graph = Graph::default();
+        graph.values.insert(
+            Key::element(Registry::Modifier, "p:one".into()),
+            json!({"type": "minecraft:discard"}),
+        );
+        graph.values.insert(
+            Key::element(Registry::Table, "p:table".into()),
+            json!({"pools": [{"rolls": 1, "entries": [
+                {"type": "minecraft:item", "name": "minecraft:stick", "modifier": modifier}]}]}),
+        );
+        let tag = Key {
+            registry: Registry::Modifier,
+            id: "p:all".into(),
+            tag: true,
+        };
+        graph.tags.insert(tag, vec![("p:one".into(), true)]);
+        graph.validate().is_ok()
+    };
+    assert!(graph(json!("#p:all")));
+    assert!(!graph(json!("#p:absent")));
+    assert!(!graph(json!(["#p:all"])));
+}

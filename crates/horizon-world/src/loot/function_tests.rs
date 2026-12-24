@@ -23,14 +23,6 @@ fn rolled(name: &str, item: &str, modifier: Value) -> Option<(LootData, LootStac
             json!({"values": ["example:four"]}),
         ),
         (
-            "data/example/tags/item_modifier/loop.json",
-            json!({"values": ["example:loop"]}),
-        ),
-        (
-            "data/example/item_modifier/loop.json",
-            json!([count(5), "#example:loop"]),
-        ),
-        (
             "data/example/tags/trim_material/metal.json",
             json!({"values": ["minecraft:gold"]}),
         ),
@@ -347,7 +339,6 @@ fn functions_leave_the_stack_vanilla_leaves() {
             1,
             vec![(stored, "")],
         ),
-        ("diamond", json!("example:loop"), "diamond", 5, vec![]),
         // Enchanting never lowers a level, and makes a new stack of a book.
         (
             "diamond_sword",

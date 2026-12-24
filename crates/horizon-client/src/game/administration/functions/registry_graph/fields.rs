@@ -119,8 +119,16 @@ impl Fields {
     }
 
     fn field(&mut self, value: &Value, field: &str, registry: Registry, path: &str) {
-        if let Some(child) = value.get(field) {
-            self.holder(child, registry, &format!("{path}.{field}"));
+        let Some(child) = value.get(field) else {
+            return;
+        };
+        let path = format!("{path}.{field}");
+        // `LootItemFunctions.DIRECT_CODEC` also reads `SequenceFunction.INLINE_CODEC`, which
+        // takes a tag where one modifier goes.
+        if registry == Registry::Modifier && child.as_str().is_some_and(|s| s.starts_with('#')) {
+            self.set(child, registry, &format!("{path}.functions"));
+        } else {
+            self.holder(child, registry, &path);
         }
     }
 
