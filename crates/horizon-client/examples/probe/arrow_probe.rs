@@ -290,6 +290,10 @@ pub fn main() -> Result<()> {
                                         pos.x, pos.y, pos.z, lit.0
                                     ));
                                 }
+                                // No scenario burns an arrow in powder snow or a cauldron.
+                                BlockReaction::PutOut => {
+                                    events.push(format!("put-out {},{},{}", pos.x, pos.y, pos.z))
+                                }
                             },
                             ArrowEvent::HitBlock { pos, weapon, .. } => events.push(format!(
                                 "hit-block {} {} {} {}",

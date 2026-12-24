@@ -74,6 +74,7 @@ except ImportError:
 
 NAME = 'world-spawn-parity'
 PARITY_SHARDS = 4
+VANILLA_ATTEMPTS = 3
 REPORT = 1891623539983467248
 SEEDS = [REPORT, 12345, -7046029254386353131, 987654321987, 4242, -1, 0x5DEECE66D, 20260607, 777, 0]
 RESOURCES = lab.RESOURCES
@@ -146,7 +147,7 @@ def world_spawn(command, directory, seed, log_name):
 def usual_spawn(first, create):
     """The spawn vanilla gives twice in three worlds: `first` and up to two more from `create`; `first` without one."""
     spawns = [first]
-    while len(spawns) < 3:
+    while len(spawns) < VANILLA_ATTEMPTS:
         spawns.append(create())
         spawn, count = Counter(spawns).most_common(1)[0]
         if count == 2:
@@ -236,8 +237,9 @@ def main():
             print(f'{"ok  " if ok else "DIFF"} {seed}: vanilla {a[0]} {a[1]} {a[2]} / horizon {b[0]} {b[1]} {b[2]} '
                   f'(origin chunk {vanilla[seed][2]} {vanilla[seed][3]}; {took:.0f}s)', flush=True)
             if ok:
-                for path in build.glob(f'*-{seed}*'):
-                    shutil.rmtree(path, ignore_errors=True)
+                shutil.rmtree(build / f'horizon-{seed}', ignore_errors=True)
+                for attempt in range(1, VANILLA_ATTEMPTS + 1):
+                    shutil.rmtree(build / f'vanilla-{seed}-{attempt}', ignore_errors=True)
     print(f'World spawns: {len(all_seeds) - len(spawn_diffs)}/{len(all_seeds)} seeds match in {time.time() - started:.0f}s'
           + (f' (vanilla reused for {len(reused)})' if reused else ''))
     if origin_diffs or spawn_diffs:

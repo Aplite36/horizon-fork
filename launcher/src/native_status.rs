@@ -113,6 +113,8 @@ pub struct Build {
     pub pinned_unknown: bool,
     /// The mods turned on that it was built without, and why.
     pub left_out: Vec<native_mods::LeftOut>,
+    /// The mods in it made for an earlier Nightly and adjusted to this one (`About::renamed`).
+    pub renamed: Vec<String>,
 }
 
 impl Build {
@@ -131,6 +133,7 @@ impl Build {
             horizon: about.horizon,
             pinned_by: Vec::new(),
             left_out: about.left_out,
+            renamed: about.renamed,
         }
     }
 

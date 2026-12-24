@@ -1680,8 +1680,20 @@ impl Game<'_> {
                     r.own_synced.health = true;
                     std::mem::replace(&mut r.flash_on_set_health, true)
                 });
-                if flash && let Some(pl) = self.player.as_mut() {
-                    pl.health.flash_health_change(p.health);
+                if flash && let Some(pl) = &self.player {
+                    let damage = pl.health.health() - p.health;
+                    let mut hurt_time = 10;
+                    if damage > 0.0
+                        && mod_api::__private::listened(mod_api::HookId::ClientLocalHurt)
+                    {
+                        self.native_client_local_hurt(mod_api::__private::ClientLocalHurtCall {
+                            damage,
+                            hurt_time: &mut hurt_time,
+                        });
+                    }
+                    if let Some(pl) = self.player.as_mut() {
+                        (pl.health).flash_health_change_for(p.health, hurt_time);
+                    }
                 }
                 // Consume at most one matching update. An absorbed hit can have
                 // no health change, so don't suppress a later health-only hit.
@@ -1885,6 +1897,7 @@ impl Game<'_> {
                     self.carried = self.to_stack(&p.carried);
                 }
                 self.remote_synced();
+                self.observe_menu_contents_synced(p.container, p.state);
             }
             C::ContainerSetSlot(p) => {
                 self.remote_menu_state(p.container, p.state);
@@ -1907,6 +1920,7 @@ impl Game<'_> {
                 let before = self.creative_stacks();
                 self.set_menu_slot(p.container, i32::from(p.slot), stack);
                 self.remote_synced_since(&before);
+                self.observe_menu_contents_synced(p.container, p.state);
             }
             C::SetCursorItem(p) => {
                 let stack = self.to_stack(&p.item);

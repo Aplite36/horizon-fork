@@ -3159,7 +3159,10 @@ impl Game<'_> {
     /// where the WebAssembly mod of the same id kept its storage, so a
     /// player's settings carry over. Not created here.
     pub(super) fn native_data_dir(&self, mod_id: &str) -> PathBuf {
-        Self::mod_data_root().join(mod_id)
+        self.mods
+            .data_root
+            .get_or_init(Self::mod_data_root)
+            .join(mod_id)
     }
     pub(super) fn mod_data_root() -> PathBuf {
         Self::game_dir()
@@ -4368,7 +4371,7 @@ impl Game<'_> {
             self.settings
                 .mods
                 .info
-                .insert(m.id.clone(), horizon_client::mod_list::ModInfo::of(m, None));
+                .insert(m.id.clone(), horizon_client::mod_list::ModInfo::of(m, package.icon.as_ref()));
             Installed {
                 id: m.id.clone(),
                 title: [m.name.as_str(), " ", m.version.as_str()].concat(),
@@ -4384,7 +4387,7 @@ impl Game<'_> {
                 self.settings
                     .mods
                     .info
-                    .insert(m.id.clone(), horizon_client::mod_list::ModInfo::of(m, None));
+                    .insert(m.id.clone(), horizon_client::mod_list::ModInfo::of(m, package.icon.as_ref()));
                 Installed {
                     id: m.id.clone(),
                     title: [m.name.as_str(), " ", m.version.as_str()].concat(),

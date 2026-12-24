@@ -767,7 +767,7 @@ impl Game<'_> {
             files: &files,
             hidden: &filters,
         };
-        let mut data_map_types = Vec::new();
+        let mut data_map_types: Vec<_> = transformables::map_type(&overlay).into_iter().collect();
         self.native_data_map_types(&mut data_map_types);
         let base = if reload {
             &self.health_resources
@@ -989,8 +989,12 @@ impl Game<'_> {
             },
             self.bind_villager_types(pack_tags.get("worldgen/biome"))?,
         )?;
+        let sounds = items.component_registry.ids("minecraft:sound_event");
         let data_maps = native_data_maps::DataMaps::load(&data_map_types, &overlay, &registries)
             .with_builtins(builtin)
+            .bind_transformables(self.pack.assets.registry, &bound.files, |sound| {
+                sounds.iter().any(|known| known == sound)
+            })
             .prepare_sync()?
             .with_biome_keys(mod_api::__private::BiomeKeys::new(
                 horizon_client::datapack_net::next_session(),
@@ -1364,11 +1368,15 @@ impl Game<'_> {
             self.sync_loot_enchantment_answers(loot);
             self.items().set_loot_data(loot);
         }
-        if !mod_api::__private::mods().is_empty()
-            && let Some(loot) = &loot
+        // The items roll block drops with their own copy of the modifiers, so they need the
+        // bound conditions without a code mod too.
+        if let Some(loot) = &loot
+            && (!mod_api::__private::mods().is_empty()
+                || !loot.global_loot_modifiers().entries().is_empty())
         {
             let mut items = self.items().clone();
             items.set_loot_tables(loot.tables().clone());
+            items.set_global_loot_modifiers(loot.global_loot_modifiers().clone());
             self.set_server_items(Some(Arc::new(items)));
         }
         self.server_loot.set(loot);

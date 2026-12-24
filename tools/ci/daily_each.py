@@ -184,7 +184,8 @@ def run(shard, program, report_path, jobs, timeout, minutes):
     names = listed(program)
     skips = skipped(package, number, count)
     tests = sorted(marks.keys() & names)
-    if not tests:
+    # A shard with policy rows still needs a report when every test is gone or skipped.
+    if not marks and not skips:
         sys.exit(f"::error::{shard} has no tests")
     Path(report_path).parent.mkdir(parents=True, exist_ok=True)
     policy.write_report(report_path, {"shard": shard, "tests": len(marks), "complete": False})

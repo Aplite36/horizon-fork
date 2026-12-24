@@ -4,6 +4,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,6 +41,29 @@ echo "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out
 
 def row(test, mark="daily", package="horizon-client", reference="lib"):
     return ignored_tests.Row(package, test, reference, mark, "tools/ci/ignored-tests/topic.txt")
+
+
+class ShardWithoutRunnableTests(unittest.TestCase):
+    def test_reports_removed_and_skipped_tests_even_when_none_can_run(self):
+        cases = (
+            (row("a::removed"), 1, ["a::removed"], []),
+            (row("a::good")._replace(reason="wasm-fixture"), 0, [], ["a::good"]),
+        )
+        for selected, status, gone, skipped in cases:
+            with self.subTest(test=selected.test), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "out" / "report.json"
+                listing = subprocess.CompletedProcess([], 0, stdout="a::good: test\n", stderr="")
+                with mock.patch.object(ignored_tests, "listed_entries", return_value=[selected]), \
+                        mock.patch.object(daily_each.subprocess, "run", return_value=listing), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    result = daily_each.run("horizon-client#1of1", "unused", path, jobs=1, timeout=1, minutes=1)
+
+                report = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(result, status)
+                self.assertTrue(report["complete"])
+                self.assertEqual(report["ran"], [])
+                self.assertEqual([entry["test"] for entry in report["gone"]], gone)
+                self.assertEqual(report["skipped"], skipped)
 
 
 @unittest.skipIf(os.name == "nt", "process groups and a Bash program")

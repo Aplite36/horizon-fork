@@ -644,7 +644,7 @@ pub(super) struct Remote {
     /// sent none the game takes): owned by the connection, so entering a level touches no other
     /// level's facts, the integrated server's included.
     pub(in crate::game) level_facts: Option<Arc<horizon_world::dimension_type::DimensionFacts>>,
-    definitions: Option<Arc<horizon_client::lan::data::world::Definitions>>,
+    pub(in crate::game) definitions: Option<Arc<horizon_client::lan::data::world::Definitions>>,
     pub(in crate::game) tests: Option<crate::game::test_instances::Tests>,
     pub(in crate::game) transformers: Option<horizon_client::block_transform::Transformers>,
     sulfur: Option<Arc<horizon_client::mobs::sulfur_cube::Archetypes>>,

@@ -943,8 +943,16 @@ class ParityRunnerTests(unittest.TestCase):
     def test_the_collection_is_finished_after_the_limits_error_line(self):
         patches = [mock.patch.object(parity.compile_lock, "GRACE", 2),
                    mock.patch.object(parity, "PREBUILD_LIMIT", {"main": 1})]
-        stopped, runs, events, state, _ = self.prebuild_with_fake_cargo(["sleep", "one"], patches=patches, role="main")
+        # The watchdog can stop the child before it writes its argument log. Count the parent's launches.
+        with mock.patch.object(parity.subprocess, "Popen", wraps=subprocess.Popen) as launch:
+            stopped, _, events, state, _ = self.prebuild_with_fake_cargo(["sleep", "one"], patches=patches, role="main")
         self.assertIsInstance(stopped, SystemExit)
+        cargo = str(state.parent / "cargo.py")
+        runs = []
+        for call in launch.call_args_list:
+            command = call.args[0] if call.args else call.kwargs.get("args")
+            if isinstance(command, list) and command[1:2] == [cargo]:
+                runs.append(command[2:])
         self.assertEqual(runs, [["sleep", "--timings"]], "a stopped run is not run again")
         error = next(index for index, event in enumerate(events) if event[1:2] and event[1].startswith("::error::"))
         self.assertEqual(events[error + 1:], [("released",), ("finish",)])
@@ -2450,7 +2458,7 @@ class OracleCacheCreationTests(unittest.TestCase):
                 released.wait(5)
                 old.close()
 
-    def test_a_database_locked_throughout_gives_up_soon_after_the_deadline(self):
+    def test_a_database_locked_throughout_is_not_retried_after_the_deadline(self):
         import sqlite3
         from tools import parity_shim
         with tempfile.TemporaryDirectory() as temp, mock.patch.object(parity_shim, "CACHE", Path(temp) / "cache"), \
@@ -2458,12 +2466,33 @@ class OracleCacheCreationTests(unittest.TestCase):
             parity_shim.CACHE.mkdir()
             old = sqlite3.connect(parity_shim.CACHE / "hashes.sqlite", isolation_level=None)
             old.execute("begin exclusive")
+            connect = sqlite3.connect
+            now, attempts = 0.0, []
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            def counted(path, *, timeout):
+                attempts.append((now, timeout))
+                # Account for the requested wait, but let the real lock reject it immediately.
+                advance(timeout)
+                return connect(path, timeout=0)
+
             try:
-                started = time.monotonic()
-                with self.assertRaises(parity_shim.Uncached):
+                with mock.patch.object(parity_shim, "time") as clock, \
+                        mock.patch.object(sqlite3, "connect", side_effect=counted), \
+                        self.assertRaises(parity_shim.Uncached):
+                    clock.monotonic.side_effect = lambda: now
+                    clock.sleep.side_effect = advance
                     parity_shim.Hashes()
-                # Each wait on SQLite is SETUP_BUSY_SECONDS at most, checked against the deadline between them.
-                self.assertLess(time.monotonic() - started, 0.5 + 1.0)
+                self.assertGreater(len(attempts), 1)
+                self.assertGreaterEqual(now, 0.5)
+                # One short wait and pause past it at most, however long the retries went on.
+                self.assertLess(now, 0.5 + 2 * parity_shim.SETUP_BUSY_SECONDS)
+                for started, timeout in attempts:
+                    self.assertLess(started, 0.5)
+                    self.assertLessEqual(timeout, parity_shim.SETUP_BUSY_SECONDS)
             finally:
                 old.execute("rollback")
                 old.close()

@@ -175,6 +175,22 @@ fn a_projectile_keeps_the_limits_of_a_thrower_in_another_dimension_or_region() {
                 fireball.fire_ticks = 20;
                 land(game, fireball);
             });
+            hits("a flaming arrow", "minecraft:water_cauldron", &mut |game| {
+                let mut arrow = shot(ProjectileKind::Arrow {
+                    base_damage: 2.0,
+                    critical: false,
+                    effect: None,
+                });
+                arrow.arrow.as_mut().unwrap().fire_ticks = 100;
+                game.add_projectile(arrow);
+                game.tick_projectiles().unwrap();
+            });
+            hits("a fireball", "minecraft:powder_snow", &mut |game| {
+                let mut fireball = shot(ProjectileKind::SmallFireball);
+                fireball.fire_ticks = 20;
+                game.add_projectile(fireball);
+                game.tick_projectiles().unwrap();
+            });
             hits("a snowball", "minecraft:decorated_pot", &mut |game| {
                 land(game, shot(ProjectileKind::Snowball));
             });

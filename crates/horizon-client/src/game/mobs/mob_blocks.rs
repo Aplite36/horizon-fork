@@ -295,6 +295,7 @@ impl Game<'_> {
         camera: glam::DVec3,
         alpha: f64,
         light: u32,
+        hands: bool,
         skin: Option<HeldSkin<'_>>,
         out: &mut Vec<Vertex>,
     ) {
@@ -304,7 +305,7 @@ impl Game<'_> {
         if head {
             self.captain_banner_geometry(mob, camera, alpha, light, out);
         }
-        if mob.extra.main_hand_id().is_some() || mob.extra.off_hand_id().is_some() {
+        if hands && (mob.extra.main_hand_id().is_some() || mob.extra.off_hand_id().is_some()) {
             self.held_item_geometry(mob, camera, alpha, light, true, skin, out);
         }
         self.worn_block_geometry(mob, camera, alpha, light, out);

@@ -234,9 +234,10 @@ def main(arguments=None, call=gh):
     parser.add_argument("--dry-run", action="store_true", help="print what it would write, change nothing")
     args = parser.parse_args(arguments)
     expected = expected_legs(args.package, args.legs)
-    if not all(expected.values()):
+    skips = expected_skips(args.package, args.legs)
+    if any(not tests and not skips[shard] for shard, tests in expected.items()):
         sys.exit(f"::error::{args.package} has no daily tests for some of {args.legs} jobs")
-    result = collect(read(args.reports), expected, expected_skips(args.package, args.legs))
+    result = collect(read(args.reports), expected, skips)
     issue = find_issue(call, args.repo)
     actions = plan(result, issue, args.commit, args.run_url, dt.datetime.now(dt.timezone.utc))
     for action, *text in actions:

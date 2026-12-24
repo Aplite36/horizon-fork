@@ -1392,7 +1392,7 @@ pub fn compiling(id: &str) -> String {
 /// builds, with which crates, the cargo arguments, the compiler plan or how it stages. A build
 /// made by other rules is not used again, neither cargo's output nor the finished one: the next
 /// Play builds anew, and a mod those rules left out gets its chance.
-pub(crate) const RULES: u32 = 3;
+pub(crate) const RULES: u32 = 4;
 
 /// The folder a registry build's cargo output is kept in, under `native/prebuilt-build`: one per
 /// game build, Rust toolchain and launcher settings ([`RULES`]). Inside one, cargo's

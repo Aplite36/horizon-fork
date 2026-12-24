@@ -407,6 +407,9 @@ pub struct Projectile {
     /// discards a bullet for any damage, the on-fire tick included): the caller
     /// plays its hurt sound and particles. Reset at every tick's start.
     fire_destroyed: bool,
+    /// What put the fire out this tick: the extinguish sound's pitch and the
+    /// powder snow and cauldrons that did it, for the caller to act on.
+    put_out: (Option<f32>, Vec<BlockPos>),
     /// The destroying hurt was lava's (`Entity.lavaHurt` after `LAVA_IGNITE`),
     /// so the caller also plays its generic burn sound. Reset with
     /// [`Self::fire_destroyed`]'s tick.
@@ -602,6 +605,16 @@ pub trait ProjectileWorld {
     /// or powder snow's speed multiplier, None for any other block.
     fn stuck_speed(&self, _p: [i32; 3]) -> Option<Vec3> {
         None
+    }
+    /// [`put_out_by`](crate::block_contact::put_out_by) in this world.
+    fn put_out_by(
+        &self,
+        _from: Vec3,
+        _to: Vec3,
+        _bounds: Aabb,
+        _fall_distance: f64,
+    ) -> Vec<BlockPos> {
+        Vec::new()
     }
     /// The block at `p` is a honey block (`HoneyBlock.entityInside`).
     fn honey(&self, _p: [i32; 3]) -> bool {
@@ -938,6 +951,7 @@ impl Projectile {
             can_break: None,
             shoot_event: None,
             fire_destroyed: false,
+            put_out: (None, Vec::new()),
             lava_destroyed: false,
             bonus: Default::default(),
             acceleration,
@@ -1129,7 +1143,7 @@ impl Projectile {
     /// `ShulkerBullet` run the base tick first instead ([`Self::fire_base_tick`]),
     /// and llama spit never applies block effects. The two item fireballs then
     /// renew their own flame in `AbstractHurtingProjectile.tick`.
-    fn fire_tick(&mut self, w: &impl ProjectileWorld, client_side: bool) {
+    fn fire_tick(&mut self, w: &impl ProjectileWorld, from: Vec3, client_side: bool) {
         if !((self.is_thrown() && self.kind != ProjectileKind::LlamaSpit)
             || self.kind == ProjectileKind::ExperienceBottle
             || self.is_fireball()
@@ -1158,8 +1172,20 @@ impl Projectile {
             // only marks them hurt, a hurting projectile's refuses it outright).
             self.ignite_for_ticks(300);
         }
-        if w.in_water(self.bounds()) {
+        // `isOnFire`, false for a skull.
+        let can_burn = !client_side && !matches!(self.kind, ProjectileKind::WitherSkull { .. });
+        let was_burning = can_burn && previous_fire_ticks > 0;
+        if can_burn && self.fire_ticks > 0 {
+            let fall = (self.block_contact_fall_distances).map_or(self.fall_distance, |f| f.before);
+            self.put_out.1 = w.put_out_by(from, self.position, self.bounds(), fall);
+        }
+        if !self.put_out.1.is_empty() || w.in_water(self.bounds()) {
             self.clear_fire();
+        }
+        if was_burning && self.fire_ticks <= 0 {
+            // Entity.playEntityOnFireExtinguishedSound.
+            let random = self.entity_random();
+            self.put_out.0 = Some(1.6 + (random.next_float() - random.next_float()) * 0.4);
         }
         let sync_fire = !client_side;
         let burning =
@@ -1256,6 +1282,11 @@ impl Projectile {
     /// hurt sound and particles (`ShulkerBullet.hurtServer`).
     pub fn take_fire_destroyed(&mut self) -> bool {
         std::mem::take(&mut self.fire_destroyed)
+    }
+    /// Drain what put the fire out this tick: the extinguish sound's pitch, and the powder
+    /// snow and cauldrons that did it.
+    pub fn take_put_out(&mut self) -> (Option<f32>, Vec<BlockPos>) {
+        std::mem::take(&mut self.put_out)
     }
     /// Drain whether this tick's destroying hurt was lava's: the caller then
     /// also plays `Entity.lavaHurt`'s generic burn sound.
@@ -2125,6 +2156,7 @@ impl Projectile {
         client_side: bool,
     ) -> (bool, Hit) {
         self.fire_destroyed = false;
+        self.put_out = Default::default();
         self.lava_destroyed = false;
         self.block_contact_fall_distances = None;
         // LlamaSpit and ShulkerBullet call Projectile.tick before moving;
@@ -2177,7 +2209,7 @@ impl Projectile {
                 result = (false, Hit::None);
             }
         } else if !base_first {
-            self.fire_tick(w, client_side);
+            self.fire_tick(w, from, client_side);
         }
         // LlamaSpit applies no block effects: its base tick already ran.
         self.stuck_tick(w, from);

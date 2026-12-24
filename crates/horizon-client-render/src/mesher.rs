@@ -67,6 +67,18 @@ pub fn greedy_meshing() -> bool {
     GREEDY_MESHING.load(Ordering::Relaxed)
 }
 
+static DISTANT_MERGING: AtomicBool = AtomicBool::new(false);
+
+/// Whether Simple Distant Chunks is on, whose sections merge their faces.
+pub fn set_distant_merging(on: bool) {
+    DISTANT_MERGING.store(on, Ordering::Relaxed);
+}
+
+/// Whether some sections' faces are merged where the renderer can read that.
+pub(crate) fn merges_faces() -> bool {
+    greedy_meshing() || DISTANT_MERGING.load(Ordering::Relaxed)
+}
+
 /// `Vertex::normal` of a baked-colour quad of an `entitySolid` model: the render type culls
 /// back faces, which the entity pipelines here do not, so `entity.wgsl` discards them.
 pub const CULL_BACK: [i8; 4] = [0, 0, 0, 1];
@@ -643,6 +655,9 @@ pub struct SectionMesh {
     /// Per-quad `[size_u, size_w]` dimensions for greedy-merged solid quads; empty when no
     /// quads were merged.
     pub(crate) solid_greedy: Vec<[u8; 2]>,
+    /// Merge this mesh's faces in `sort_solid` without the Greedy Meshing option: a distant
+    /// section of Simple Distant Chunks.
+    pub(crate) merge: bool,
     /// VisGraph: bit `a * 6 + b` is set when faces `a` and `b` (Direction
     /// order) are connected through non-opaque blocks.
     pub visibility: u64,
@@ -683,6 +698,7 @@ impl Default for SectionMesh {
             translucent_packed: Vec::new(),
             solid_tints: Vec::new(),
             solid_greedy: Vec::new(),
+            merge: false,
             visibility: ALL_VISIBLE,
             block_entities: Vec::new(),
             lights: Vec::new(),
@@ -731,6 +747,7 @@ impl SectionMesh {
         self.translucent_packed.clear();
         self.solid_tints.clear();
         self.solid_greedy.clear();
+        self.merge = false;
         self.block_entities.clear();
         self.lights.clear();
         self.sprite_layers.clear();
@@ -761,7 +778,7 @@ impl SectionMesh {
     /// Then lays them out compactly (`packed`) while the renderer reads that.
     pub fn sort_solid(&mut self) {
         self.solid_greedy.clear();
-        if greedy_meshing() && packed::packing() && packed::greedy_decodable() {
+        if (self.merge || greedy_meshing()) && packed::packing() && packed::greedy_decodable() {
             self.greedy_merge_solid();
         }
         let quads = self.solid.len() / 4;
@@ -2561,6 +2578,9 @@ pub struct MeshScratch {
     pub(crate) better_grass_mode: horizon_optifine::better_grass::Mode,
     /// Leave out small plants, for a distant section.
     pub drop_small_plants: bool,
+    /// Give every block its state's same model, for a distant section: randomly turned
+    /// textures would keep its faces from merging.
+    pub one_variant: bool,
     /// Without cutout leaves, keep the faces toward leaves outside the section: the
     /// neighbour there may draw cutout ones.
     pub seal_leaf_borders: bool,
@@ -3588,6 +3608,7 @@ impl Mesher<'_> {
         let leaf = &scratch.leaf;
         let (drop_small_plants, seal_leaf_borders) =
             (scratch.drop_small_plants, scratch.seal_leaf_borders);
+        let one_variant = scratch.one_variant;
         let has_special = section.blocks.is_global()
             || section
                 .blocks
@@ -3715,7 +3736,15 @@ impl Mesher<'_> {
                     }
                     let world = BlockPos::new(center.x * 16 + x, base_y + y, center.z * 16 + z);
                     if catalog
-                        .model_slots_at_small(BlockStateId(id), world, &mut model_slots)
+                        .model_slots_at_small(
+                            BlockStateId(id),
+                            if one_variant {
+                                BlockPos::new(0, 0, 0)
+                            } else {
+                                world
+                            },
+                            &mut model_slots,
+                        )
                         .is_err()
                     {
                         continue;

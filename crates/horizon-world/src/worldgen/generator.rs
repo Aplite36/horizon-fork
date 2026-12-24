@@ -1334,6 +1334,8 @@ where
         pos: ChunkPos,
         context: &mut SamplerContext,
     ) -> Result<ProtoChunk, GeneratorError> {
+        // Taken before anything can panic: the worker outlives a failed job.
+        let unfilled = std::mem::take(&mut worker.unfilled);
         let data = &self.data;
         let (min, height) = (self.settings.noise_min_y, self.settings.noise_height);
         let mut clock = std::time::Instant::now();
@@ -1440,32 +1442,37 @@ where
             _ => (Vec::new(), Starts::default(), Vec::new()),
         };
         // `FlatLevelSource.buildTerrain`: the layers, and nothing else (no noise, surface or carvers).
-        if let Some(flat) = &self.flat {
-            for (i, &state) in flat.states.iter().enumerate() {
-                let y = flat.min_y + i as i32;
-                if y >= self.settings.level_min_y + self.settings.level_height {
-                    break;
-                }
-                if flat.null[i] || data.states.get(state).is_air() {
-                    continue;
-                }
-                for z in 0..16 {
-                    for x in 0..16 {
-                        chunk
-                            .set_block_raw(
-                                pos.x.wrapping_shl(4) + x,
-                                y,
-                                pos.z.wrapping_shl(4) + z,
-                                state,
-                            )
-                            .map_err(stage("flat"))?;
+        // A saved chunk replaces every block: nothing is filled, carved or surfaced under it.
+        // A mod's terrain stages run as they always did.
+        let unfilled = unfilled && self.mod_terrain.is_none();
+        if self.flat.is_some() || unfilled {
+            if let Some(flat) = self.flat.as_ref().filter(|_| !unfilled) {
+                for (i, &state) in flat.states.iter().enumerate() {
+                    let y = flat.min_y + i as i32;
+                    if y >= self.settings.level_min_y + self.settings.level_height {
+                        break;
+                    }
+                    if flat.null[i] || data.states.get(state).is_air() {
+                        continue;
+                    }
+                    for z in 0..16 {
+                        for x in 0..16 {
+                            chunk
+                                .set_block_raw(
+                                    pos.x.wrapping_shl(4) + x,
+                                    y,
+                                    pos.z.wrapping_shl(4) + z,
+                                    state,
+                                )
+                                .map_err(stage("flat"))?;
+                        }
                     }
                 }
+                // As for the noise fill below: vanilla's terrain post-step
+                // (ChunkStatusTasks.buildTerrain) primes the final maps and copies
+                // WORLD_SURFACE/OCEAN_FLOOR onto the `*_WG` ones, freezing them over the
+                // finished layers for decoration.
             }
-            // As for the noise fill below: vanilla's terrain post-step
-            // (ChunkStatusTasks.buildTerrain) primes the final maps and copies
-            // WORLD_SURFACE/OCEAN_FLOOR onto the `*_WG` ones, freezing them over the
-            // finished layers for decoration.
             chunk
                 .prime_heightmaps(&[
                     HeightmapType::MotionBlocking,
@@ -2489,6 +2496,8 @@ pub struct StageTimings {
 /// Worker-owned mutable caches. Biome temperature caches mirror vanilla's
 /// thread-local caches and never change results.
 pub(super) struct WorkerState {
+    /// Set for [`GeneratorWorker::resume_proto`].
+    unfilled: bool,
     pub(super) temperatures: Vec<BiomeTemperature>,
     terrain_context: SamplerContext,
     biome_context: SamplerContext,
@@ -4094,6 +4103,7 @@ impl OverworldGenerator {
         GeneratorWorker {
             pipeline: self.pipeline.clone(),
             state: WorkerState {
+                unfilled: false,
                 temperatures: data
                     .temperatures
                     .iter()
@@ -4146,6 +4156,12 @@ impl GeneratorWorker {
         let result = self.pipeline.generate(&mut self.state, pos);
         self.state.timings.chunks += 1;
         result
+    }
+    /// [`Self::generate_proto`] for a chunk a saved record is about to overwrite: biomes and
+    /// structure starts and references, with the terrain left air.
+    pub fn resume_proto(&mut self, pos: ChunkPos) -> Result<ProtoChunk, GeneratorError> {
+        self.state.unfilled = true;
+        self.generate_proto(pos)
     }
     /// Noise/aquifer surface and its material rule, without chunks, structures or features.
     pub fn surface_sample(&mut self, x: i32, z: i32) -> Option<SurfaceSample> {

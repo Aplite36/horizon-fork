@@ -486,8 +486,13 @@ fn belongs_to(backups: &Path, other: &str) -> String {
     )
 }
 
-/// Whether the folder in `text` is another server than the one in `dir`, and still there.
+/// Whether the folder in `text` is another server than the one in `dir`, and still there. Only an absolute
+/// folder names a server, as [`claim`] writes it: an empty claim (a stop before its first write) or any other
+/// text would be looked up from the working directory, which is the server's own folder.
 fn another_server(dir: &Path, other: &Path) -> bool {
+    if !other.is_absolute() {
+        return false;
+    }
     let same = other
         .canonicalize()
         .is_ok_and(|other| dir.canonicalize().is_ok_and(|dir| dir == other));

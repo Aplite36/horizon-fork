@@ -708,6 +708,49 @@ fn a_linked_default_folder_and_another_servers_own_belong_to_one_server_too() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// A claim that isn't an absolute folder (an empty file, or a path that only resolves from where the
+/// process happens to run) was looked up from the working directory: a server started from its own folder
+/// found its own `server.toml` there and was refused its backup folder for good.
+#[cfg(unix)]
+#[test]
+fn a_claim_that_is_no_absolute_folder_names_no_server() {
+    let root = std::env::temp_dir().join(format!("horizon-server-claim-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let server = |name: &str| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(dir.join("world")).unwrap();
+        std::fs::write(dir.join("world/level.dat"), name).unwrap();
+        std::fs::write(dir.join(horizon_server_launch::config::FILE), "").unwrap();
+        dir
+    };
+    let (first, second) = (server("first"), server("second"));
+    let drive = root.join("drive");
+    std::fs::create_dir(&drive).unwrap();
+    let mut config = Config::default();
+    config.backups.path = drive.to_string_lossy().into_owned();
+    // The second server's folder as seen from the working directory: `../../…/second`.
+    let here = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let mut from_here: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    from_here.push(second.canonicalize().unwrap().strip_prefix("/").unwrap());
+    assert!(
+        from_here
+            .join(horizon_server_launch::config::FILE)
+            .is_file()
+    );
+    let claims = [
+        String::new(),
+        "\n".into(),
+        format!("{}\n", from_here.display()),
+    ];
+    for (n, text) in claims.iter().enumerate() {
+        std::fs::write(drive.join(OWNER), text).unwrap();
+        create(&first, &config, &format!("{n}.zip")).unwrap();
+        let owner = std::fs::read_to_string(drive.join(OWNER)).unwrap();
+        assert_eq!(Path::new(owner.trim()), first.canonicalize().unwrap());
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn one_of_two_servers_gets_a_folder_both_claim_at_once() {
     let root = std::env::temp_dir().join(format!("horizon-server-race-{}", std::process::id()));

@@ -40,6 +40,7 @@ mod flood;
 pub mod forwarding;
 #[cfg(test)]
 pub(crate) mod fuzz_rng;
+pub mod geysers;
 pub mod guest;
 pub mod guest_list;
 pub mod handoff;

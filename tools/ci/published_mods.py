@@ -122,24 +122,28 @@ def lay_out(sources: Path, workspace: Path, tree: Path, mods: list[str]) -> dict
 
 
 def broken(output: str, names: dict[str, str]) -> dict[str, list[str]]:
-    """The errors of each mod that did not compile, from Cargo's JSON messages: where, what, and the source line."""
+    """Each mod's Cargo errors, including the location and source line when available."""
     found: dict[str, list[str]] = {}
     for line in output.splitlines():
         try:
             message = json.loads(line)
         except ValueError:
             continue
-        if message.get("reason") != "compiler-message" or message["message"]["level"] != "error":
+        if message.get("reason") != "compiler-message":
+            continue
+        diagnostic = message["message"]
+        if diagnostic["level"] != "error":
             continue
         mod = names.get(message["target"]["name"]) or next(
             (mod for name, mod in names.items() if f"/{mod}#" in message["package_id"]), None)
-        spans = [span for span in message["message"]["spans"] if span["is_primary"]]
-        if mod is None or not spans:
+        if mod is None:
             continue
-        span = spans[0]
-        source = span["text"][0]["text"].strip() if span["text"] else ""
-        found.setdefault(mod, []).append(
-            f"{span['file_name']}:{span['line_start']}: {message['message']['message']}\n        {source}")
+        error = diagnostic["message"]
+        span = next((span for span in diagnostic["spans"] if span["is_primary"]), None)
+        if span is not None:
+            source = span["text"][0]["text"].strip() if span["text"] else ""
+            error = f"{span['file_name']}:{span['line_start']}: {error}\n        {source}"
+        found.setdefault(mod, []).append(error)
     return found
 
 

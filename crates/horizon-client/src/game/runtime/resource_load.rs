@@ -1028,11 +1028,12 @@ pub(super) fn load_resources_with_source(
         None
     };
     // The world tables load (above) while the handoff's CPU work is done: the
-    // world renderer's textures beside the game's own tables. A failure here
-    // waits for the tail, so no tail worker outlives its pack-loader generation.
+    // world renderer's textures, the item glint's layout and the sound events
+    // beside the game's own tables, so the menu keeps moving (#27765). A failure
+    // here waits for the tail, so no tail worker outlives its pack-loader generation.
     let prepared_at = Instant::now();
-    let (game_cpu, renderer_cpu) = if menu {
-        let (game_cpu, renderer_cpu) = std::thread::scope(|scope| {
+    let (game_cpu, renderer_cpu, sounds) = if menu {
+        let (game_cpu, renderer_cpu, sounds) = std::thread::scope(|scope| {
             // A role with no window never uploads these textures (a server
             // prepares none); `build_renderer` prepares its own when handed none.
             let textures = (!headless).then(|| {
@@ -1042,10 +1043,38 @@ pub(super) fn load_resources_with_source(
                     })
                 })
             });
+            let glint = (!headless).then(|| {
+                Step::spawn(scope, parallel, "glint", || {
+                    startup::time("handoff.item_glint", || {
+                        // `build_renderer` asks again, and reports a failure.
+                        let _ = pack.item_renderer.prepare_glint_atlas(
+                            horizon_client::hud::atlas_limit(),
+                            (
+                                settings.file.int("textureFiltering"),
+                                settings.file.int("maxAnisotropyBit"),
+                            ),
+                        );
+                    })
+                })
+            });
+            let sounds = (!headless).then(|| {
+                Step::spawn(scope, parallel, "sounds", || {
+                    startup::time("handoff.sounds", || {
+                        horizon_client::sound_events::SoundRegistry::load(&pack.source)
+                    })
+                })
+            });
             let game_cpu = startup::time("handoff.game_cpu", || {
                 GameCpuResources::load(&resolved, entity_models.as_deref())
             });
-            (game_cpu, textures.map(|textures| textures.join()))
+            if let Some(glint) = glint {
+                glint.join();
+            }
+            (
+                game_cpu,
+                textures.map(|textures| textures.join()),
+                sounds.map(|sounds| sounds.join()),
+            )
         });
         let game_cpu = match game_cpu {
             Ok(game_cpu) => game_cpu,
@@ -1060,9 +1089,9 @@ pub(super) fn load_resources_with_source(
             "Horizon: handoff CPU resources prepared on worker in {} ms",
             prepared_at.elapsed().as_millis()
         );
-        (Some(game_cpu), renderer_cpu)
+        (Some(game_cpu), renderer_cpu, sounds)
     } else {
-        (None, None)
+        (None, None, None)
     };
     // The client reload listeners register once before any prepare runs (no
     // game exists yet) and prepare here beside the rest of the load, against
@@ -1088,6 +1117,8 @@ pub(super) fn load_resources_with_source(
         game_cpu,
         entity_models,
         renderer_cpu,
+        renderer_upload: None,
+        sounds,
         root,
         pack_error,
         resources,

@@ -174,6 +174,19 @@ pub struct ScreenSlot {
     pub no_item_icon: Option<String>,
 }
 
+/// The names a native mod's source gets from the launcher for the types above (`mod-renames.toml`).
+/// Aliases, not re-exports: each type keeps the one path every published SDK has for it.
+// no wire: only native source names them.
+pub type ModContainerWithFacing = ModContainer;
+// no wire: as above.
+pub type ModEnergyBufferWithFacing = ModEnergyBuffer;
+
+/// [`ScreenSlot`] under its own name at the SDK's root, again as an alias.
+pub(crate) mod root_names {
+    // no wire: only native source names it.
+    pub type ScreenSlot = super::ScreenSlot;
+}
+
 /// A [`ScreenSlot`] from wire revision 3 on; the SDKs before sent the position alone.
 #[derive(Clone, Debug, Default, PartialEq)]
 // no wire: written by hand below, as it crosses in two forms.
@@ -336,6 +349,59 @@ impl From<Screen> for crate::Screen {
     }
 }
 
+/// [`crate::Screen`] as the source of a native mod made with the SDK of c666da0ce8 builds it. The
+/// launcher compiles such a mod with this name in the place of `Screen` (`mod-renames.toml`), and
+/// `#[horizon_part]` turns what its `screen` hook answers into today's type.
+#[derive(Clone, Debug, Default, PartialEq)]
+// no wire: only native source names it; a wasm mod's screen crosses as `Screen` above.
+// exhaustive: it stays as a published SDK had it
+pub struct ScreenWithSlots {
+    pub width: f32,
+    pub height: f32,
+    pub slots: Vec<Option<ScreenSlot>>,
+    pub inventory_y: f32,
+    pub inventory_x: f32,
+    pub armor_x: f32,
+    pub armor_y: f32,
+    pub offhand_x: f32,
+    pub offhand_y: f32,
+    pub own_labels: bool,
+    pub own_background: bool,
+    pub recipe_book: Option<crate::RecipeBookTypeKey>,
+    pub recipe_book_toggle: Option<[f32; 2]>,
+}
+
+impl From<ScreenWithSlots> for Screen {
+    fn from(sent: ScreenWithSlots) -> Self {
+        Self {
+            width: sent.width,
+            height: sent.height,
+            slots: sent
+                .slots
+                .into_iter()
+                .map(|slot| slot.map(ScreenSlotOrPosition))
+                .collect(),
+            inventory_y: sent.inventory_y,
+            inventory_x: sent.inventory_x,
+            armor_x: sent.armor_x,
+            armor_y: sent.armor_y,
+            offhand_x: sent.offhand_x,
+            offhand_y: sent.offhand_y,
+            own_labels: sent.own_labels,
+            own_background: sent.own_background,
+            recipe_book: sent.recipe_book,
+            recipe_book_toggle: sent.recipe_book_toggle,
+            unplaced: [false; 2],
+        }
+    }
+}
+
+impl From<ScreenWithSlots> for crate::Screen {
+    fn from(sent: ScreenWithSlots) -> Self {
+        Screen::from(sent).into()
+    }
+}
+
 /// `Registrar::menu_recipe_book` as a wasm mod makes it.
 pub fn registrar_menu_recipe_book(
     registrar: &mut (impl MenusRegistrar + ?Sized),
@@ -351,4 +417,31 @@ pub fn registrar_menu_recipe_book(
         registrar.menu_screen_extras(menu, extras);
     }
     Ok(())
+}
+
+/// The calls of [`crate::Registrar`] a native mod's source made with an earlier SDK, under
+/// names of their own: the launcher writes them for the old ones (`mod-renames.toml`).
+impl dyn crate::Registrar + '_ {
+    // hidden: only source the launcher renamed names it (`mod-renames.toml`)
+    #[doc(hidden)]
+    pub fn block_container_with_facing(&mut self, block: &crate::BlockKey, sent: ModContainer) {
+        registrar_block_container(self, block, sent);
+    }
+    // hidden: only source the launcher renamed names it (`mod-renames.toml`)
+    #[doc(hidden)]
+    pub fn block_energy_with_facing(&mut self, block: &crate::BlockKey, sent: ModEnergyBuffer) {
+        registrar_block_energy(self, block, sent);
+    }
+    // hidden: only source the launcher renamed names it (`mod-renames.toml`)
+    #[doc(hidden)]
+    pub fn menu_recipe_book_with_slots(
+        &mut self,
+        menu: &str,
+        book: &crate::RecipeBookTypeKey,
+        recipe_type: &str,
+        layout: crate::RecipeBookLayout,
+        sent: ScreenWithSlots,
+    ) -> Result<(), String> {
+        registrar_menu_recipe_book(self, menu, book, recipe_type, layout, sent.into())
+    }
 }

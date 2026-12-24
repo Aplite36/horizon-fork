@@ -8376,3 +8376,122 @@ fn client_chat_clear_can_keep_the_chat() {
         assert_eq!(*ASKED.lock().unwrap(), [true, false]);
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn client_menu_contents_synced_fires_once_per_sync_of_the_open_menu() {
+    use super::super::native_entity_refs::tests::with_client_game;
+    use horizon_core::nbt::Tag;
+    use horizon_protocol::{
+        item::Stack,
+        packets::play::{self, Clientbound as C},
+    };
+    use mod_api::{ClientHost, ClientMenuContentsSyncedEvent, Hooks, MenuRef, ModEntry};
+    use mod_platform::testing::with_mods;
+    use std::sync::{Arc, Mutex};
+
+    /// What the listener read through the host while the hook ran: the menu, its state id,
+    /// slot 3, slot 4 and the carried stack, as counts.
+    type Read = (MenuRef, Option<i32>, Option<u32>, Option<u32>, Option<u32>);
+    struct Observe(Arc<Mutex<Vec<Read>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Observe {
+        fn client_menu_contents_synced(
+            &self,
+            host: &mut dyn ClientHost,
+            event: &mut ClientMenuContentsSyncedEvent,
+        ) {
+            let host = &*host;
+            let count = |slot| event.menu.slot(host, slot)?.map(|stack| stack.count());
+            assert_eq!(event.menu.state_id(host), Some(event.state_id));
+            self.0.lock().unwrap().push((
+                event.menu,
+                event.menu.state_id(host),
+                count(3),
+                count(4),
+                event.menu.carried(host).flatten().map(|stack| stack.count()),
+            ));
+        }
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    with_mods(
+        vec![ModEntry::new(
+            "menu_sync_test",
+            Box::new(Observe(Arc::clone(&seen))),
+        )]
+        .into(),
+        || {
+            with_client_game(|game| {
+                let (_reader, _writer) = connect_menu_test(game);
+                spawn_menu_test(game);
+                let stone = game.item_id("minecraft:stone");
+                let chest = game
+                    .remote
+                    .as_ref()
+                    .unwrap()
+                    .builtin
+                    .get("minecraft:menu")
+                    .unwrap()
+                    .id("minecraft:generic_9x3")
+                    .unwrap();
+                game.handle_packet(C::OpenScreen(play::OpenScreen {
+                    container: 7,
+                    menu: chest,
+                    title: Tag::String("Chest".into()),
+                }))
+                .unwrap();
+                assert!(
+                    seen.lock().unwrap().is_empty(),
+                    "opening a menu is not a sync"
+                );
+                // No screen is up: the fixture stays on the level loading screen.
+                let open = game.local_client_menu().expect("open chest menu");
+
+                let mut items = vec![None; 27 + 36];
+                items[3] = Some(Stack::new(stone, 2));
+                game.handle_packet(C::ContainerSetContent(play::ContainerSetContent {
+                    container: 7,
+                    state: 11,
+                    items,
+                    carried: Some(Stack::new(stone, 7)),
+                }))
+                .unwrap();
+                game.handle_packet(C::ContainerSetSlot(play::ContainerSetSlot {
+                    container: 7,
+                    state: 12,
+                    slot: 4,
+                    item: Some(Stack::new(stone, 5)),
+                }))
+                .unwrap();
+                // The inventory menu's sync and a window the client does not have are not the
+                // open menu's.
+                game.handle_packet(C::ContainerSetContent(play::ContainerSetContent {
+                    container: 0,
+                    state: 40,
+                    items: vec![None; 46],
+                    carried: None,
+                }))
+                .unwrap();
+                game.handle_packet(C::ContainerSetSlot(play::ContainerSetSlot {
+                    container: 99,
+                    state: 41,
+                    slot: 0,
+                    item: None,
+                }))
+                .unwrap();
+
+                // Each read inside the hook already sees the packet's own contents: the state id, the
+                // slots and the carried stack of the content sync, then the one changed slot.
+                assert_eq!(
+                    *seen.lock().unwrap(),
+                    [
+                        (open, Some(11), Some(2), None, Some(7)),
+                        (open, Some(12), Some(2), Some(5), Some(7)),
+                    ]
+                );
+                assert_eq!(open.state_id(game), Some(12));
+            });
+        },
+    );
+}

@@ -150,6 +150,18 @@ pub trait ClientSession {
         )
     }
     /// Side: client.
+    /// The scoreboard sidebar as the HUD draws it: the objective's title and its lines top to
+    /// bottom (at most the 15 drawn), each with its drawn name, its formatted score and its
+    /// value. What this client has been sent; None when no objective is in the sidebar or
+    /// outside a logged-in client world. Sends nothing.
+    fn client_sidebar(&self) -> Option<ClientSidebar> {
+        crate::world::phase::unprovided(
+            "ClientSession::client_sidebar",
+            "client_sidebar",
+            crate::world::phase::LoadAccess::ClientSetup,
+        )
+    }
+    /// Side: client.
     /// The locator bar's tracked waypoints: each waypoint's identifier, target, icon style and
     /// icon colour, in the order the server sent them. What this client has been sent; None
     /// outside a logged-in client world. Sends nothing.

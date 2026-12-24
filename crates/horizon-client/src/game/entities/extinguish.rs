@@ -103,7 +103,23 @@ impl Game<'_> {
     /// (`lowerFillLevel`, a `block_change` with no source). A server's
     /// cauldron is the server's.
     pub(super) fn cauldron_extinguish(&mut self, pos: BlockPos) {
-        if self.remote.is_some() || !self.may_interact_at(pos) {
+        if self.may_interact_at(pos) {
+            self.lower_cauldron(pos);
+        }
+    }
+    /// `PowderSnowBlock.entityInside` and `LayeredCauldronBlock.entityInside`, runBefore
+    /// EXTINGUISH, for a burning entity other than a player whose own `mayInteract` agreed:
+    /// powder snow melts with mob_griefing only, a cauldron always loses its level.
+    pub(super) fn put_out_by_block(&mut self, pos: BlockPos) {
+        if !self.is_powder_snow([pos.x, pos.y, pos.z]) {
+            self.lower_cauldron(pos);
+        } else if self.can_entity_grief(None) {
+            self.powder_snow_melt_nonplayer(pos);
+        }
+    }
+    /// `LayeredCauldronBlock.handleEntityOnFireInside`, for whoever may change the block.
+    pub(super) fn lower_cauldron(&mut self, pos: BlockPos) {
+        if self.remote.is_some() {
             return;
         }
         let at = [pos.x, pos.y, pos.z];

@@ -2716,6 +2716,7 @@ impl Game<'_> {
             glyphs: (self.gui.atlas.font.epoch(), horizon_client::lang::generation()),
             font: Some(&self.gui.atlas.font),
             dynamic_visible: None,
+            simple_from: 0,
         };
         self.res
             .block_entity_render()

@@ -131,12 +131,32 @@ Hidden and Hollow also cover the side faces two mangrove roots share. Vanilla sk
 
 A full opaque cube means `RenderShape::Model`, `can_occlude`, `solid_render` and a full collision shape. Glass, water, slabs, stairs, chests and unknown or partial models are not opaque neighbours, so they always expose a leaf. Missing chunks, missing sections, the column's Y limits, section boundaries and the mask's outer shell are unknown rather than assumed to continue, so nothing is hidden at an edge the worker cannot see (or that the neighbouring section may not have meshed yet). A resource pack that overrides or filters leaf assets turns leaf culling off, mangrove roots included. One that changes only the roots does not.
 
+## Simple distant mobs
+
+**Simple Distant Mobs** (Performance, under Far Detail; a slider from Off to 64 blocks, off by default) draws mobs and other players past that distance with less detail: **past it you don't see what another player or a mob holds, or the armour it wears.** It is stored as `simpleDistantMobs` in `horizon-graphics.txt`, and no preset changes it. It only changes drawing.
+
+- A far mob is posed once in four frames, a quarter of them each frame. Its limbs and head hold that pose in between, while it still moves and turns every frame. Light and texture changes can be three frames late.
+- Its armour and held items are not drawn, nor another player's armour, ears, shoulder parrots and stuck arrows. What makes a mob look like itself stays: wool, markings, a slime's outer shell, glowing eyes, clothing, saddles, a horse's or wolf's body armour, a llama's carpet, capes and elytra.
+- Glowing, burning and invisible mobs, the ender dragon and the wither are never changed. Name tags are never changed. A hurt or dying mob keeps animating every frame.
+- Other players with their own skin still animate every frame.
+
+A mob is near again once it is four blocks inside the distance.
+
+## Simple distant decorations
+
+**Simple Distant Decorations** (Performance, under Far Detail; a slider of Off, 8, 16, 24, 32 or 48 blocks, off by default) draws decorations past that distance with less detail: signs without their text, item frames without their items (framed maps stay), armor stands with empty hands, and banners that do not wave. An invisible item frame shows nothing past the distance unless it holds a map. It is stored as `simpleDistantDecorations` in `horizon-graphics.txt`, and no preset changes it. The distance is in blocks because vanilla stops drawing signs and banners at 64. A thing switches 2 blocks past the distance and switches back at it.
+
 ## Simple distant chunks
 
 **Simple Distant Chunks** (Performance, under Far Detail; a slider from Off to 64 chunks, off by default) meshes full chunks past that distance with less detail. It is stored as `simpleDistantChunks` in `horizon-graphics.txt`, and no preset changes it. It changes only section meshes, not far terrain.
 
 - Small plants are left out: short and tall grass, ferns, flowers, bushes, saplings, mushrooms, and nether roots, sprouts and fungi. Crops, stems, sugar cane, bamboo, vines, kelp, tall flowers, petals, leaf litter and anything with light, fluid or a block entity stay.
 - Leaves draw solid, as with Cutout Leaves off.
+- Light is flat, as with Smooth Lighting off: no soft shading in corners and crevices.
+- Each block takes its state's first model, so textures that are turned or mirrored at random (grass tops, stone, sand) repeat.
+- Neighbouring faces with the same texture, light and tint are merged into larger ones, which is where most of the frame time is saved. Single bright or dark pixels can show along the merged edges.
+
+Under a shader pack or ray tracing, lighting stays smooth, textures stay varied and nothing is merged.
 
 A chunk meshes this way once it is more than the distance plus two chunks away, and in full again when it comes within the distance. A chunk that only moves away keeps its full mesh until something else meshes it again, so memory is saved on chunks first meshed far off and never more is used than with the setting off.
 

@@ -52,6 +52,7 @@ impl SceneDefaults {
             glyphs: (0, 0),
             font: None,
             dynamic_visible: None,
+            simple_from: 0,
         }
     }
 }
@@ -2194,6 +2195,7 @@ fn sign_text_revision_skips_recomparison_and_invalidates_on_edit_and_pack_reload
         glyphs: (0, 0),
         font: None,
         dynamic_visible: None,
+        simple_from: 0,
     };
     let mut out_a = Vec::new();
     renderer.render(&direct_scene, [(pos, 0u32)].iter(), &mut out_a);
@@ -2300,4 +2302,121 @@ fn a_kept_sign_leaves_its_buffer_out_of_view_and_follows_the_language() {
     glyph_reads.set(0);
     kept(-59.5, 5, 1);
     assert_eq!(glyph_reads.get(), 0);
+}
+
+#[test]
+fn a_banner_past_the_simple_distance_is_cached_whole_and_follows_its_layers() {
+    let renderer = banner_renderer();
+    let world = World::new(BlockStateId(0), 1);
+    let sprites = sprite_atlas(&[
+        "entity/banner/banner_base",
+        "entity/banner/base",
+        "entity/banner/creeper",
+    ]);
+    let creeper = Cell::new(true);
+    let layers = |_: [i32; 3], visit: &mut dyn FnMut(&str, u32)| {
+        if creeper.get() {
+            visit("entity/banner/creeper", 0);
+        }
+    };
+    let defaults = SceneDefaults::default();
+    let mut scene = Scene {
+        banner: &layers,
+        ..defaults.scene(&world, &sprites)
+    };
+    let blocks = [([2, 64, 20], 0)];
+    let options = CacheOptions {
+        banners: true,
+        ..Default::default()
+    };
+    let render = |scene: &Scene| {
+        let mut dynamic = Vec::new();
+        let (sections, _, _) = renderer.render_with_gpu_cache_options(
+            scene,
+            blocks.iter(),
+            std::iter::empty(),
+            options,
+            1,
+            |_| {
+                Some(StaticSectionRevision {
+                    mesh: 1,
+                    block_entities: 1,
+                })
+            },
+            &mut dynamic,
+        );
+        (
+            dynamic.len(),
+            sections[0].vertices.len(),
+            sections[0].blended,
+        )
+    };
+    // Waving: the pole is cached; the flag, its base colour and one pattern are drawn anew.
+    assert_eq!(render(&scene), (12, 4, false));
+    scene.simple_from = 16;
+    assert_eq!(render(&scene), (0, 16, true));
+    creeper.set(false);
+    assert_eq!(render(&scene), (0, 12, true));
+    scene.simple_from = 0;
+    assert_eq!(render(&scene), (8, 4, false));
+}
+
+#[test]
+fn a_sign_past_the_simple_distance_draws_no_text() {
+    let renderer = BlockEntityRenderer {
+        kinds: vec![Kind::Sign {
+            hanging: false,
+            wall: false,
+            angle: 0.0,
+        }]
+        .into(),
+        ..Default::default()
+    };
+    let world = World::new(BlockStateId(0), 1);
+    let sprites = HashMap::new();
+    let data = SignData {
+        front: SignText {
+            lines: ["far".into(), String::new(), String::new(), String::new()],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let sign_data = &data;
+    let sign = move |_: [i32; 3]| Some(sign_data);
+    let glyph = |_: char| Glyph {
+        rect: Some(Rect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 0.0625,
+            v1: 0.0625,
+            w: 8,
+            h: 8,
+        }),
+        right: 8.0,
+        bottom: 8.0,
+        advance: 6.0,
+        ..Glyph::default()
+    };
+    let defaults = SceneDefaults::default();
+    let mut scene = Scene {
+        sign: &sign,
+        glyph: &glyph,
+        ..defaults.scene(&world, &sprites)
+    };
+    let blocks = [([2, 64, 20], 0)];
+    let options = CacheOptions {
+        signs: true,
+        ..Default::default()
+    };
+    let text = |scene: &Scene| {
+        let mut out = Vec::new();
+        renderer.render_with_cache_options(scene, blocks.iter(), options, &mut out);
+        out.len()
+    };
+    let near = text(&scene);
+    assert!(near > 0);
+    scene.simple_from = 16;
+    assert_eq!(text(&scene), 0);
+    scene.simple_from = 32;
+    assert_eq!(text(&scene), near);
 }

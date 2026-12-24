@@ -43,6 +43,7 @@ pub mod core_shader;
 pub mod crash;
 pub mod custom_sky;
 pub mod datapack;
+pub mod distant_decorations;
 pub mod dynamic_light;
 pub mod dynamic_resolution;
 pub mod effects;

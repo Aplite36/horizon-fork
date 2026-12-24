@@ -104,6 +104,23 @@ class PublishedModsTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("1 published native mods checked, 0 broken by this change.", out)
 
+    def test_new_mod_error_without_a_primary_span_is_reported(self):
+        self.publish("stale")
+        self.publish("hurt")
+        stale = self.error("stale", "old break")
+        hurt = json.loads(self.error("hurt", "unwinding panics are not supported without std"))
+        hurt["message"]["spans"] = []
+
+        def check(workspace, target):
+            output = stale + json.dumps(hurt) + "\n" if workspace.name == "head" else stale
+            return 101, output, ""
+
+        code, out = self.run_main(check)
+        self.assertEqual(code, 1)
+        self.assertIn("hurt compiled before this change and doesn't now:\n"
+                      "    unwinding panics are not supported without std\n", out)
+        self.assertIn("Broken before this change already: stale\n", out)
+
     def test_mods_that_compile_pass_without_the_base(self):
         self.publish("fine")
         asked = []

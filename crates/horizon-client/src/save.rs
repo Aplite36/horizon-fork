@@ -264,8 +264,12 @@ pub fn upgrade_older_world_with(
     progress: &horizon_world::datafix::progress::UpgradeProgress,
 ) -> Result<()> {
     require_no_conversion_journal(world)?;
-    let Some(version) = saved_data_version(world) else {
-        return Ok(());
+    let version = match try_saved_data_version(world) {
+        Ok(version) => version,
+        Err(DatIssue::Missing) => return Ok(()),
+        Err(DatIssue::Unreadable(reason)) => {
+            return Err(format!("upgrading {}: {reason}", level_dat_path(world).display()).into());
+        }
     };
     if version >= i64::from(WORLD_DATA_VERSION)
         && !horizon_world::datafix::files::data_files_need_upgrade(world)
@@ -296,8 +300,12 @@ pub fn needs_world_upgrade(world: &Path) -> bool {
     })
 }
 fn saved_data_version(world: &Path) -> Option<i64> {
-    let root = read_current_level_dat(world)?;
-    Some(root.get("Data").map_or(i64::from(WORLD_DATA_VERSION), |d| {
+    try_saved_data_version(world).ok()
+}
+
+fn try_saved_data_version(world: &Path) -> std::result::Result<i64, DatIssue> {
+    let root = try_read_dat(&level_dat_path(world))?;
+    Ok(root.get("Data").map_or(i64::from(WORLD_DATA_VERSION), |d| {
         number(d.get("DataVersion")).unwrap_or(-1) // saves of 1.8 and before have none
     }))
 }
@@ -3109,7 +3117,7 @@ fn write_region_batch(
                 continue;
             }
         };
-        let Ok(mut region) = region.lock() else {
+        let Ok(mut locked) = region.lock() else {
             failures.fail(
                 keys(),
                 format!("{folder} region {rx},{rz}: region file poisoned"),
@@ -3120,8 +3128,8 @@ fn write_region_batch(
         let mut changed = false;
         for (pos, record) in &list {
             let result = match record {
-                Some(record) => region.write(*pos, record).map(|()| true),
-                None => region.clear(*pos, timestamp),
+                Some(record) => locked.write(*pos, record).map(|()| true),
+                None => locked.clear(*pos, timestamp),
             };
             match result {
                 Ok(written) => changed |= written,
@@ -3134,9 +3142,10 @@ fn write_region_batch(
         // A clear retried after a failed sync changes nothing: the header in
         // memory has the chunk gone already, but only a sync puts it on the
         // disk.
-        if (changed || region.has_staged_changes())
-            && let Err(e) = region.sync()
-        {
+        let staged = changed || locked.has_staged_changes();
+        // Chunks of this region load and generate while the disk works.
+        drop(locked);
+        if staged && let Err(e) = RegionFile::sync_shared(&region) {
             failures.fail(keys(), format!("{folder} region {rx},{rz}: {e}"));
         }
     }
@@ -5382,28 +5391,37 @@ pub fn try_read_dat_with_bytes(path: &Path) -> std::result::Result<(Vec<u8>, Tag
     // The stored size may exceed the decoded cap by gzip's overhead (see
     // `Limits::max_stored_bytes`); the decoded cap applies after inflation.
     let bytes = read_dat_bytes(path, Limits::saved().max_stored_bytes())?;
+    let tag = decode_dat_bytes(&bytes)?;
+    Ok((bytes, tag))
+}
+
+fn decode_dat_bytes(bytes: &[u8]) -> std::result::Result<Tag, DatIssue> {
     let inflated;
-    let raw: &[u8] = match Compression::Gzip.decode(&bytes, Limits::saved().max_bytes) {
+    let raw: &[u8] = match Compression::Gzip.decode(bytes, Limits::saved().max_bytes) {
         Ok(raw) => {
             inflated = raw;
             &inflated
         }
-        Err(_) => &bytes,
+        Err(_) => bytes,
     };
-    let tag = crate::recipe_book::read_saved(raw)
+    crate::recipe_book::read_saved(raw)
         .map(|(named, _)| named.tag)
-        .map_err(|e| DatIssue::Unreadable(e.to_string()))?;
-    Ok((bytes, tag))
+        .map_err(|e| DatIssue::Unreadable(e.to_string()))
 }
 /// `PlayerDataStorage.load`: a player file (`players/data/<uuid>.dat`), brought to the current
 /// version by `DataFixTypes.PLAYER.updateToCurrentVersion` as it is read. A world 26.3 has opened
 /// keeps the file of a player who hasn't joined since an older version in that version's format;
 /// `upgrade_older_world` only runs for an older level.dat (#20903).
 pub fn read_player_dat(path: &Path) -> Option<Tag> {
-    let mut tag = read_dat(path)?;
+    let mut tag = read_player_compound(path)?;
     upgrade_player_tag(&mut tag);
     Some(tag)
 }
+
+fn read_player_compound(path: &Path) -> Option<Tag> {
+    read_dat(path).filter(|tag| matches!(tag, Tag::Compound(_)))
+}
+
 /// [`read_player_dat`]'s upgrade of a player compound already read: its DataFixers when its
 /// DataVersion (-1 when it has none, `NbtUtils.getDataVersion`) is older than this version, then
 /// stamped current so a later read doesn't fix it again. A fix that fails leaves it as read.
@@ -5863,6 +5881,9 @@ pub fn level_data_needs_recovery(world: &Path) -> Option<DatIssue> {
         DatIssue::Missing if !is_native_world(world) && !world.join("level.dat_old").exists() => {
             None
         }
+        DatIssue::Unreadable(reason) if !is_native_world(world) => {
+            Some(DatIssue::Unreadable(format!("level.dat: {reason}")))
+        }
         issue => Some(issue),
     }
 }
@@ -5897,6 +5918,20 @@ pub fn restore_level_data_from_old(dir: &Path) -> bool {
 fn backup_stamp() -> String {
     chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()
 }
+/// Keep the damaged file under a recovery name before allowing new progress.
+/// Linking first prevents replacing a backup made in the same second.
+pub fn set_aside_player_json(path: &Path) -> std::io::Result<PathBuf> {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| std::io::Error::other("invalid player file name"))?;
+    let backup = path.with_file_name(format!("{stem}_corrupted_{}.json", backup_stamp()));
+    fs::hard_link(path, &backup)?;
+    sync_folder(path)?;
+    fs::remove_file(path)?;
+    Ok(backup)
+}
+
 /// `LevelStorageAccess.getUnfixedDataTagWithFallback`, which the dedicated server's `Main` calls:
 /// a level.dat that does not read falls back to level.dat_old, which is restored in its place
 /// (`restoreLevelDataFromOld`). Whether it did; `false` leaves the world as it was, for the
@@ -5935,58 +5970,114 @@ fn restore_level_dat(dir: &Path) {
         let _ = fs::rename(old, path);
     }
 }
-/// `PlayerDataStorage.backup`: a player file that fails to load is copied to
-/// `<uuid>_corrupted_<time>.dat` at load, before the `.dat_old` fallback.
-///
-/// Vanilla copies with `REPLACE_EXISTING|COPY_ATTRIBUTES`. Horizon deliberately
-/// refuses an existing destination instead (`create_new`): a file already standing
-/// at the `_corrupted_<time>` name (the stamp has one-second resolution), or a
-/// planted symlink there, is left alone rather than truncated or followed out of
-/// the player-data directory. With no existing destination the copy is vanilla's.
-pub(crate) fn back_up_unreadable_player(path: &Path) {
-    if path.is_file()
-        && read_dat(path).is_none()
-        && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+/// PlayerDataStorage.load: only a missing or safely preserved primary may
+/// fall back. An I/O error never means a new player.
+pub(crate) fn load_player_file(path: &Path) -> std::io::Result<Option<Tag>> {
+    Ok(load_player_with_source(path)?.map(|(tag, _)| tag))
+}
+
+pub(crate) fn load_player_with_source(path: &Path) -> std::io::Result<Option<(Tag, PathBuf)>> {
+    let mut source = path.to_owned();
+    let mut tag = match read_or_preserve_player(path)? {
+        Some(tag) => tag,
+        None => {
+            source = path.with_extension("dat_old");
+            let Some(tag) = read_or_preserve_player(&source)? else {
+                return Ok(None);
+            };
+            tag
+        }
+    };
+    upgrade_player_tag(&mut tag);
+    Ok(Some((tag, source)))
+}
+
+fn read_or_preserve_player(path: &Path) -> std::io::Result<Option<Tag>> {
+    read_player_input(path)
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+}
+
+fn read_player_input(path: &Path) -> std::io::Result<Option<Tag>> {
+    use std::io::Read;
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+        Ok(meta) if !meta.is_file() => return Err(std::io::Error::other("not a regular file")),
+        Ok(_) => {}
+    }
+    let mut file = fs::File::open(path)?;
+    let max = Limits::saved().max_stored_bytes();
+    let mut bytes = Vec::new();
+    (&mut file).take(max as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() <= max
+        && let Ok(tag @ Tag::Compound(_)) = decode_dat_bytes(&bytes)
     {
-        // The same unreadable bytes already copied aside (by the load that
-        // preceded this save, say) are not copied again under a later second's
-        // stamp: one copy of a given broken file is enough. The comparison
-        // reads through the load's bounded reader, so a source or a candidate
-        // backup past that bound is never read whole: the scan just misses,
-        // and an oversized source still gets the streaming copy below.
-        let max = Limits::saved().max_stored_bytes();
-        if let (Ok(bytes), Some(parent)) = (read_dat_bytes(path, max), path.parent()) {
-            let prefix = format!("{stem}_corrupted_");
-            if let Ok(entries) = fs::read_dir(parent) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name();
-                    if name.to_string_lossy().starts_with(&prefix)
-                        && entry.path().extension().is_some_and(|e| e == "dat")
-                        && !entry
-                            .path()
-                            .symlink_metadata()
-                            .is_ok_and(|m| m.file_type().is_symlink())
-                        && entry
-                            .path()
-                            .metadata()
-                            .is_ok_and(|m| m.len() == bytes.len() as u64)
-                        && read_dat_bytes(&entry.path(), max).is_ok_and(|seen| seen == bytes)
+        return Ok(Some(tag));
+    }
+    // Preserve exactly what failed to decode, without reopening the source.
+    // For oversized files stream the remainder from the same handle.
+    back_up_player(path, &bytes, file)?;
+    Ok(None)
+}
+
+fn back_up_player(path: &Path, bytes: &[u8], rest: fs::File) -> std::io::Result<()> {
+    use std::io::Read;
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| std::io::Error::other("invalid player file name"))?;
+    // A previous login may already have preserved these exact bytes.
+    let max = Limits::saved().max_stored_bytes();
+    if bytes.len() <= max
+        && let Some(parent) = path.parent()
+    {
+        let prefix = format!("{stem}_corrupted_");
+        if let Ok(entries) = fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if name.to_string_lossy().starts_with(&prefix)
+                    && entry.path().extension().is_some_and(|e| e == "dat")
+                    && entry
+                        .path()
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+                    && let Ok(mut backup) = fs::OpenOptions::new()
+                        .read(true)
+                        .write(cfg!(windows))
+                        .open(entry.path())
+                {
+                    let mut seen = Vec::new();
+                    if (&mut backup)
+                        .take(bytes.len() as u64 + 1)
+                        .read_to_end(&mut seen)
+                        .is_err()
+                        || seen != bytes
                     {
-                        return;
+                        continue;
                     }
+                    backup.sync_all()?;
+                    return sync_folder(path);
                 }
             }
         }
-        let destination = path.with_file_name(format!("{stem}_corrupted_{}.dat", backup_stamp()));
-        if let Ok(mut backup) = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&destination)
-            && let Ok(mut source) = fs::File::open(path)
-        {
-            let _ = std::io::copy(&mut source, &mut backup);
-        }
     }
+    #[cfg(not(test))]
+    let stamp = backup_stamp();
+    #[cfg(test)]
+    let stamp = "2026-01-01_00-00-00";
+    let destination = path.with_file_name(format!("{stem}_corrupted_{stamp}.dat"));
+    let mut source = bytes.chain(rest);
+    let mut backup = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&destination)?;
+    let copied = std::io::copy(&mut source, &mut backup).and_then(|_| backup.sync_all());
+    if let Err(error) = copied {
+        drop(backup);
+        let _ = fs::remove_file(destination);
+        return Err(error);
+    }
+    sync_folder(path)
 }
 /// Write a gzip NBT file the way vanilla does (`<name>_new`, keep `_old`).
 pub fn write_dat(path: &Path, tag: Tag) -> Result<()> {
@@ -7200,6 +7291,8 @@ impl Level {
     /// The actual world opening is `Level::read_with_registry`.
     pub fn read(dir: &Path) -> Option<Self> {
         Self::read_root(dir, read_level_dat(dir)?, Default::default(), false)
+            .ok()
+            .flatten()
     }
     /// Load a world using its session rule definitions: the actual world
     /// opening, whose player-file read is vanilla `PlayerDataStorage.load`'s
@@ -7209,7 +7302,22 @@ impl Level {
         dir: &Path,
         registry: std::sync::Arc<crate::gamerules::RuleRegistry>,
     ) -> Option<Self> {
-        Self::read_root(dir, read_level_dat(dir)?, registry, true)
+        Self::try_read_with_registry(dir, registry, true)
+            .ok()
+            .flatten()
+    }
+
+    /// Only single-player startup admits an owner. A dedicated server checks
+    /// individual files at login, independently of opening the world.
+    pub fn try_read_with_registry(
+        dir: &Path,
+        registry: std::sync::Arc<crate::gamerules::RuleRegistry>,
+        load_owner: bool,
+    ) -> std::io::Result<Option<Self>> {
+        let Some(root) = read_level_dat(dir) else {
+            return Ok(None);
+        };
+        Self::read_root(dir, root, registry, load_owner)
     }
     /// Read the current world metadata without falling back to level.dat_old.
     /// `readLevelSummary`: a `Data.version` `makeLevelSummary` rejects makes the
@@ -7226,6 +7334,8 @@ impl Level {
             Default::default(),
             false,
         )
+        .ok()
+        .flatten()
     }
     /// `backup_unreadable`: only an actual player load backs a player file
     /// that does not read up aside first (vanilla `PlayerDataStorage.load`,
@@ -7239,11 +7349,13 @@ impl Level {
         root: Tag,
         registry: std::sync::Arc<crate::gamerules::RuleRegistry>,
         backup_unreadable: bool,
-    ) -> Option<Self> {
+    ) -> std::io::Result<Option<Self>> {
         if is_native_guard(&root) {
-            return None;
+            return Ok(None);
         }
-        let data = root.get("Data")?;
+        let Some(data) = root.get("Data") else {
+            return Ok(None);
+        };
         let n = |t: Option<&Tag>| number(t).unwrap_or(0);
         let mut level = Self {
             rule_registry: registry,
@@ -7369,15 +7481,16 @@ impl Level {
         // file; if it does not read, copy it aside (`<uuid>_corrupted_<time>.dat`) before
         // its `.dat_old` is tried, as the guest load does. Probe reads try the same files
         // for their settings and copy nothing.
-        let owner = uuid.and_then(|u| {
-            let name = uuid_text(u);
-            let main = player_dir.join(format!("{name}.dat"));
-            let read = read_player_dat(&main);
-            if backup_unreadable && read.is_none() {
-                back_up_unreadable_player(&main);
+        let owner = if let Some(uuid) = uuid {
+            let main = player_dir.join(format!("{}.dat", uuid_text(uuid)));
+            if backup_unreadable {
+                load_player_file(&main)?
+            } else {
+                read_player_dat(&main).or_else(|| read_player_dat(&main.with_extension("dat_old")))
             }
-            read.or_else(|| read_player_dat(&player_dir.join(format!("{name}.dat_old"))))
-        });
+        } else {
+            None
+        };
         level.singleplayer_file = owner.is_some();
         let player = owner.or_else(|| data.get("Player").cloned());
         level.player_uuid = uuid_from_tag(player.as_ref().and_then(|p| p.get("UUID"))).or(uuid);
@@ -7389,7 +7502,7 @@ impl Level {
             level.read_player(p);
         }
         level.player_extra = player;
-        Some(level)
+        Ok(Some(level))
     }
     pub fn read_player(&mut self, p: &Tag) {
         self.player_impulse = None;
@@ -7882,12 +7995,10 @@ impl Level {
             .join("players")
             .join("data")
             .join(format!("{}.dat", uuid_text(uuid)));
-        // Safety net for a destination no load backed up (a legacy world whose
-        // `Data.Player` names this file, which `read_with_registry` never tried
-        // to read): copy an unreadable file aside before replacing it. A file the
-        // load already copied is not copied again (same bytes, see
-        // `back_up_unreadable_player`).
-        back_up_unreadable_player(&player_file);
+        // A legacy Data.Player can be saved without a preceding file load.
+        if !self.singleplayer_file {
+            read_or_preserve_player(&player_file)?;
+        }
         write_dat(&player_file, self.player_tag())
     }
 
@@ -8588,11 +8699,17 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
         self.inner.idle(worker);
     }
     fn proto(&self, worker: &mut G::Worker, x: i32, z: i32) -> crate::streaming::Proto {
-        let mut proto = self.inner.proto(worker, x, z);
-        if let Some(saved) = self
+        let saved = self
             .save
-            .load_proto(x, z, self.registry.registry, &self.biomes)
-        {
+            .load_proto(x, z, self.registry.registry, &self.biomes);
+        // A saved proto chunk resumes where it was saved, as vanilla's does.
+        // A record from another slot (a copied region file) is laid over this slot's own terrain.
+        let mut proto = saved
+            .as_ref()
+            .filter(|saved| (saved.column.x, saved.column.z) == (x, z))
+            .and_then(|saved| self.inner.resume_proto(worker, saved))
+            .unwrap_or_else(|| self.inner.proto(worker, x, z));
+        if let Some(saved) = saved {
             self.inner.restore_proto(&mut proto, saved);
         }
         proto

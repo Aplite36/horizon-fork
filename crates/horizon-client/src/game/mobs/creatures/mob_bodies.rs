@@ -26,6 +26,15 @@ pub(super) struct Visit {
     pub seen_invisible: bool,
     pub pass: invisible_pass::InvisibleMobPass,
     pub culling: EntityCullDecision,
+    /// Past `simpleDistantMobs`, and nothing about it that must stay whole.
+    pub distant: bool,
+}
+
+/// Whether a far mob's pose may be drawn again: one the GPU poses from the
+/// atlas, with no hurt or death tint that must show at once.
+pub(super) fn reuses_pose(mob: &Mob) -> bool {
+    // A creaking tearing down dies with no red tint and animates all the way.
+    mob.skin.is_none() && mob.death_time == 0 && !horizon_client::mobs::render::red_overlay(mob)
 }
 
 /// A mob looked at: its id, its visit, and its body's place among the posed
@@ -165,6 +174,19 @@ impl Game<'_> {
                 EntityCullDecision::CheckVertices
             };
             let culling = self.sighted_decision(sight, || culling);
+            // Never a glowing, burning or invisible mob (its layers are all there is to see),
+            // nor a boss.
+            let whole = outline.is_some()
+                || invisible
+                || mob.is_on_fire()
+                || mob.species() == Species::Wither;
+            let from = self.settings.horizon.simple_distant_mobs;
+            let distant = !whole
+                && !culling.hides_entity()
+                && self
+                    .distant_mobs
+                    .borrow_mut()
+                    .far(mob.id, d.length_squared(), from);
             (!culling.hides_entity()).then_some(Visit {
                 is_player,
                 beam,
@@ -173,6 +195,7 @@ impl Game<'_> {
                 seen_invisible,
                 pass,
                 culling,
+                distant,
             })
     }
 
@@ -205,13 +228,23 @@ impl Game<'_> {
                             | Species::SulfurCube
                     )
             });
+            // A far mob that draws its last pose again needs no body.
+            let distant = visit.as_ref().is_some_and(|v| v.distant);
+            let posed = posed
+                && !(distant && reuses_pose(mob) && self.distant_mobs.borrow().kept(mob.id).is_some());
             let body = posed.then(|| {
                 let light = self.mob_packed_light(mob, view.alpha);
+                let mut worn = self.mob_armor_layers(mob);
+                if distant {
+                    worn.armor = Default::default();
+                }
                 bodies.push(Body {
                     mob,
                     light,
-                    worn: self.mob_armor_layers(mob),
-                    held: held::only_hands(mob) && horizon_client::mobs::render::layers_shown(mob),
+                    worn,
+                    held: !distant
+                        && held::only_hands(mob)
+                        && horizon_client::mobs::render::layers_shown(mob),
                 });
                 (bodies.len() - 1, light)
             });

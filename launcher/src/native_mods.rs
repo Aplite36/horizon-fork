@@ -32,6 +32,7 @@ mod registry_lock;
 mod registry_plan;
 mod registry_runtime;
 mod registry_rustc;
+mod renames;
 mod stopped;
 pub use internals_sync::{pinned_catalog_with_modules, DiscoveryCatalog};
 pub mod fit;
@@ -1066,6 +1067,8 @@ pub struct About {
     pub target: Target,
     /// The mods turned on that it was built without, and why.
     pub left_out: Vec<LeftOut>,
+    /// The mods in it made for an earlier build whose names this build's SDK gave them.
+    pub renamed: Vec<String>,
 }
 
 /// What installed native build `version` was made from; None for any other version.
@@ -1101,6 +1104,13 @@ pub(crate) fn about_in(dir: &Path) -> Option<About> {
             .into_iter()
             .flatten()
             .filter_map(LeftOut::from_json)
+            .collect(),
+        renamed: json["mods"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["renamed"] == true)
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
             .collect(),
     })
 }
@@ -3208,7 +3218,7 @@ fn pipeline(
     progress(Step::Plan(Plan::Prebuilt, profile));
     // The record carries each declaration's hash as the build checked it: an absent one from
     // the pinned catalog (`internals::Catalog::pinned`).
-    let about = |route: &str, catalog: &internals::Catalog| {
+    let about = |route: &str, catalog: &internals::Catalog, renamed: &[String]| {
         serde_json::json!({
             "base": origin,
             "horizon": revision,
@@ -3232,6 +3242,7 @@ fn pipeline(
                     "version": m.manifest.version,
                     "sha256": digests.get(&m.manifest.id),
                     "internals": pinned.internals,
+                    "renamed": renamed.contains(&m.manifest.id),
                 })
             }).collect::<Vec<_>>(),
         })
@@ -3255,6 +3266,42 @@ fn pipeline(
             "Native mods route: {route}.",
             &[("route", route.name())],
         ))?;
+        // What compiles: the mods, those with new names in this SDK as the renamed copies.
+        let renames::Sources {
+            bundles: mods,
+            renamed,
+            as_written,
+            held,
+        } = renames::sources(&projects, &game.api, &root().join("renamed-mods"))?;
+        for (id, name, called) in &held {
+            append_log(&format!(
+                "{id}: {}",
+                trf(
+                    "The name {name} inside the macro {macro} stays as written.",
+                    &[("name", name), ("macro", called)]
+                )
+            ))?;
+        }
+        for (id, name) in &as_written {
+            append_log(&format!(
+                "{id}: {}",
+                trf(
+                    "Not adjusted to this Nightly: it uses the name {name} for something of its own.",
+                    &[("name", name)]
+                )
+            ))?;
+        }
+        for id in &renamed {
+            append_log(&format!(
+                "{id}: {}",
+                tr("Made for an earlier Nightly, adjusted to this one.")
+            ))?;
+        }
+        let projects = mods
+            .iter()
+            .map(api::Project::read)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
         let compile = |projects: &[api::Project<'_>],
                        declared: &[Vec<dependencies::Dependency>],
                        resolution: &dependencies::Resolution| {
@@ -3340,7 +3387,11 @@ fn pipeline(
             target,
             &binary,
             &libraries,
-            &about(route.name(), &internals::Catalog::read(&game.api)?),
+            &about(
+                route.name(),
+                &internals::Catalog::read(&game.api)?,
+                &renamed,
+            ),
             &ordered,
             progress,
         )?;
@@ -5744,8 +5795,8 @@ pub(crate) mod tests {
         assert!(bundles(&many.join("notes")).is_err());
     }
 
-    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    pub(super) const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    pub(super) const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
     fn write_native(at: &Path, id: &str, horizon: &str, mixins: &str) {
         write_bundle(at, id, "pub fn marker() {}\n");

@@ -158,7 +158,7 @@ Creating a world and joining it should be quick even on a four-thread laptop, wh
 
 <details><summary>Technical</summary>
 
-Merged: workers build free structure starts rather than queuing ([#1760](https://github.com/horizon-rust/horizon/issues/1760)), and worker pools leave one core free by default ([#1778](https://github.com/horizon-rust/horizon/issues/1778)). Further work on per-column generation cost includes noise sampling, surface rules and aquifers. Profile first chunk delivery and fluid remeshing on small CPUs; the merged changes do not establish an end-to-end entry time. Measure with `tools/perf_bench.py` ([docs/benchmark.md](docs/benchmark.md), [docs/profiling.md](docs/profiling.md)).
+Merged: workers build free structure starts rather than queuing ([#1760](https://github.com/horizon-rust/horizon/issues/1760)), worker pools leave one core free by default ([#1778](https://github.com/horizon-rust/horizon/issues/1778)), and chunks load and generate while a save waits for the disk ([#27771](https://github.com/horizon-rust/horizon/issues/27771)). Further work on per-column generation cost includes noise sampling, surface rules and aquifers. Fluid remeshing is profiled and left as it is: the sections meshed again in the minute after loading are 3 % of those meshed while loading. Measure with `tools/perf_bench.py` ([docs/benchmark.md](docs/benchmark.md), [docs/profiling.md](docs/profiling.md)).
 
 </details>
 
