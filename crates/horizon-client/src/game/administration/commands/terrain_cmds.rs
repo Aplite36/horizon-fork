@@ -523,9 +523,7 @@ impl Game<'_> {
             // ORIGIN: the block for `dropBlockLoot` and `dropFishingLoot`, else the source.
             let origin = match id {
                 "loot.loot" | "loot.kill" => self.source_position(),
-                _ => self
-                    .block_pos_arg(ctx, "pos")?
-                    .map(|v| f64::from(v) + 0.5),
+                _ => self.block_pos_arg(ctx, "pos")?.map(|v| f64::from(v) + 0.5),
             };
             for drop in &mut drops {
                 if !self.search_loot_maps(drop, origin) {

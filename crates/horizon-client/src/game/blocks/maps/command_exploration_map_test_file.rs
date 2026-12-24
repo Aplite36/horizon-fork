@@ -128,6 +128,21 @@ mod command_exploration_map_tests {
             ),
             "actual registered item command must allocate, decorate, model and save its selected stack's map"
         );
+        // `LootCommand.dropChestLoot` searches from the source, a drop from where it falls.
+        let table = "{type:\"minecraft:chest\",pools:[{rolls:1,entries:[{type:\"minecraft:item\",name:\"minecraft:map\",modifier:[{type:\"minecraft:exploration_map\",destination:\"#minecraft:on_ocean_monument_maps\",decoration:\"minecraft:monument\",skip_existing_chunks:false},{type:\"minecraft:set_custom_data\",tag:\"{a:1}\"},{type:\"minecraft:filtered\",item_filter:{predicates:{\"minecraft:map_id\":{}}},on_fail:{type:\"minecraft:discard\"}}]}]}]}";
+        assert!(game.run_command(&format!(
+            "execute positioned 0.0 64.0 0.0 run loot replace entity @s hotbar.3 loot {table}"
+        )));
+        let rolled = game.inventory[3].as_ref().unwrap().data().unwrap();
+        assert_eq!(rolled.map_id, Some(1));
+        assert_eq!(
+            rolled.other("minecraft:map_decorations").cloned(),
+            decoration
+        );
+        assert_eq!(
+            rolled.other("minecraft:custom_data"),
+            Some(&Tag::compound([("a", Tag::Int(1))]))
+        );
     }
 }
 
@@ -318,6 +333,62 @@ mod added_preservation_tests {
         assert!(game.maps.data.is_empty());
         assert!(game.maps.last_id.is_none());
         assert_eq!(game.world.game_time, 0);
+        let _ = std::fs::remove_dir_all(&game.world_root);
+    }
+
+    /// `ExplorationMapFunction.run` keeps the stack when nothing is found, in a chest slot,
+    /// in a container the stack holds and in a drop; only a later `filtered` discards it.
+    #[test]
+    #[ignore = "daily"]
+    fn rolled_maps_are_searched_before_they_are_placed() {
+        use horizon_client::items::{PendingMap, put_pending_map};
+        let mut game_resources = None;
+        let mut game = game("map-loot-no-destination", &mut game_resources);
+        let search = || {
+            ExplorationMap::from_json(&json!({
+                "destination": "#mapcmd:empty", "skip_existing_chunks": false
+            }))
+        };
+        let map = |required| {
+            let mut map = ItemStack::new("minecraft:map", 1);
+            put_pending_map(
+                &mut map,
+                &PendingMap {
+                    search: search(),
+                    required,
+                },
+            );
+            map
+        };
+        let plain = ItemStack::new("minecraft:map", 1);
+        let mut kept = map(false);
+        assert!(game.search_loot_maps(&mut kept, [0.; 3]));
+        assert_eq!(kept, plain);
+        assert!(!game.search_loot_maps(&mut map(true), [0.; 3]));
+        let mut shulker_box = ItemStack::new("minecraft:shulker_box", 1);
+        shulker_box.data_mut().container = vec![(0, map(false)), (1, map(true))];
+        assert!(game.search_loot_maps(&mut shulker_box, [0.; 3]));
+        assert_eq!(shulker_box.data().unwrap().container, [(0, plain.clone())]);
+        let dropped = game.dropped.len();
+        assert!(game.spawn_item(map(true), [0.5; 3], [0.; 3], 0).is_none());
+        assert_eq!(game.dropped.len(), dropped);
+        assert!(game.spawn_item(map(false), [0.5; 3], [0.; 3], 0).is_some());
+        assert_eq!(game.dropped.last().unwrap().stack, plain);
+        let table = |fail: &str| {
+            format!(
+                "{{type:\"minecraft:chest\",pools:[{{rolls:1,entries:[{{type:\"minecraft:item\",name:\"minecraft:map\",modifier:[{{type:\"minecraft:exploration_map\",destination:\"#mapcmd:empty\"}}{fail}]}}]}}]}}"
+            )
+        };
+        let filter = ",{type:\"minecraft:filtered\",item_filter:{predicates:{\"minecraft:map_id\":{}}},on_fail:{type:\"minecraft:discard\"}}";
+        for (fail, want) in [("", Some(&plain)), (filter, None)] {
+            assert!(game.run_command("item replace entity @s hotbar.0 with stick"));
+            game.run_command(&format!(
+                "loot replace entity @s hotbar.0 loot {}",
+                table(fail)
+            ));
+            assert_eq!(game.inventory[0].as_ref(), want);
+        }
+        assert!(game.maps.data.is_empty());
         let _ = std::fs::remove_dir_all(&game.world_root);
     }
 }

@@ -133,18 +133,14 @@ fn to_loot(data: &LootData, stack: &ItemStack, map: bool) -> Option<LootStack> {
 }
 
 impl<R: RandomSource> LootContext<'_, R> {
-    /// Apply a modifier chain to `stack`. Returns true when vanilla would
-    /// have thrown out of the roll mid-chain (an enchantment selection's
-    /// `WeightedRandom` throw): the chain stops immediately with no
-    /// further draws, the throwing stack is discarded by the caller (it
-    /// was never accepted), and the roll aborts. A legitimately empty
-    /// selection (`Ok(None)` from `weighted`) does not abort.
-    pub(super) fn modifiers(&self, m: &Value, stack: &mut ItemStack, random: &mut R) -> bool {
+    /// [`Self::modifiers`], with the exploration map the stack waits for held apart from
+    /// its components meanwhile.
+    pub(super) fn modify(&self, m: &Value, stack: &mut ItemStack, random: &mut R) -> bool {
         if m.is_null() {
             return false;
         }
         let mut map = take_pending_map(stack);
-        let threw = self.modifiers_with_map(m, stack, &mut map, random);
+        let threw = self.modifiers(m, stack, &mut map, random);
         if let Some(map) = map.filter(|_| !stack.is_empty()) {
             put_pending_map(stack, &map);
         }
@@ -165,7 +161,7 @@ impl<R: RandomSource> LootContext<'_, R> {
         let named = data.named_modifiers(name);
         named
             .into_iter()
-            .any(|f| self.modifiers_with_map(f, stack, map, random))
+            .any(|f| self.modifiers(f, stack, map, random))
     }
 
     /// `FilteredFunction.run`. A map still to be searched counts as found; when
@@ -191,7 +187,7 @@ impl<R: RandomSource> LootContext<'_, R> {
             map.required |=
                 unfound != pass && branch(unfound)["type"].as_str() == Some("minecraft:discard");
         }
-        self.modifiers_with_map(branch(pass), stack, map, random)
+        self.modifiers(branch(pass), stack, map, random)
     }
 
     /// `f` run by the world's loot engine, its `condition` already tested.

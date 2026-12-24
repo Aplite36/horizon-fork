@@ -2894,7 +2894,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                     return Ok(false);
                 };
                 let mut stack = ItemStack::new(name, 1);
-                if self.modifiers(&e["modifier"], &mut stack, random) {
+                if self.modify(&e["modifier"], &mut stack, random) {
                     return Err(());
                 }
                 split_stack(self.items, stack, out);
@@ -2912,7 +2912,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                 }
                 for item in &items {
                     let mut stack = ItemStack::new(item, 1);
-                    if self.modifiers(&e["modifier"], &mut stack, random) {
+                    if self.modify(&e["modifier"], &mut stack, random) {
                         return Err(());
                     }
                     split_stack(self.items, stack, out);
@@ -3130,7 +3130,7 @@ impl<R: RandomSource> LootContext<'_, R> {
         if &*stack.item == TAG {
             for item in self.tag_items(&modifiers["items"]) {
                 let mut stack = ItemStack::new_arc(Arc::from(item), 1);
-                if self.modifiers(&modifiers["modifier"], &mut stack, random) {
+                if self.modify(&modifiers["modifier"], &mut stack, random) {
                     return true;
                 }
                 if sink(random, stack, true) {
@@ -3139,7 +3139,7 @@ impl<R: RandomSource> LootContext<'_, R> {
             }
             return false;
         }
-        if self.modifiers(&modifiers, &mut stack, random) {
+        if self.modify(&modifiers, &mut stack, random) {
             return true;
         }
         sink(random, stack, emitted)
@@ -3174,7 +3174,7 @@ impl<R: RandomSource> LootContext<'_, R> {
         // was created, as in vanilla and the world engine); a throw from
         // any of them unwinds the inner roll and aborts the outer one.
         let mut entry_sink = |random: &mut R, mut stack: ItemStack, _emitted: bool| -> bool {
-            if self.modifiers(&entry["modifier"], &mut stack, random) {
+            if self.modify(&entry["modifier"], &mut stack, random) {
                 return true;
             }
             sink(random, stack, true)
@@ -3193,9 +3193,14 @@ impl<R: RandomSource> LootContext<'_, R> {
             _ => e.list.iter().map(|x| Arc::clone(&x.id)).collect(),
         }
     }
-    /// [`Self::modifiers`] with the exploration map the stack waits for held apart
-    /// from its components.
-    fn modifiers_with_map(
+    /// Apply a modifier chain to `stack`. Returns true when vanilla would
+    /// have thrown out of the roll mid-chain (an enchantment selection's
+    /// `WeightedRandom` throw): the chain stops immediately with no
+    /// further draws, the throwing stack is discarded by the caller (it
+    /// was never accepted), and the roll aborts. A legitimately empty
+    /// selection (`Ok(None)` from `weighted`) does not abort.
+    /// `map` is the exploration map the stack waits for ([`Self::modify`]).
+    fn modifiers(
         &self,
         m: &Value,
         stack: &mut ItemStack,
@@ -3623,7 +3628,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                             if inner.count == 0 || &*inner.item == "minecraft:air" {
                                 continue;
                             }
-                            if self.modifiers(&f["modifier"], &mut inner, random) {
+                            if self.modify(&f["modifier"], &mut inner, random) {
                                 return true;
                             }
                             if inner.count == 0 || &*inner.item == "minecraft:air" {
@@ -3891,7 +3896,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                     }
                 }
                 "minecraft:sequence" => {
-                    if self.modifiers_with_map(&f["functions"], stack, map, random) {
+                    if self.modifiers(&f["functions"], stack, map, random) {
                         return true;
                     }
                 }
