@@ -82,6 +82,7 @@ pub mod item_cooldowns;
 pub mod item_defaults;
 pub mod item_durability;
 pub mod item_particles;
+pub mod item_predicate;
 pub mod item_stack_storage;
 pub mod item_template;
 pub mod item_use;
@@ -173,6 +174,7 @@ pub mod inventory_pickup;
 pub mod inventory_tick;
 
 pub mod player_equipment;
+pub mod potions;
 
 pub mod living_use_flags;
 pub mod status_effect;
