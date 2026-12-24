@@ -13,8 +13,9 @@ fn rolled(name: &str, item: &str, modifier: Value) -> Option<(LootData, LootStac
     let _ = std::fs::remove_dir_all(&root);
     let table = json!({"type": "minecraft:chest", "pools": [{"rolls": 1, "entries": [
         {"type": "minecraft:item", "name": format!("minecraft:{item}"), "modifier": modifier}]}]});
-    let sword =
-        json!({"minecraft:max_damage": 1561, "minecraft:damage": 0, "minecraft:max_stack_size": 1});
+    let sword = json!({"minecraft:max_damage": 1561, "minecraft:damage": 0, "minecraft:max_stack_size": 1,
+        "minecraft:attribute_modifiers": [{"type": "minecraft:attack_damage", "id": "minecraft:base_attack_damage",
+            "amount": 6, "operation": "add_value", "slot": "mainhand"}]});
     for (path, value) in [
         ("data/minecraft/loot_table/test.json", table),
         ("data/example/item_modifier/four.json", count(4)),
@@ -34,6 +35,8 @@ fn rolled(name: &str, item: &str, modifier: Value) -> Option<(LootData, LootStac
         (
             "items.json",
             json!({"minecraft:diamond_sword": sword, "minecraft:diamond": {"minecraft:lore": []},
+                "minecraft:firework_rocket": {"minecraft:fireworks": {"flight_duration": 1}},
+                "minecraft:shulker_box": {"minecraft:container": []},
                 "minecraft:goat_horn": {"minecraft:instrument": "minecraft:ponder_goat_horn"}}),
         ),
     ] {
@@ -501,5 +504,155 @@ fn an_items_default_instrument_is_no_patch() {
     assert_eq!(
         horn(count(1), "sing_goat_horn"),
         [("minecraft:instrument".to_owned(), sing)]
+    );
+}
+
+/// `PatchedDataComponentMap.set`: a function's value replaces an earlier patch or removal, and
+/// one equal to the item's default is no patch.
+#[test]
+fn a_function_replaces_earlier_patches_of_its_component() {
+    let function = |kind: &str, mut fields: Value| {
+        fields["type"] = json!(format!("minecraft:{kind}"));
+        fields
+    };
+    let removed = |id: &str| components(json!({format!("!minecraft:{id}"): {}}));
+    let damage = |add: bool, damage: f32| {
+        let before = components(json!({"minecraft:damage": 1000}));
+        json!([
+            before,
+            function("set_damage", json!({"damage": damage, "add": add}))
+        ])
+    };
+    let attributes = |replace: bool| {
+        let row = json!({"id": "example:x", "attribute": "attack_damage", "amount": 3, "operation": "add_value", "slot": "hand"});
+        let set = json!({"modifiers": [row], "replace": replace});
+        json!([
+            removed("attribute_modifiers"),
+            function("set_attributes", set)
+        ])
+    };
+    let row = "[{type:\"minecraft:attack_damage\",id:\"example:x\",amount:3.0d,operation:\"add_value\",slot:\"hand\"}]";
+    let contents = |entry: Value| {
+        function(
+            "set_contents",
+            json!({"component": "minecraft:container", "entries": [entry]}),
+        )
+    };
+    let stick = json!({"type": "minecraft:item", "name": "minecraft:stick"});
+    let swift = || function("set_potion", json!({"id": "swiftness"}));
+    // (item, modifier, component, its patch: "" for none)
+    let cases = [
+        (
+            "diamond_sword",
+            attributes(true),
+            "attribute_modifiers",
+            row,
+        ),
+        (
+            "diamond_sword",
+            attributes(false),
+            "attribute_modifiers",
+            row,
+        ),
+        (
+            "diamond_sword",
+            json!(function(
+                "set_attributes",
+                json!({"modifiers": [], "replace": false})
+            )),
+            "attribute_modifiers",
+            "",
+        ),
+        ("diamond_sword", damage(true, 0.5), "damage", "219"),
+        ("diamond_sword", damage(false, 1.0), "damage", ""),
+        (
+            "firework_rocket",
+            json!(function(
+                "set_fireworks",
+                json!({"explosions": [{"shape": "star"}]})
+            )),
+            "fireworks",
+            "{explosions:[{shape:\"star\"}],flight_duration:1b}",
+        ),
+        (
+            "firework_rocket",
+            json!(function("set_fireworks", json!({"flight_duration": 1}))),
+            "fireworks",
+            "",
+        ),
+        (
+            "potion",
+            json!([
+                components(json!({"potion_contents": {"potion": "healing", "custom_color": 5}})),
+                swift()
+            ]),
+            "potion_contents",
+            "{potion:\"minecraft:swiftness\",custom_color:5b}",
+        ),
+        (
+            "potion",
+            json!([removed("potion_contents"), swift()]),
+            "potion_contents",
+            "{potion:\"minecraft:swiftness\"}",
+        ),
+        (
+            "ominous_bottle",
+            json!([
+                components(json!({"ominous_bottle_amplifier": 3})),
+                function("set_ominous_bottle_amplifier", json!({"amplifier": 1}))
+            ]),
+            "ominous_bottle_amplifier",
+            "1",
+        ),
+        (
+            "suspicious_stew",
+            json!([
+                components(json!({"suspicious_stew_effects": [{"id": "speed"}]})),
+                stew(5)
+            ]),
+            "suspicious_stew_effects",
+            "[{id:\"minecraft:speed\",duration:160},{id:\"minecraft:night_vision\",duration:100}]",
+        ),
+        (
+            "shulker_box",
+            json!([removed("container"), contents(stick)]),
+            "container",
+            "[{slot:0,item:{id:\"minecraft:stick\"}}]",
+        ),
+        (
+            "shulker_box",
+            contents(json!({"type": "minecraft:empty"})),
+            "container",
+            "",
+        ),
+    ];
+    for (i, (item, modifier, id, want)) in cases.into_iter().enumerate() {
+        let text = modifier.to_string();
+        let (data, stack) = rolled(&format!("over-{i}"), item, modifier).unwrap();
+        let id = format!("minecraft:{id}");
+        if want.is_empty() {
+            assert_eq!(stack.components, [], "{text}");
+            assert_eq!(
+                data.component(&stack, &id),
+                data.default_component(&stack.item, &id),
+                "{text}"
+            );
+        } else {
+            let have = data.component(&stack, &id).unwrap();
+            let want = parse_snbt(want).unwrap().0;
+            assert!(same_value(&have, &want), "{have:?} {text}");
+            assert!(stack.components.len() < 2, "{:?} {text}", stack.components);
+        }
+    }
+    let name = function("set_name", json!({"name": "hi"}));
+    let (_, stack) = rolled(
+        "over-name",
+        "diamond",
+        json!([removed("custom_name"), name]),
+    )
+    .unwrap();
+    assert_eq!(
+        (stack.components.len(), &*stack.names[0].0),
+        (0, "minecraft:custom_name")
     );
 }

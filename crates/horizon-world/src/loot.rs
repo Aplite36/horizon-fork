@@ -400,17 +400,8 @@ struct ItemFacts {
     has_damage: bool,
     has_unbreakable: bool,
     enchantable: Option<i32>,
-    /// Which of [`LIST_DEFAULTS`] the item's default components carry (bit per entry).
-    list_defaults: u8,
 }
 
-/// List components some items default to empty; `ItemStack.set` drops an empty
-/// value only where the prototype holds one.
-const LIST_DEFAULTS: [&str; 3] = [
-    "minecraft:container",
-    "minecraft:bees",
-    "minecraft:banner_patterns",
-];
 #[derive(Debug)]
 struct Enchantment {
     name: String,
@@ -447,7 +438,6 @@ pub struct LootData {
     items: HashMap<String, ItemFacts>,
     /// Each item type's default `attribute_modifiers` rows, the seed of a
     /// `set_attributes` that does not replace.
-    default_modifiers: HashMap<String, Vec<AttributeAddition>>,
     /// Each item type's default components.
     defaults: Arc<crate::item_defaults::Defaults>,
     /// Enchantments in registry (identifier) order.
@@ -1548,13 +1538,6 @@ fn loot_id(id: &str) -> String {
     crate::datafix::dynamic::namespaced(id)
 }
 
-/// Set one component of a generated stack, replacing the entries it
-/// already carries (a `None` value is the removal the item layer reads).
-fn set_loot_component(stack: &mut LootStack, id: &str, value: Option<Tag>) {
-    stack.components.retain(|(k, _)| k != id);
-    stack.components.push((id.to_owned(), value));
-}
-
 /// The container component tag for `contents` under `component`: slot
 /// entries for `container`, bare templates for the bundle and charged
 /// projectiles.
@@ -1708,7 +1691,7 @@ mod enchantment_answers;
 mod load_resources;
 #[path = "loot/stack_components.rs"]
 mod stack_components;
-use crate::item_predicate::matches_int_bounds;
+use crate::item_predicate::{ItemLookup, int_of, matches_stack};
 use load_resources::{hash_files, load_kind};
 use stack_components::levels_tag;
 
@@ -1749,28 +1732,10 @@ impl LootData {
         load_kind(&all, "item_modifier", &mut modifiers, overlay)?;
         overlay_map(overlay, "item_modifier", &mut modifiers);
         let predicates = load_predicates(root, overlay)?;
-        let mut default_modifiers: HashMap<String, Vec<AttributeAddition>> = HashMap::new();
         let items = defaults
             .entries()
             .iter()
             .map(|(name, c)| {
-                if let Some(list) = c["minecraft:attribute_modifiers"].as_array() {
-                    let rows: Vec<AttributeAddition> = list
-                        .iter()
-                        .filter_map(|row| {
-                            Some((
-                                row["id"].as_str()?.to_owned(),
-                                row["type"].as_str()?.to_owned(),
-                                row["operation"].as_str()?.to_owned(),
-                                row["amount"].as_f64()?,
-                                row["slot"].as_str().unwrap_or("any").to_owned(),
-                            ))
-                        })
-                        .collect();
-                    if !rows.is_empty() {
-                        default_modifiers.insert(name.clone(), rows);
-                    }
-                }
                 (
                     name.clone(),
                     ItemFacts {
@@ -1782,15 +1747,6 @@ impl LootData {
                         enchantable: c["minecraft:enchantable"]["value"]
                             .as_i64()
                             .map(|v| v as i32),
-                        list_defaults: LIST_DEFAULTS
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, id)| {
-                                c.get(**id)
-                                    .and_then(Value::as_array)
-                                    .is_some_and(Vec::is_empty)
-                            })
-                            .fold(0, |bits, (i, _)| bits | 1 << i),
                     },
                 )
             })
@@ -1849,7 +1805,6 @@ impl LootData {
             modifiers,
             predicates,
             items,
-            default_modifiers,
             defaults: defaults.entries_shared(),
             enchantments,
             support_answers: Default::default(),
@@ -2877,14 +2832,21 @@ impl<R: RandomSource> Context<'_, R> {
                 stack.count = count;
             }
             "minecraft:set_damage" => {
-                let max = data.facts(&stack.item).max_damage;
-                if max > 0 && !stack.is_empty() {
+                let read = |id| data.component(&stack, id);
+                let number = |id| read(id).as_ref().and_then(int_of).map(|n| n as i32);
+                // `ItemStack.isDamageableItem`
+                if let (Some(max), Some(damage), None) = (
+                    number("minecraft:max_damage").filter(|max| *max > 0),
+                    number("minecraft:damage"),
+                    read("minecraft:unbreakable"),
+                ) {
                     let base = if f["add"].as_bool() == Some(true) {
-                        1. - stack.damage as f32 / max as f32
+                        1. - damage.clamp(0, max) as f32 / max as f32
                     } else {
                         0.
                     };
                     let pct = 1. - (self.float(&f["damage"]) + base).clamp(0., 1.);
+                    stack.unpatch("minecraft:damage");
                     stack.damage = (pct * max as f32).floor() as i32;
                 }
             }
@@ -2951,7 +2913,11 @@ impl<R: RandomSource> Context<'_, R> {
                     |value| self.int(value),
                 );
             }
-            "minecraft:set_potion" => stack.potion = f["id"].as_str().map(str::to_owned),
+            "minecraft:set_potion" => {
+                if let Some(id) = f["id"].as_str() {
+                    stack.set_potion(loot_id(id));
+                }
+            }
             "minecraft:set_stew_effect" => {
                 let effects = f["effects"].as_array().cloned().unwrap_or_default();
                 if stack.is("minecraft:suspicious_stew") && !effects.is_empty() {
@@ -2966,10 +2932,12 @@ impl<R: RandomSource> Context<'_, R> {
                         duration *= 20;
                     }
                     // SuspiciousStewEffects.withEffectAdded
+                    stack.own_stew_effects();
                     stack.stew_effects.push((effect.to_owned(), duration));
                 }
             }
             "minecraft:set_ominous_bottle_amplifier" => {
+                stack.unpatch("minecraft:ominous_bottle_amplifier");
                 stack.ominous_amplifier = Some(self.int(&f["amplifier"]));
             }
             // SetInstrumentFunction: `options.getRandomElement(random)` becomes the item's
@@ -2992,7 +2960,7 @@ impl<R: RandomSource> Context<'_, R> {
             // (`item_tooltip::TooltipDisplay`), so the ids are kept as given.
             "minecraft:toggle_tooltips" => {
                 let id = "minecraft:tooltip_display";
-                let mut display = stack.compound(id);
+                let mut display = data.compound(&stack, id);
                 let mut hidden = match display.remove(&"hidden_components".into()) {
                     Some(Tag::List(values)) => values,
                     _ => Vec::new(),
@@ -3008,12 +2976,7 @@ impl<R: RandomSource> Context<'_, R> {
                 if !hidden.is_empty() {
                     display.insert("hidden_components".into(), Tag::List(hidden));
                 }
-                stack.components.retain(|(k, _)| k != id);
-                if !display.is_empty() {
-                    stack
-                        .components
-                        .push((id.to_owned(), Some(Tag::Compound(display))));
-                }
+                data.set_component(&mut stack, id, Tag::Compound(display));
             }
             "minecraft:set_item" => {
                 if let Some(item) = f["item"].as_str() {
@@ -3047,7 +3010,7 @@ impl<R: RandomSource> Context<'_, R> {
                 let Some(Tag::Compound(tag)) = nbt_predicate_tag(&f["tag"]) else {
                     return stack;
                 };
-                let mut data = stack.compound(id);
+                let mut data = data.compound(&stack, id);
                 tag_merge_into(&mut data, &tag);
                 // `CustomData.update` removes a component it leaves empty.
                 stack.unpatch(id);
@@ -3097,7 +3060,7 @@ impl<R: RandomSource> Context<'_, R> {
             // are not modelled.
             "minecraft:set_lore" => {
                 let id = "minecraft:lore";
-                let old = stack.list(id);
+                let old = data.list(&stack, id);
                 let mut spec = f.clone();
                 spec["values"] = f["lore"].clone();
                 // `ItemLore.MAX_LINES`
@@ -3112,11 +3075,7 @@ impl<R: RandomSource> Context<'_, R> {
             "minecraft:set_name" if !f["name"].is_null() => {
                 let target = f["target"].as_str().unwrap_or("custom_name");
                 let id = format!("minecraft:{target}");
-                stack.names.retain(|(k, _)| *k != id);
-                // A name written now beats an older copied or patched one:
-                // the adapters apply `names` before `components`, so an
-                // older patch left in place would win over this set_name.
-                stack.components.retain(|(k, _)| *k != id);
+                stack.unpatch(&id);
                 stack.names.push((id, f["name"].clone()));
             }
             // SetCustomModelDataFunction: the model data's four lists, each
@@ -3125,7 +3084,7 @@ impl<R: RandomSource> Context<'_, R> {
             // loot random), flags and strings as they are written.
             "minecraft:set_custom_model_data" => {
                 let id = "minecraft:custom_model_data";
-                let mut content = stack.compound(id);
+                let mut content = data.compound(&stack, id);
                 let old = |key: &str| -> Vec<Tag> {
                     match content.get(&key.into()) {
                         Some(Tag::List(values)) => values
@@ -3177,10 +3136,7 @@ impl<R: RandomSource> Context<'_, R> {
                 for (key, list) in replaced {
                     content.insert(key.into(), Tag::List(list));
                 }
-                stack.components.retain(|(k, _)| k != id);
-                stack
-                    .components
-                    .push((id.to_owned(), Some(Tag::Compound(content))));
+                data.set_component(&mut stack, id, Tag::Compound(content));
             }
             // SetBannerPatternFunction: the layers a banner or shield gets,
             // replacing the component's own list or added to its end
@@ -3193,14 +3149,11 @@ impl<R: RandomSource> Context<'_, R> {
                     return stack;
                 };
                 let layers = if f["append"].as_bool() == Some(true) {
-                    stack.list(id).into_iter().chain(layers).collect()
+                    data.list(&stack, id).into_iter().chain(layers).collect()
                 } else {
                     layers
                 };
-                stack.components.retain(|(k, _)| k != id);
-                stack
-                    .components
-                    .push((id.to_owned(), Some(Tag::List(layers))));
+                data.set_component(&mut stack, id, Tag::List(layers));
             }
             // SetBookCoverFunction: the written book's title, author and
             // generation, kept over the component the stack already carries (an
@@ -3210,7 +3163,7 @@ impl<R: RandomSource> Context<'_, R> {
             // any component may sit on any stack.
             "minecraft:set_book_cover" => {
                 let id = "minecraft:written_book_content";
-                let mut content = stack.compound(id);
+                let mut content = data.compound(&stack, id);
                 {
                     let map = &mut content;
                     for field in ["title", "author"] {
@@ -3227,10 +3180,7 @@ impl<R: RandomSource> Context<'_, R> {
                         map.insert("generation".into(), Tag::Int(generation.clamp(0, 3) as i32));
                     }
                 }
-                stack.components.retain(|(k, _)| k != id);
-                stack
-                    .components
-                    .push((id.to_owned(), Some(Tag::Compound(content))));
+                data.set_component(&mut stack, id, Tag::Compound(content));
             }
             // SetWrittenBookPagesFunction: the pages go through the function's
             // `ListOperation` over the written book content the stack already
@@ -3239,7 +3189,7 @@ impl<R: RandomSource> Context<'_, R> {
             // (`item_data::written_book_from_tag`).
             "minecraft:set_written_book_pages" => {
                 let id = "minecraft:written_book_content";
-                let mut content = stack.compound(id);
+                let mut content = data.compound(&stack, id);
                 let old = match content.remove(&"pages".into()) {
                     Some(Tag::List(values)) => values,
                     _ => Vec::new(),
@@ -3250,10 +3200,7 @@ impl<R: RandomSource> Context<'_, R> {
                     horizon_core::json_nbt::json_to_tag(v).unwrap_or(Tag::String("".into()))
                 });
                 content.insert("pages".into(), Tag::List(pages));
-                stack.components.retain(|(k, _)| k != id);
-                stack
-                    .components
-                    .push((id.to_owned(), Some(Tag::Compound(content))));
+                data.set_component(&mut stack, id, Tag::Compound(content));
             }
             // SetWritableBookPagesFunction: the pages go through the
             // function's `ListOperation` over the writable book content the
@@ -3263,7 +3210,7 @@ impl<R: RandomSource> Context<'_, R> {
             // (`item_data::decode_components` -> `writable_pages`).
             "minecraft:set_writable_book_pages" => {
                 let id = "minecraft:writable_book_content";
-                let mut content = stack.compound(id);
+                let mut content = data.compound(&stack, id);
                 let old = match content.remove(&"pages".into()) {
                     Some(Tag::List(values)) => values,
                     _ => Vec::new(),
@@ -3276,10 +3223,7 @@ impl<R: RandomSource> Context<'_, R> {
                     horizon_core::json_nbt::json_to_tag(v).unwrap_or(Tag::String("".into()))
                 });
                 content.insert("pages".into(), Tag::List(pages));
-                stack.components.retain(|(k, _)| k != id);
-                stack
-                    .components
-                    .push((id.to_owned(), Some(Tag::Compound(content))));
+                data.set_component(&mut stack, id, Tag::Compound(content));
             }
             // SetAttributesFunction: each modifier's slot is picked from
             // its groups, then its amount drawn, in order
@@ -3313,26 +3257,14 @@ impl<R: RandomSource> Context<'_, R> {
                         slot,
                     ));
                 }
-                let seed: Vec<AttributeAddition> = match stack
-                    .components
-                    .iter()
-                    .rev()
-                    .find(|(k, _)| k == "minecraft:attribute_modifiers")
-                {
-                    Some((_, Some(tag))) => attribute_rows_from_tag(tag),
-                    Some((_, None)) => Vec::new(),
-                    None => data
-                        .default_modifiers
-                        .get(&stack.item)
-                        .cloned()
-                        .unwrap_or_default(),
-                };
+                let id = "minecraft:attribute_modifiers";
+                let seed = data.component(&stack, id);
                 let tag = attribute_modifiers_tag(
-                    &seed,
+                    &seed.as_ref().map_or_else(Vec::new, attribute_rows_from_tag),
                     f["replace"].as_bool().unwrap_or(true),
                     &additions,
                 );
-                set_loot_component(&mut stack, "minecraft:attribute_modifiers", Some(tag));
+                data.set_component(&mut stack, id, tag);
             }
             // CopyNameFunction: the source Nameable's custom name becomes
             // the stack's `custom_name` (an unnamed source clears it, as
@@ -3361,8 +3293,10 @@ impl<R: RandomSource> Context<'_, R> {
                     self.target(source).map(|e| e.custom_name.clone())
                 };
                 if let Some(name) = name {
-                    stack.names.retain(|(k, _)| k != "minecraft:custom_name");
-                    set_loot_component(&mut stack, "minecraft:custom_name", name);
+                    match name {
+                        Some(name) => data.set_component(&mut stack, "minecraft:custom_name", name),
+                        None => stack.unpatch("minecraft:custom_name"),
+                    }
                 }
             }
             // CopyCustomDataFunction: the provider's tag (the block
@@ -3384,13 +3318,10 @@ impl<R: RandomSource> Context<'_, R> {
                     _ => None,
                 };
                 if let Some(source_tag) = source_tag {
-                    let mut data = stack.compound("minecraft:custom_data");
-                    if apply_copy_ops(&mut data, &source_tag, &f["ops"]) {
-                        set_loot_component(
-                            &mut stack,
-                            "minecraft:custom_data",
-                            Some(Tag::Compound(data)),
-                        );
+                    let id = "minecraft:custom_data";
+                    let mut copied = data.compound(&stack, id);
+                    if apply_copy_ops(&mut copied, &source_tag, &f["ops"]) {
+                        data.set_component(&mut stack, id, Tag::Compound(copied));
                     }
                 }
             }
@@ -3416,7 +3347,7 @@ impl<R: RandomSource> Context<'_, R> {
                     }
                     contents.retain(|s| !s.is_empty());
                     let tag = container_contents_tag(&component, &contents, loot_stack_template);
-                    set_loot_component(&mut stack, &component, Some(tag));
+                    data.set_component(&mut stack, &component, tag);
                 }
             }
             // ModifyContainerContents: the modifier runs over each stack
@@ -3436,12 +3367,7 @@ impl<R: RandomSource> Context<'_, R> {
                             | "minecraft:charged_projectiles"
                     )
                 {
-                    let existing = stack
-                        .components
-                        .iter()
-                        .rev()
-                        .find(|(k, _)| k == &component)
-                        .and_then(|(_, v)| v.clone());
+                    let existing = data.component(&stack, &component);
                     if let Some(Tag::List(entries)) = &existing {
                         let mut slots: Vec<(Option<i32>, LootStack)> = Vec::new();
                         for entry in entries {
@@ -3493,7 +3419,7 @@ impl<R: RandomSource> Context<'_, R> {
                         } else {
                             container_contents_tag(&component, &contents, loot_stack_template)
                         };
-                        set_loot_component(&mut stack, &component, Some(tag));
+                        data.set_component(&mut stack, &component, tag);
                     }
                 }
             }
@@ -3512,11 +3438,8 @@ impl<R: RandomSource> Context<'_, R> {
                     if let Some(seed) = f["seed"].as_i64().filter(|s| *s != 0) {
                         fields.push(("seed", Tag::Long(seed)));
                     }
-                    set_loot_component(
-                        &mut stack,
-                        "minecraft:container_loot",
-                        Some(Tag::compound(fields)),
-                    );
+                    let id = "minecraft:container_loot";
+                    data.set_component(&mut stack, id, Tag::compound(fields));
                 }
             }
             // FillPlayerHead: a player head takes the target player's
@@ -3525,7 +3448,7 @@ impl<R: RandomSource> Context<'_, R> {
                 if stack.item == "minecraft:player_head" {
                     let name = f["entity"].as_str().unwrap_or("this");
                     if let Some(profile) = self.target(name).and_then(|e| e.profile.clone()) {
-                        set_loot_component(&mut stack, "minecraft:profile", Some(profile));
+                        data.set_component(&mut stack, "minecraft:profile", profile);
                     }
                 }
             }
@@ -3533,12 +3456,8 @@ impl<R: RandomSource> Context<'_, R> {
             // list operation over the `fireworks` component the stack
             // already has (the empty default when it has none).
             "minecraft:set_fireworks" => {
-                let existing = stack
-                    .components
-                    .iter()
-                    .rev()
-                    .find(|(k, _)| k == "minecraft:fireworks")
-                    .and_then(|(_, v)| v.clone());
+                let id = "minecraft:fireworks";
+                let existing = data.component(&stack, id);
                 let mut flight = 0i32;
                 let mut explosions: Vec<Tag> = Vec::new();
                 if let Some(tag) = &existing {
@@ -3576,23 +3495,15 @@ impl<R: RandomSource> Context<'_, R> {
                 if !explosions.is_empty() {
                     fields.push(("explosions", Tag::List(explosions)));
                 }
-                set_loot_component(
-                    &mut stack,
-                    "minecraft:fireworks",
-                    Some(Tag::compound(fields)),
-                );
+                data.set_component(&mut stack, id, Tag::compound(fields));
             }
             // SetFireworkExplosionFunction: the fields it names over the
             // `firework_explosion` component the stack already has (the
             // small-ball default when it has none).
             "minecraft:set_firework_explosion" => {
-                let mut parts = stack
-                    .components
-                    .iter()
-                    .rev()
-                    .find(|(k, _)| k == "minecraft:firework_explosion")
-                    .and_then(|(_, v)| v.as_ref().map(explosion_parts))
-                    .unwrap_or_default();
+                let id = "minecraft:firework_explosion";
+                let old = data.component(&stack, id);
+                let mut parts = old.as_ref().map(explosion_parts).unwrap_or_default();
                 if let Some(shape) = f["shape"].as_str() {
                     parts.shape = shape.to_owned();
                 }
@@ -3616,11 +3527,7 @@ impl<R: RandomSource> Context<'_, R> {
                 if let Some(twinkle) = f["has_twinkle"].as_bool() {
                     parts.twinkle = twinkle;
                 }
-                set_loot_component(
-                    &mut stack,
-                    "minecraft:firework_explosion",
-                    Some(explosion_tag(&parts)),
-                );
+                data.set_component(&mut stack, id, explosion_tag(&parts));
             }
             // CopyComponentsFunction: the source getter's components,
             // filtered by `include`/`exclude`, applied over the stack's
@@ -3665,23 +3572,7 @@ impl<R: RandomSource> Context<'_, R> {
                     let included = include.as_ref().is_none_or(|l| l.contains(&id));
                     let excluded = exclude.as_ref().is_some_and(|l| l.contains(&id));
                     if included && !excluded {
-                        if id == "minecraft:custom_name" || id == "minecraft:item_name" {
-                            stack.names.retain(|(k, _)| *k != id);
-                        }
-                        // `ItemStack.set` drops a value equal to the item's own default
-                        // from the patch: an empty container (or bee list, or banner
-                        // layers) copied onto an item defaulting to one leaves none.
-                        let defaults = data.facts(&stack.item).list_defaults;
-                        if LIST_DEFAULTS
-                            .iter()
-                            .position(|d| *d == id)
-                            .is_some_and(|i| defaults & 1 << i != 0)
-                            && matches!(&tag, Tag::List(l) if l.is_empty())
-                        {
-                            stack.components.retain(|(k, _)| *k != id);
-                            continue;
-                        }
-                        set_loot_component(&mut stack, &id, Some(tag));
+                        data.set_component(&mut stack, &id, tag);
                     }
                 }
             }
@@ -3694,18 +3585,11 @@ impl<R: RandomSource> Context<'_, R> {
                     let dyes: Vec<usize> = (0..rolls)
                         .map(|_| self.random.next_int_bound(16).unwrap_or(0) as usize)
                         .collect();
-                    let current = stack
-                        .components
-                        .iter()
-                        .rev()
-                        .find(|(k, _)| k == "minecraft:dyed_color")
-                        .and_then(|(_, v)| match v {
-                            Some(Tag::Int(rgb)) => Some(*rgb),
-                            _ => None,
-                        });
-                    let color = apply_dyes(current, &dyes);
+                    let id = "minecraft:dyed_color";
+                    let current = data.component(&stack, id).as_ref().and_then(int_of);
+                    let color = apply_dyes(current.map(|rgb| rgb as i32), &dyes);
                     stack.count = 1;
-                    set_loot_component(&mut stack, "minecraft:dyed_color", Some(Tag::Int(color)));
+                    data.set_component(&mut stack, id, Tag::Int(color));
                 }
             }
             // SetRandomPotionFunction: one potion from `options` (or the
@@ -3731,20 +3615,7 @@ impl<R: RandomSource> Context<'_, R> {
                     }
                 };
                 if let Some(id) = pick {
-                    stack.potion = Some(id.clone());
-                    // The effective `potion_contents` patch (when the stack
-                    // carries one) is laid over the modelled potion by the
-                    // adapters and the template writer, so its potion id
-                    // follows the pick; its other fields are kept. Without
-                    // such a patch the modelled potion above is the word.
-                    if let Some((_, Some(Tag::Compound(contents)))) = stack
-                        .components
-                        .iter_mut()
-                        .rev()
-                        .find(|entry| entry.0 == "minecraft:potion_contents")
-                    {
-                        contents.insert("potion".into(), Tag::String(id.as_str().into()));
-                    }
+                    stack.set_potion(id);
                 }
             }
             // SetComponentsFunction: the patch's components, applied when the
@@ -3775,6 +3646,11 @@ impl<R: RandomSource> Context<'_, R> {
                     // copy_name/copy_components clear the modelled name.
                     if id == "minecraft:custom_name" || id == "minecraft:item_name" {
                         stack.names.retain(|(k, _)| k != id);
+                    }
+                    // `PatchedDataComponentMap.set`: a value takes an earlier removal away.
+                    if !id.starts_with('!') {
+                        let removal = format!("!{id}");
+                        stack.components.retain(|(k, _)| *k != removal);
                     }
                     stack.components.push((id.clone(), tag));
                 }
@@ -5492,7 +5368,6 @@ mod native_kinds_tests {
                 has_damage: false,
                 has_unbreakable: false,
                 enchantable: Some(8),
-                list_defaults: 0,
             },
         );
         for seed in 0..8 {
@@ -5557,7 +5432,6 @@ mod native_kinds_tests {
                 has_damage: false,
                 has_unbreakable: false,
                 enchantable: Some(8),
-                list_defaults: 0,
             },
         );
         for seed in 0..8 {
@@ -7529,10 +7403,9 @@ impl LootData {
     }
     /// `ItemPredicate.test`.
     fn item_matches(&self, p: &Value, stack: &LootStack) -> bool {
-        (p["items"].is_null() || self.item_in(stack.item(), &p["items"]))
-            && json_tag(&p["count"])
-                .is_none_or(|count| matches_int_bounds(i64::from(stack.get_count()), &count))
-            && self.components_match(p, stack)
+        p.is_null()
+            || (p["items"].is_null() || self.item_in(stack.item(), &p["items"]))
+                && matches!(json_tag(p), Some(Tag::Compound(p)) if matches_stack(self, &p, stack, 0))
     }
 }
 

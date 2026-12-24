@@ -55,6 +55,14 @@ def has(**predicates):
     return {f'minecraft:{key}': value for key, value in predicates.items()}
 
 
+def patch(**components):
+    return fn('set_components', components={f'minecraft:{key}': value for key, value in components.items()})
+
+
+def without(component):
+    return fn('set_components', components={f'!minecraft:{component}': {}})
+
+
 DISCARD = fn('discard')
 EMPTY = count(0)
 ONE = count(1)
@@ -64,6 +72,9 @@ TWICE = count(2)
 STEW = fn('set_stew_effect', effects=[{'type': 'minecraft:speed', 'duration': 5}])
 HORN = fn('set_instrument', options='minecraft:sing_goat_horn')
 DAMAGED = fn('set_damage', damage=0.5)
+SWIFT = fn('set_potion', id='minecraft:swiftness')
+ATTACK = {'id': 'example:x', 'attribute': 'minecraft:attack_damage', 'amount': 3,
+          'operation': 'add_value', 'slot': ['mainhand', 'offhand']}
 BRANCH = dict(on_pass=count(2), on_fail=count(7))
 
 TRIM = fn('set_components',
@@ -201,6 +212,52 @@ CASES = [
     ('removed default instrument', 'goat_horn',
      [fn('set_components', components={'!minecraft:instrument': {}}),
       fn('set_instrument', options='minecraft:ponder_goat_horn')]),
+    ('attributes unchanged', 'diamond_sword', [fn('set_attributes', modifiers=[], replace=False)]),
+    ('default flight', 'firework_rocket', [fn('set_fireworks', flight_duration=1)]),
+    ('no contents', 'shulker_box',
+     [fn('set_contents', component='minecraft:container', entries=[{'type': 'minecraft:empty'}])]),
+    ('no banner layers', 'white_banner', [fn('set_banner_pattern', patterns=[], append=False)]),
+    ('damage back to none', 'diamond_pickaxe', [patch(damage=1000), fn('set_damage', damage=1.0)]),
+    # A function reads the item's own value and replaces an earlier patch or removal.
+    ('explosions on a rocket', 'firework_rocket',
+     [fn('set_fireworks', explosions={'values': [{'shape': 'star', 'colors': [255]}], 'mode': 'append'})]),
+    ('attributes after removal', 'diamond_sword',
+     [without('attribute_modifiers'), fn('set_attributes', modifiers=[ATTACK]), DRAWS]),
+    ('attributes added after removal', 'diamond_sword',
+     [without('attribute_modifiers'), fn('set_attributes', modifiers=[ATTACK], replace=False), DRAWS]),
+    ('fireworks after removal', 'firework_rocket', [without('fireworks'), fn('set_fireworks', flight_duration=2)]),
+    ('explosion after removal', 'firework_star',
+     [without('firework_explosion'), fn('set_firework_explosion', shape='star')]),
+    ('potion after patch', 'potion',
+     [patch(potion_contents={'potion': 'minecraft:healing', 'custom_color': 5}), SWIFT]),
+    ('potion after short patch', 'potion', [patch(potion_contents='minecraft:healing'), SWIFT]),
+    ('potion after removal', 'potion', [without('potion_contents'), SWIFT]),
+    ('random potion after removal', 'potion',
+     [without('potion_contents'), fn('set_random_potion', options='minecraft:swiftness'), DRAWS]),
+    ('damage after patch', 'diamond_pickaxe', [patch(damage=100), DAMAGED]),
+    ('damage added after patch', 'diamond_pickaxe', [patch(damage=1000), fn('set_damage', damage=0.5, add=True)]),
+    ('damage on patched maximum', 'diamond_pickaxe', [patch(max_damage=100), DAMAGED]),
+    ('damage on unbreakable', 'diamond_pickaxe', [patch(unbreakable={}), DAMAGED]),
+    ('damage on a stick', 'stick', [patch(max_stack_size=1, max_damage=300, damage=0), DAMAGED]),
+    ('amplifier after patch', 'ominous_bottle',
+     [patch(ominous_bottle_amplifier=3), fn('set_ominous_bottle_amplifier', amplifier=1)]),
+    ('stew after patch', 'suspicious_stew',
+     [patch(suspicious_stew_effects=[{'id': 'minecraft:speed', 'duration': 60}]), STEW, DRAWS]),
+    ('name after removal', 'diamond', [without('custom_name'), fn('set_name', name='hi')]),
+    ('dyes after removal', 'leather_helmet', [without('dyed_color'), fn('set_random_dyes', number_of_dyes=2)]),
+    ('contents after removal', 'shulker_box',
+     [without('container'), fn('set_contents', component='minecraft:container',
+                               entries=[{'type': 'minecraft:item', 'name': 'minecraft:stick'}])]),
+    ('banner layers after removal', 'white_banner',
+     [without('banner_patterns'),
+      fn('set_banner_pattern', patterns=[{'pattern': 'minecraft:cross', 'color': 'red'}], append=True)]),
+    ('tooltips after removal', 'diamond',
+     [without('tooltip_display'), fn('toggle_tooltips', toggles={'minecraft:lore': False})]),
+    ('model data after removal', 'diamond',
+     [without('custom_model_data'),
+      fn('set_custom_model_data', floats={'values': [1.0], 'mode': 'replace_all'})]),
+    ('loot table after removal', 'chest',
+     [without('container_loot'), fn('set_loot_table', loot_table_id='minecraft:chests/simple_dungeon', seed=4)]),
     # Function references.
     ('single function object', 'diamond', [fn('sequence', functions=count(6))]),
     ('single function name', 'diamond', [fn('sequence', functions='parity:lf_four')]),

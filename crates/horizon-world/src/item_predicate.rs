@@ -714,6 +714,11 @@ fn matches_item_predicate<L: ItemLookup>(
     {
         return false;
     }
+    matches_stack(env, c, stack, depth)
+}
+
+/// `ItemPredicate.test` after its `items`: the count, then `DataComponentMatchers.test`.
+pub fn matches_stack<L: ItemLookup>(env: &L, c: &Compound, stack: &L::Stack, depth: usize) -> bool {
     if let Some(count_bound) = c.get(&"count".into())
         && !matches_int_bounds(env.count(stack), count_bound)
     {

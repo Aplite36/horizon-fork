@@ -1,6 +1,6 @@
 //! A generated stack's components as vanilla's functions read them.
 use super::{LootData, LootStack, Tag, Value, json_tag, nbt_predicate_tag};
-use crate::item_predicate::{ItemLookup, canonical_id, double_of, eval_sub_predicate, int_of};
+use crate::item_predicate::{ItemLookup, canonical_id, double_of, int_of, tag_str};
 use horizon_core::nbt::Compound;
 
 const ENCHANTMENTS: &str = "minecraft:enchantments";
@@ -66,25 +66,40 @@ impl LootStack {
                 None => (k == id).then_some(value.as_ref()),
             })
     }
-    /// Drop every patch of `id`, a removal included.
+    /// Drop every patch of `id`, a removal and a set name included.
     pub(super) fn unpatch(&mut self, id: &str) {
+        self.names.retain(|(k, _)| k != id);
         self.components
             .retain(|(k, _)| k.strip_prefix('!').unwrap_or(k) != id);
     }
-    /// The compound patched in for `id`. `ItemStack.getComponents` is empty for an empty
-    /// stack, so an earlier value reads as absent there, though a write is kept.
-    pub(super) fn compound(&self, id: &str) -> Compound {
-        match self.patched(id) {
-            Some(Some(Tag::Compound(map))) if !self.is_empty() => map.clone(),
-            _ => Compound::default(),
+    /// `PotionContents.withPotion` over the contents the stack has.
+    pub(super) fn set_potion(&mut self, potion: String) {
+        const ID: &str = "minecraft:potion_contents";
+        let old = self.patched(ID).flatten().cloned();
+        self.unpatch(ID);
+        if let Some(Tag::Compound(mut contents)) = old {
+            contents.insert("potion".into(), Tag::String(potion.as_str().into()));
+            let entry = (ID.to_owned(), Some(Tag::Compound(contents)));
+            self.components.push(entry);
         }
+        self.potion = Some(potion);
     }
-    /// [`Self::compound`] for a list component.
-    pub(super) fn list(&self, id: &str) -> Vec<Tag> {
-        match self.patched(id) {
-            Some(Some(Tag::List(values))) if !self.is_empty() => values.clone(),
+    /// Take patched stew effects into `stew_effects`.
+    pub(super) fn own_stew_effects(&mut self) {
+        const ID: &str = "minecraft:suspicious_stew_effects";
+        let Some(patch) = self.patched(ID) else {
+            return;
+        };
+        let effects = match patch.map(|tag| decoded(ID, tag)) {
+            Some(Tag::List(effects)) => effects,
             _ => Vec::new(),
-        }
+        };
+        let effect = |tag: &Tag| {
+            let id = tag_str(tag.get("id")?)?;
+            Some((id, tag.get("duration").and_then(int_of)? as i32))
+        };
+        self.stew_effects = effects.iter().filter_map(effect).collect();
+        self.unpatch(ID);
     }
     /// Take a patched enchantment component into `enchantments`. False when the stack has
     /// none to write to (`EnchantmentHelper.updateEnchantments` returns there).
@@ -127,29 +142,24 @@ impl LootData {
     /// `PatchedDataComponentMap.set`: a value equal to the item's default is no patch.
     pub(super) fn set_component(&self, stack: &mut LootStack, id: &str, value: Tag) {
         stack.unpatch(id);
-        if self.default_component(&stack.item, id).as_ref() != Some(&value) {
+        let default = self.default_component(&stack.item, id);
+        if default.is_none_or(|default| !same_value(&default, &value)) {
             stack.components.push((id.to_owned(), Some(value)));
         }
     }
-    /// `DataComponentMatchers.test`: the exact `components`, then the `predicates`.
-    pub(super) fn components_match(&self, p: &Value, stack: &LootStack) -> bool {
-        ["components", "predicates"].into_iter().all(|field| {
-            p[field]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .all(|(id, want)| {
-                    let id = canonical_id(id);
-                    let Some(want) = json_tag(want) else {
-                        return false;
-                    };
-                    if field == "predicates" {
-                        return eval_sub_predicate(self, stack, &id, &want, 0);
-                    }
-                    self.component(stack, &id)
-                        .is_some_and(|have| self.component_equals(&id, &have, &want, 0))
-                })
-        })
+    /// The compound component `id`, empty when the stack has none.
+    pub(super) fn compound(&self, stack: &LootStack, id: &str) -> Compound {
+        match self.component(stack, id) {
+            Some(Tag::Compound(map)) => map,
+            _ => Compound::default(),
+        }
+    }
+    /// [`Self::compound`] for a list component.
+    pub(super) fn list(&self, stack: &LootStack, id: &str) -> Vec<Tag> {
+        match self.component(stack, id) {
+            Some(Tag::List(values)) => values,
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -161,6 +171,7 @@ impl ItemLookup for LootData {
     fn count(&self, stack: &LootStack) -> i64 {
         i64::from(stack.get_count())
     }
+    /// `ItemStack.getComponents` is empty for an empty stack, though a write to it is kept.
     fn component(&self, stack: &LootStack, id: &str) -> Option<Tag> {
         if stack.is_empty() {
             return None;
