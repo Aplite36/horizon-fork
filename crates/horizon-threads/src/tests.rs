@@ -395,3 +395,24 @@ fn configuring_the_allocator_purges_at_once() {
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn audio_scheduling_is_confined_to_the_opener() {
+    // SAFETY: pid 0 queries only the current thread.
+    let policy = || unsafe { libc::sched_getscheduler(0) };
+    let original = policy();
+    std::thread::spawn(move || {
+        super::isolate_audio_thread().unwrap();
+        let opener = policy();
+        assert_ne!(opener, -1);
+        assert_ne!(opener & libc::SCHED_RESET_ON_FORK, 0);
+        let child = std::thread::spawn(policy).join().unwrap();
+        assert_ne!(child, -1);
+        assert_eq!(child & libc::SCHED_RESET_ON_FORK, 0);
+        assert!(!matches!(child, libc::SCHED_FIFO | libc::SCHED_RR));
+    })
+    .join()
+    .unwrap();
+    assert_eq!(policy(), original);
+}

@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::test_support::{
-    cpu_count, cpu_hz, cpu_ms_for_samples, ensure, first_passing_run, spin_share_permille,
+    cpu_count, cpu_ms_for_samples, ensure, first_passing_run, spin_share_permille,
 };
 use super::*;
 
@@ -101,7 +101,6 @@ fn sampled<T: Send + 'static>(
 }
 
 fn start_session(config: Config, name: &'static str) -> Session {
-    cpu_hz();
     start(config, |n| n == name).expect("start sampling")
 }
 

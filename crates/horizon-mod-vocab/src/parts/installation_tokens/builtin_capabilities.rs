@@ -4,9 +4,10 @@ pub fn builtin_block_capabilities() -> Vec<(&'static str, &'static str)> {
     crate::parts::capabilities::providers_of::builtin_block_capabilities()
 }
 
-/// Type-only item default coverage from the same item fluid owner used by `ITEM_FLUIDS`.
+/// Type-only item default coverage from the same owners used by `ITEM_FLUIDS` and `ITEM_ITEMS`.
 pub fn builtin_item_capability_registered(name: &str, item: &str) -> bool {
-    name == crate::ITEM_FLUIDS.name && crate::block::fluid_capability::builtin_item_fluid(item)
+    (name == crate::ITEM_FLUIDS.name && crate::block::fluid_capability::builtin_item_fluid(item))
+        || (name == crate::ITEM_ITEMS.name && crate::block::item_place::builtin_item_items(item))
 }
 
 /// The engine's immutable type-only default-provider coverage, without a world lookup.

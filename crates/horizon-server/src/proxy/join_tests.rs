@@ -855,6 +855,55 @@ fn a_player_who_comes_while_the_game_is_down_is_held_until_it_is_up() {
 }
 
 #[test]
+fn only_so_many_newcomers_wait_for_a_game_that_is_down() {
+    let dir = temp_dir("waiting");
+    let game = FakeGame::start(&super::secret(&dir).unwrap());
+    // The proxy is never told that the game is up.
+    let (_proxy, port) = proxy_for(&game, &dir);
+    // The default `max_players` and the spare places; loopback has no share per address.
+    let most = Config::default().server.max_players as usize + 64;
+    let _held: Vec<_> = (0..most)
+        .map(|i| Player::login_only(port, &format!("Held{i}")))
+        .collect();
+    let mut late = Connection::connect("127.0.0.1", port, Duration::from_secs(5)).unwrap();
+    late.reader
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    late.send(
+        &handshake::Serverbound::Intention(handshake::Intention {
+            protocol: wire::PROTOCOL_VERSION,
+            host: "localhost".into(),
+            port,
+            intent: handshake::LOGIN,
+        })
+        .encode(),
+    )
+    .unwrap();
+    late.send(
+        &login::Serverbound::Hello(login::ServerHello {
+            name: "Late".into(),
+            uuid: 0,
+        })
+        .encode(),
+    )
+    .unwrap();
+    // Refused before the login finishes; compression may be set first.
+    let refusal = loop {
+        let (id, payload) = late.recv().unwrap();
+        match login::Clientbound::decode(id, &payload).unwrap() {
+            login::Clientbound::SetupCompression(_) => {}
+            login::Clientbound::Disconnect(refusal) => break refusal.reason_json,
+            _ => panic!("a newcomer past the limit was let in"),
+        }
+    };
+    assert!(
+        refusal.contains("multiplayer.disconnect.server_full"),
+        "{refusal}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_game_that_never_comes_back_ends_with_a_translated_disconnect() {
     let dir = temp_dir("timeout");
     let secret = super::secret(&dir).unwrap();

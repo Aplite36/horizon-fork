@@ -2,6 +2,50 @@ use super::*;
 use crate::testing::FakeHost;
 
 #[test]
+fn minimap_collect_bounds_the_payload_before_the_next_listener() {
+    use std::sync::Mutex;
+    struct Many;
+    #[mod_api::__subscriptions]
+    impl Hooks for Many {
+        fn minimap_markers(&self, _: &dyn ClientHost, event: &mut MinimapMarkersEvent) {
+            let mut marker = MinimapMarker::new([1.0, 2.0]);
+            marker.sprite = Some("s".repeat(257));
+            event.markers.push(marker.clone());
+            marker.sprite = None;
+            marker.dimension = Some("d".repeat(257));
+            event.markers.push(marker.clone());
+            marker.dimension = None;
+            marker.label = "🦀".repeat(100);
+            event.markers.extend(vec![marker; 1100]);
+        }
+    }
+    struct Next(Arc<Mutex<Vec<MinimapMarker>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Next {
+        fn minimap_markers(&self, _: &dyn ClientHost, event: &mut MinimapMarkersEvent) {
+            *self.0.lock().unwrap() = event.markers.clone();
+            event.markers.clear();
+        }
+    }
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut markers = Vec::new();
+    testing::with_dispatch(
+        vec![
+            ModEntry::new("many", Box::new(Many)),
+            ModEntry::new("next", Box::new(Next(seen.clone()))),
+        ]
+        .into(),
+        || {
+            dispatch_minimap_markers(&FakeHost::new(), &mut markers);
+        },
+    );
+    let mut expected = MinimapMarker::new([1.0, 2.0]);
+    expected.label = "🦀".repeat(24);
+    assert_eq!(*seen.lock().unwrap(), vec![expected; 256]);
+    assert_eq!(markers, *seen.lock().unwrap());
+}
+
+#[test]
 fn chat_line_exposes_text_conversion_failure() {
     // This function must type-check for every client host, so callers can
     // propagate a refused text conversion instead of losing the error.

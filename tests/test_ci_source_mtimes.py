@@ -220,6 +220,34 @@ class SourceMtimesTests(unittest.TestCase):
                 self.assertGreater((self.root / "src/value.txt").stat().st_mtime_ns, 1)
                 self.assertIn("src/value.txt", json.loads(self.snapshot.read_text()))
 
+    def test_cli_refreshes_unusable_cached_timestamps(self):
+        tool = ROOT / "tools/ci/source_mtimes.py"
+        source = self.root / "src/value.txt"
+
+        def run():
+            return subprocess.run([sys.executable, tool, self.snapshot], cwd=self.root,
+                                  capture_output=True, encoding="utf-8", timeout=20)
+
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        original = json.loads(self.snapshot.read_text())
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Restored mtimes for {len(original)} unchanged", result.stdout)
+
+        for timestamp, restored in ((False, 0), (2**100, len(original) - 1), (-2**100, len(original) - 1)):
+            with self.subTest(timestamp=timestamp):
+                damaged = {**original, "src/value.txt": [original["src/value.txt"][0], timestamp]}
+                self.snapshot.write_text(json.dumps(damaged), encoding="utf-8")
+                os.utime(source, ns=(1, 1))
+                result = run()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("::warning::", result.stdout)
+                self.assertIn(f"Restored mtimes for {restored} unchanged", result.stdout)
+                self.assertGreater(source.stat().st_mtime_ns, 1)
+                saved = json.loads(self.snapshot.read_text(encoding="utf-8"))["src/value.txt"][1]
+                self.assertGreater(saved, 1)
+
     def test_clippy_reuses_both_feature_graphs_and_rechecks_changed_source(self):
         # verify runs Python tests before installing its Rust components. The
         # fixture is exercised wherever Clippy is already available.
@@ -312,7 +340,11 @@ class BlacksmithBuildFolderTests(unittest.TestCase):
             # Forks' pull requests mount main's disks too: a disk of their own was never saved (pull_request jobs
             # cannot), so they built from scratch.
             self.assertTrue(key.endswith("-own"), key)
-        self.assertEqual(commits, ["${{ env.SAVE_BUILD_DISK }}"] * len(keys))
+        # The queue only reads the launcher's disk, which main restores.
+        launcher = next(at for at, key in enumerate(keys) if "-verify-launcher-" in key)
+        self.assertEqual(commits.pop(launcher),
+                         "${{ github.event_name == 'merge_group' && 'false' || env.SAVE_BUILD_DISK }}")
+        self.assertEqual(commits, ["${{ env.SAVE_BUILD_DISK }}"] * (len(keys) - 1))
 
     def test_the_testbox_builds_with_verify_tests_incremental_setting(self):
         # The testbox mounts verify-test's disk, and the setting is part of every workspace crate's build hash.

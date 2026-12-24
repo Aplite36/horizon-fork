@@ -308,6 +308,18 @@ fn local_index(x: i32, y: i32, z: i32) -> usize {
 /// `TerrainChunk::worldgen_column_bounds`, indexed by `HeightmapType`.
 pub(crate) type ColumnBounds = [i32; HeightmapType::ALL.len()];
 
+/// `TerrainChunk::packed_section`.
+#[derive(Debug)]
+pub enum PackedSection<'a> {
+    /// Every block is this state.
+    Uniform(BlockStateId),
+    /// The index into `states` of each block, 16 to a word, in `section_states` order. A slot
+    /// of `states` may be unused.
+    U4 {
+        words: &'a [u64],
+        states: &'a [BlockStateId],
+    },
+}
 impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
     /// Its heap bytes by part (`horizon-ctl memory`; scheduled ticks not
     /// counted): packed block storage, the sections' palettes and lists,
@@ -617,6 +629,20 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
             _ => false,
         }
     }
+    /// The section `section_states` reads, as it is stored; `None` when its indices are wider
+    /// than 4 bits or `y` is not a section's start.
+    pub fn packed_section(&self, y: i32) -> Option<PackedSection<'_>> {
+        let index = self.blocks.section_index(y).filter(|_| y & 15 == 0)?;
+        if self.blocks.non_air[index] == 0 {
+            return Some(PackedSection::Uniform(self.blocks.air));
+        }
+        let section = &self.blocks.sections[index];
+        if let Some(state) = section.uniform_state() {
+            return Some(PackedSection::Uniform(state));
+        }
+        let (bits, words, states, _) = section.packed_palette()?;
+        (bits == 4).then_some(PackedSection::U4 { words, states })
+    }
     /// `FeatureWorld::scan_column` in this chunk: an all-air section is
     /// tested once, a mixed one read without looking the section up per block.
     pub fn scan_column(
@@ -705,6 +731,57 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
             y = end + 1;
         }
     }
+    /// The states of a column's blocks from `y` up, as `block` reads them, also
+    /// after `set_block_raw` on others of them. `false`, with `states`
+    /// unspecified, when the column leaves the chunk, or when it holds an air
+    /// other than the default one, which `block` reads as the default one while
+    /// the section has no other block, and such writes could bring that about
+    /// or end it.
+    pub(crate) fn read_column(
+        &self,
+        [x, mut y, z]: [i32; 3],
+        mut states: &mut [BlockStateId],
+    ) -> bool {
+        let blocks = &self.blocks;
+        let other_air = |state: BlockStateId| {
+            state != blocks.air && blocks.properties.heightmap_state(state).is_air()
+        };
+        while !states.is_empty() {
+            let Some(section) = blocks.section_index(y) else {
+                return false;
+            };
+            // To this section's top, or the end of `states`.
+            let run = (16 - (y & 15) as usize).min(states.len());
+            let (part, rest) = std::mem::take(&mut states).split_at_mut(run);
+            let storage = &blocks.sections[section];
+            if let Some(state) = storage.uniform_state() {
+                if other_air(state) {
+                    return false;
+                }
+                part.fill(state);
+            } else if blocks.non_air[section] == 0 {
+                return false;
+            } else {
+                let can_empty = usize::from(blocks.non_air[section]) <= run;
+                let mut index = local_index(x, y, z);
+                let mut last = blocks.air;
+                for slot in part {
+                    let state = storage.state(index);
+                    if can_empty && state != last {
+                        if other_air(state) {
+                            return false;
+                        }
+                        last = state;
+                    }
+                    *slot = state;
+                    index += 1 << 8;
+                }
+            }
+            states = rest;
+            y += run as i32;
+        }
+        true
+    }
     pub fn section(&self, index: usize) -> Option<&BlockSection<'r>> {
         self.blocks.sections.get(index)
     }
@@ -769,6 +846,41 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
             }
         }
         Ok(old)
+    }
+    /// `set_block_raw` for `len` blocks from `y` up, which all hold `old`.
+    pub(crate) fn replace_run(
+        &mut self,
+        [x, mut y, z]: [i32; 3],
+        len: i32,
+        old: BlockStateId,
+        state: BlockStateId,
+    ) -> Result<(), TerrainError> {
+        let old_air = self.blocks.properties.heightmap_state(old).is_air();
+        let new_air = self.blocks.properties.heightmap_state(state).is_air();
+        let mut left = len;
+        while left > 0 {
+            let section = self
+                .blocks
+                .section_index(y)
+                .ok_or(TerrainError::OutsideBuildHeight)?;
+            // To this section's top, or the end of the run.
+            let run = (16 - (y & 15)).min(left);
+            let storage = &mut self.blocks.sections[section];
+            if run == 1 {
+                storage.set(local_index(x, y, z), state)?;
+            } else {
+                // Written top down; with a single old state the order leaves no trace.
+                storage.fill_run(x & 15, y & 15, z & 15, run, state, self.blocks.air)?;
+            }
+            if old_air && !new_air {
+                self.blocks.non_air[section] += run as u16;
+            } else if !old_air && new_air {
+                self.blocks.non_air[section] -= run as u16;
+            }
+            y += run;
+            left -= run;
+        }
+        Ok(())
     }
     /// `set_block_raw`, also resolving the new state's properties for
     /// callers that need them for the heightmaps anyway: after the section
@@ -1349,6 +1461,109 @@ mod tests {
         chunk.shift_chunks([-64, 1]);
         assert_eq!(chunk.position(), ChunkPos::new(2, -1));
         assert_eq!(at(chunk.block_ticks()), BlockPos::new(37, 70, -9));
+    }
+
+    /// `replace_run` leaves the palettes, words and non-air counts one
+    /// `set_block_raw` per block leaves, across section borders, in uniform
+    /// sections, and where a run takes a state's last blocks or fills a section.
+    #[test]
+    fn replace_run_matches_single_writes() {
+        let registry = test_registry();
+        let chunk = || TerrainChunk::new(ChunkPos::new(0, 0), -64, 48, &registry, Properties);
+        let (mut runs, mut single) = (chunk().unwrap(), chunk().unwrap());
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move |bound: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            ((seed >> 32) % bound) as i32
+        };
+        let (mut long, mut crossing) = (0, 0);
+        for round in 0..6_000 {
+            // Every third stretch fills the whole chunk with one state, column
+            // by column, so sections become uniform again.
+            let whole = round / 256 % 3 == 2;
+            let (x, z) = match whole {
+                true => (round & 15, round >> 4 & 15),
+                false => (next(16), next(16)),
+            };
+            let id = if whole { round / 256 % 4 } else { next(4) };
+            let state = BlockStateId(id as u32);
+            let mut y = if whole { -64 } else { next(48) - 64 };
+            let end = match whole {
+                true => -16,
+                false => y + 1 + next((-16 - y) as u64),
+            };
+            while y < end {
+                let index = |y: i32| (((y + 64) >> 4) as usize, local_index(x, y, z));
+                let held = |y: i32| {
+                    let (section, index) = index(y);
+                    single.section(section).unwrap().state(index)
+                };
+                let old = held(y);
+                let len = (y..end).take_while(|&y| held(y) == old).count() as i32;
+                runs.replace_run([x, y, z], len, old, state).unwrap();
+                for y in y..y + len {
+                    single.set_block_raw(x, y, z, state).unwrap();
+                }
+                long += usize::from(len > 1);
+                crossing += usize::from(y >> 4 != (y + len - 1) >> 4);
+                y += len;
+            }
+            assert_eq!(runs.blocks.non_air, single.blocks.non_air, "round {round}");
+            for section in [0, 1, 2] {
+                let (a, b) = (
+                    runs.section(section).unwrap(),
+                    single.section(section).unwrap(),
+                );
+                if whole && round & 255 == 255 {
+                    assert_eq!(a.uniform_state(), Some(state), "round {round}");
+                }
+                assert_eq!(a.to_nbt().unwrap(), b.to_nbt().unwrap(), "round {round}");
+            }
+        }
+        assert!(long > 1_000 && crossing > 200, "{long} {crossing}");
+        let stone = BlockStateId(2);
+        let past_the_top = runs.replace_run([0, -17, 0], 2, stone, stone);
+        assert!(past_the_top.is_err());
+    }
+
+    /// `packed_section` holds the states `section_states` reads: in an untouched section, one
+    /// with only other kinds of air, a mixed one with a slot no longer used, and a full one.
+    #[test]
+    fn packed_section_holds_what_section_states_reads() {
+        let registry = test_registry();
+        let mut chunk =
+            TerrainChunk::new(ChunkPos::new(0, 0), -64, 384, &registry, Properties).unwrap();
+        chunk.set_block_raw(3, -48, 5, BlockStateId(1)).unwrap();
+        for (x, y, z, state) in [(0, -32, 0, 3), (7, -25, 9, 2), (15, -17, 15, 1)] {
+            chunk.set_block_raw(x, y, z, BlockStateId(state)).unwrap();
+        }
+        chunk.set_block_raw(0, -32, 0, BlockStateId(0)).unwrap();
+        for i in 0..4096 {
+            chunk
+                .set_block_raw(i & 15, -16 + (i >> 8), i >> 4 & 15, BlockStateId(2))
+                .unwrap();
+        }
+        let mut indexed = 0;
+        for y in (-64..320).step_by(16) {
+            let mut expected = [0; 4096];
+            assert!(chunk.section_states(y, &mut expected));
+            let states: Vec<u32> = match chunk.packed_section(y).unwrap() {
+                PackedSection::Uniform(state) => vec![state.0; 4096],
+                PackedSection::U4 { words, states } => {
+                    indexed += 1;
+                    (0..4096)
+                        .map(|i| states[(words[i / 16] >> (i % 16 * 4) & 15) as usize].0)
+                        .collect()
+                }
+            };
+            assert_eq!(states, expected, "section at {y}");
+        }
+        assert!(indexed > 0);
+        for y in [-65, -63, 320] {
+            assert!(chunk.packed_section(y).is_none(), "{y}");
+        }
     }
 
     #[test]

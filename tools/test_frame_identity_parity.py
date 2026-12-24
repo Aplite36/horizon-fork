@@ -462,7 +462,9 @@ def prepare_features(game):
 
 
 SCENES = {
-    # 🤖 Agent: name: (where, time of day, the player's feet, yaw, pitch)
+    # 🤖 Agent: name: (where, time of day, the player's feet, yaw, pitch). Yaw is wrapped to -180..180, north being
+    # -180: with 180 there, or 210 for -150, a scene's picture had two forms, some hundred pixels at edges apart, and
+    # one build drew now one, now the other.
     'day_water': ('overworld', 6000, (X + 0.5, Y + 3, Z - 9.5), 0, 25),
     'night_lights': ('overworld', 18000, (X + 24.5, Y, Z - 4.5), 0, 20),
     'glass': ('overworld', 6000, (X - 23.5, Y, Z - 3.5), 0, 5),
@@ -474,11 +476,11 @@ SCENES = {
     'hud_sun': ('overworld', 4000, (X + 0.5, Y + 3, Z - 9.5), -70, -85),
     'sun': ('overworld', 4000, (X + 0.5, Y + 3, Z - 9.5), -70, -85),
     # 🤖 Agent: Chat and the crosshair over the lava pool at night, and the pause menu over both.
-    'hud_lava': ('overworld', 18000, (X + 0.5, Y + 3, Z - 27.5), 180, 45),
-    'menu': ('overworld', 18000, (X + 0.5, Y + 3, Z - 27.5), 180, 45),
+    'hud_lava': ('overworld', 18000, (X + 0.5, Y + 3, Z - 27.5), -180, 45),
+    'menu': ('overworld', 18000, (X + 0.5, Y + 3, Z - 27.5), -180, 45),
     # 🤖 Agent: The relief floor from its south edge, looking north and down, the sun low in the east: displaced
     # stone and sand within [displacement]'s distance, the pillars' shadows over them.
-    'relief': ('overworld', 2500, (RELIEF_AT[0] + 0.5, RELIEF_AT[1], RELIEF_AT[2] + 6.5), 180, 35),
+    'relief': ('overworld', 2500, (RELIEF_AT[0] + 0.5, RELIEF_AT[1], RELIEF_AT[2] + 6.5), -180, 35),
     # 🤖 Agent: From day_water's place: rain (RAIN) over the pool and the sky by day and by night, and the night sky
     # high in the south-west, the moon at its top edge.
     'rain_day': ('overworld', 6000, (X + 0.5, Y + 3, Z - 9.5), 0, 10),
@@ -489,8 +491,7 @@ SCENES = {
     'end_sky': ('the_end', 6000, (1000.5, 100, 1000.5), 0, -50),
     # 🤖 Agent: The features' corner (prepare_features): over the wall to the sky, with a world border there; and
     # at the wall's concrete and its glass, the block under the crosshair being broken. Each has the same view without
-    # the feature (FEATURES). Their angles are wrapped to -180..180: with 210 for -150, a few pixels changed from run
-    # to run.
+    # the feature (FEATURES).
     'corner': ('overworld', 6000, (FX + 0.5, Y, FZ + 0.5), -180, 0),
     'border': ('overworld', 6000, (FX + 0.5, Y, FZ + 0.5), -180, 0),
     'wall': ('overworld', 6000, (FX + 0.5, Y, FZ + 0.5), 150, 0),

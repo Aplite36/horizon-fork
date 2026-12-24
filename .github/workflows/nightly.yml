@@ -80,6 +80,7 @@ jobs:
           { echo '```'; tail -40 "$RUNNER_TEMP/audit.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Issues for the harnesses that regressed
         if: steps.when.outputs.run == 'true' && always() && steps.audit.outputs.since
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         # exit is written only when every harness ran: a cancelled or timed-out audit leaves mass issues open.

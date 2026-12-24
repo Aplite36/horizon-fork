@@ -249,7 +249,7 @@ Show the launcher's settings, or set one (the Settings page): selected-version T
 - `KEY` (selected-version, minecraft-dir, server-dir, install-new-versions, prune-old-versions, keep-versions, game-architecture, proxy, custom-cert-path, while-playing, language, accent, background, cache-limit-gib)
 - `VALUE`: The new value (with KEY)
 
-MCP: `settings`.
+MCP: `settings`, needs `confirm: true` to change `proxy`, `custom-cert-path`, `minecraft-dir`, `server-dir`.
 
 ## `horizon-launcher game-args`
 
@@ -497,7 +497,7 @@ Delete an instance: its folder (worlds, options, packs) goes to the Trash, where
 
 - `INSTANCE`
 
-MCP: `instance_delete`.
+MCP: `instance_delete`, needs `confirm: true`.
 
 ## `horizon-launcher instance restore`
 

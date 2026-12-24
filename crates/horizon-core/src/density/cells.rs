@@ -97,7 +97,79 @@ impl SamplerContext {
             self.tiles = None;
             return result;
         }
+        for (w, h) in [(4, 8), (8, 4)] {
+            if self.splits_into_slabs(sampler, volume, [w, h, w]) {
+                return self.sample_slabs(sampler, output, volume, [w, h, w]);
+            }
+        }
         sampler.sample_volume(self, output, volume)
+    }
+
+    /// Whether [`Self::sample_slabs`] of `cell` gives `volume` the bits `sample_volume` gives it.
+    fn splits_into_slabs(
+        &self,
+        sampler: &dyn DensitySampler,
+        volume: DensityVolume,
+        cell: [i32; 3],
+    ) -> bool {
+        let aligned = (0..3).all(|axis| {
+            volume.sizes()[axis].is_multiple_of(cell[axis] as usize)
+                && volume.minimum()[axis].rem_euclid(cell[axis]) == 0
+        });
+        if !aligned {
+            return false;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![sampler];
+        while let Some(sampler) = stack.pop() {
+            if !seen.insert(std::ptr::from_ref(sampler).cast::<()>()) {
+                continue;
+            }
+            match sampler.slab_inputs(self, cell) {
+                Some(inputs) => stack.extend(inputs),
+                None => return false,
+            }
+        }
+        true
+    }
+
+    /// [`DensitySampler::sample_volume`] one slab of cells along X at a time, so that the graph's
+    /// scratch buffers are a slab and not the whole chunk. The interpolations still sample their
+    /// corners over the whole chunk at once, and each block's value comes from the same
+    /// operations in the same order.
+    fn sample_slabs(
+        &mut self,
+        sampler: &dyn DensitySampler,
+        output: &mut [f32],
+        volume: DensityVolume,
+        cell: [i32; 3],
+    ) -> Result<(), SampleError> {
+        let sizes = volume.sizes().map(|size| size as i32);
+        let [x, y, z] = volume.minimum();
+        let coarse = DensityVolume::new(
+            std::array::from_fn(|axis| sizes[axis] / cell[axis] + 1),
+            volume.minimum(),
+            cell,
+        )?;
+        self.tiles = Some(Tiles {
+            coarse,
+            corners: Vec::new(),
+        });
+        // X is the buffer's outermost axis: a slab is one run of it.
+        let slab_size = volume.size() / (sizes[0] / cell[0]) as usize;
+        let result = (0..)
+            .step_by(cell[0] as usize)
+            .zip(output.chunks_exact_mut(slab_size))
+            .try_for_each(|(dx, output)| {
+                let slab = DensityVolume::new(
+                    [cell[0], sizes[1], sizes[2]],
+                    [x.wrapping_add(dx), y, z],
+                    [1; 3],
+                )?;
+                sampler.sample_volume(self, output, slab)
+            });
+        self.tiles = None;
+        result
     }
 
     fn sample_tiles(
@@ -174,3 +246,6 @@ impl SamplerContext {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

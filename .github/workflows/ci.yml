@@ -92,6 +92,7 @@ jobs:
       rust: ${{ steps.answers.outputs.rust }}
       launcher: ${{ steps.answers.outputs.launcher }}
       mod_api: ${{ steps.answers.outputs.mod_api }}
+      extension_pair: ${{ steps.answers.outputs.extension_pair }}
       windows_wasm_cache: ${{ steps.answers.outputs.windows_wasm_cache }}
       android: ${{ steps.answers.outputs.android }}
     steps:
@@ -115,7 +116,7 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         id: launcher
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = 0000000000000000000000000000000000000000 ] ||
@@ -132,11 +133,12 @@ jobs:
           RUST: ${{ steps.rust.outputs.required }}
           LAUNCHER: ${{ steps.launcher.outputs.required }}
           MOD_API: ${{ steps.rust.outputs.mod_api }}
+          EXTENSION_PAIR: ${{ steps.rust.outputs.extension_pair }}
           WINDOWS_WASM_CACHE: ${{ steps.rust.outputs.windows_wasm_cache }}
           ANDROID: ${{ steps.rust.outputs.android }}
         run: |
           for answer in "rust=$RUST" "launcher=$LAUNCHER" "mod_api=$MOD_API" \
-            "windows_wasm_cache=$WINDOWS_WASM_CACHE" "android=$ANDROID"; do
+            "extension_pair=$EXTENSION_PAIR" "windows_wasm_cache=$WINDOWS_WASM_CACHE" "android=$ANDROID"; do
             name=${answer%%=*} value=${answer#*=}
             case "$value" in
               true | false) ;;
@@ -284,13 +286,15 @@ jobs:
         if: always()
         continue-on-error: true
         run: timeout -k 5 10 tools/ci/load_probe.sh || echo "The load probe did not run"
-  # Format and lint are not in the merge queue: every pull request passed them on its own head, and main's push after
-  # the merge still runs clippy (a combination that breaks a lint shows there). A commit the queue verified skips the
-  # format check but still runs clippy. A pull request that changes no Rust skips it (verify-scope).
+  # A pull request that changes no Rust skips it (verify-scope).
+  # In the merge queue too: two pull requests can each pass alone and not compile together. There only rustc's own
+  # errors and warnings count: Clippy's lints stay with the pull requests and main, because every new stable Rust brings
+  # new ones for old code (1.101 did on 2026-12-24) and would stop every merge. Should a new rustc warning do that, the
+  # repository variable QUEUE_LINT=off leaves this part out of the queue until main is fixed (docs/ci-runners.md).
   verify-lint:
     name: verify (format and lint)
     needs: verify-scope
-    if: github.event_name != 'merge_group' && needs.verify-scope.outputs.rust != 'false'
+    if: needs.verify-scope.outputs.rust != 'false' && (github.event_name != 'merge_group' || vars.QUEUE_LINT != 'off')
     # Pass verify-scope's decision through so native-clippy can wait on this job's answer without re-running it.
     outputs:
       rust: ${{ needs.verify-scope.outputs.rust }}
@@ -301,19 +305,6 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      - name: Did the merge queue already verify this commit?
-        id: queued
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: |
-          tested=false
-          if n=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$SHA&status=success&per_page=1" --jq .total_count 2>/dev/null) && [ "${n:-0}" -ge 1 ]; then
-            tested=true
-          fi
-          echo "tested=$tested" >> "$GITHUB_OUTPUT"
       - name: Install Rust toolchain and the ALSA and udev headers the client links against
         env:
           HOSTED: ${{ startsWith(runner.name, 'blacksmith-') }}
@@ -322,7 +313,9 @@ jobs:
         if: startsWith(runner.name, 'blacksmith-')
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
-          key: ${{ github.repository }}-verify-lint-own
+          # The queue's flags differ, and other flags lint the whole workspace again: it keeps a disk of its own, which
+          # only queue runs mount.
+          key: ${{ github.repository }}-verify-lint${{ github.event_name == 'merge_group' && '-queue' || '' }}-own
           path: ~/horizon-target
           commit: ${{ env.SAVE_BUILD_DISK }}
       - name: Build in it, rebuilding only what changed
@@ -330,10 +323,11 @@ jobs:
         run: tools/ci/build_folder.sh ~/horizon-target
       - name: Check formatting and lint
         env:
-          TESTED: ${{ steps.queued.outputs.tested }}
+          ALLOWED: ${{ github.event_name == 'merge_group' && '-A clippy::all' || '' }}
         run: |
-          [ "$TESTED" = true ] || cargo +stable fmt --all -- --check
-          cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+          cargo +stable fmt --all -- --check
+          # shellcheck disable=SC2086  # no flag or two
+          cargo +stable clippy --workspace --all-targets --locked -- -D warnings $ALLOWED
       - name: Load probe
         if: always()
         continue-on-error: true
@@ -342,7 +336,7 @@ jobs:
   # requires both jobs, so waiting for verify-lint only serialised them on the pull-request critical path (a
   # lint-broken pull request now spends a native runner and fails both). Main and manual runs have no rust answer
   # from verify-scope and still lint. Native SDKs avoid cross-build setup; no tests or release builds here.
-  # verify-lint skips the merge queue, so this job does too; queued pull requests were already linted.
+  # Not in the merge queue: queued pull requests were already linted, and these legs would be its slowest part.
   # Windows runs on Blacksmith's 8 vCPU Windows Server 2025 (in beta there): the same lint on the same restored cache
   # took 118 s against 243 s on GitHub's windows-latest (one run each, 2026-12-23), and it skips GitHub's Windows queue.
   native-clippy:
@@ -424,12 +418,13 @@ jobs:
   # that changes it or a crate it builds is checked here, and so are main's pushes when their range changes it: two pull
   # requests can each pass alone and break it together (#2059 and the registry ratings did, 2026-10-26), and the push
   # after their merge shows it. A push's range is the commits it added to main; a range verify-scope cannot read (a push
-  # with no earlier commit, or one a force push removed) runs everything. Not in the merge queue, as verify-lint.
+  # with no earlier commit, or one a force push removed) runs everything. The merge queue runs it for an entry whose own
+  # range changes it, without the formatting and Clippy, which a new stable Rust could fail for code nobody touched.
   # 8 vCPU: load 2.7-6.7 at its end, 13-21% of 16 cores busy (14 pull requests, 2026-11-20), well inside 32 GB.
   verify-launcher:
     name: verify (launcher)
     needs: verify-scope
-    if: github.event_name != 'merge_group' && needs.verify-scope.outputs.launcher != 'false'
+    if: needs.verify-scope.outputs.launcher != 'false'
     runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && fromJSON('["self-hosted", "linux", "horizon-checks"]') || 'blacksmith-8vcpu-ubuntu-2404' }}
     timeout-minutes: 45
     steps:
@@ -462,7 +457,8 @@ jobs:
         with:
           key: ${{ github.repository }}-verify-launcher-own
           path: ~/horizon-target
-          commit: ${{ env.SAVE_BUILD_DISK }}
+          # The queue starts from main's build and never saves: main restores this disk, an entry isn't merged yet.
+          commit: ${{ github.event_name == 'merge_group' && 'false' || env.SAVE_BUILD_DISK }}
       - name: Build in it, rebuilding only what changed
         if: startsWith(runner.name, 'blacksmith-')
         run: tools/ci/build_folder.sh ~/horizon-target
@@ -470,9 +466,15 @@ jobs:
         working-directory: launcher
         env:
           TESTED: ${{ steps.queued.outputs.tested }}
-        # A commit the queue verified is only built (clippy, test binaries), so the build folder keeps main's build.
+          EVENT: ${{ github.event_name }}
+        # A commit the queue verified is linted and only built (test binaries), so the build folder keeps main's build.
         run: |
-          [ "$TESTED" = true ] || cargo +stable fmt --check
+          if [ "$EVENT" = merge_group ]; then
+            # --examples for what Clippy's --all-targets builds elsewhere.
+            cargo +stable test --locked --lib --bins --examples --tests
+            exit 0
+          fi
+          cargo +stable fmt --check
           cargo +stable clippy --all-targets --locked -- -D warnings
           if [ "$TESTED" = true ]; then
             cargo +stable test --locked --lib --bins --tests --no-run
@@ -579,12 +581,8 @@ jobs:
           content=$!
           cargo +stable test --locked --workspace --doc > "$logs/doc.log" 2>&1 &
           doc=$!
-          # A native and a real wasm mod sharing capabilities (extension_pair.rs): it passes without running unless
-          # the wasm mod and the shared std are built, which only this phase does.
-          tools/ci/extension_pair.sh > "$logs/extension-pair.log" 2>&1 &
-          pair=$!
           status=0
-          for phase in unit:$unit content-root:$content doc:$doc extension-pair:$pair; do
+          for phase in unit:$unit content-root:$content doc:$doc; do
             name=${phase%%:*}
             if wait "${phase#*:}"; then
               echo "::group::$name tests passed"
@@ -742,6 +740,49 @@ jobs:
         if: always()
         continue-on-error: true
         run: timeout -k 5 10 tools/ci/load_probe.sh || echo "The load probe did not run"
+  # A native and a real wasm mod sharing capabilities (crates/horizon-mod-wasm/tests/extension_pair.rs): it needs
+  # `cargo horizon-mod` and a wasm mod with its own std, built one after the other. As a phase of verify-test those
+  # builds went on for four minutes after every other test had finished, in the merge queue too (2026-12-24). The queue
+  # skips this part, as it skips native-clippy; pull requests use rust_changes.py's separate `extension_pair` selector.
+  # Main pushes and try runs always include it.
+  verify-extension-pair:
+    name: verify (native and wasm mods)
+    needs: verify-scope
+    if: github.event_name != 'merge_group' && needs.verify-scope.outputs.extension_pair != 'false'
+    runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && fromJSON('["self-hosted", "linux", "horizon-checks"]') || 'blacksmith-8vcpu-ubuntu-2404' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Install Rust toolchain, the ALSA and udev headers the client links against, and the mold linker
+        env:
+          HOSTED: ${{ startsWith(runner.name, 'blacksmith-') }}
+        run: tools/ci/install_rust.sh libasound2-dev libudev-dev mold
+      - name: Our runners as GitHub's (a default Rust toolchain)
+        run: rustup default stable
+      - name: Mount the build folder
+        if: startsWith(runner.name, 'blacksmith-')
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
+        with:
+          key: ${{ github.repository }}-verify-extension-pair-own
+          path: ~/horizon-target
+          commit: ${{ env.SAVE_BUILD_DISK }}
+      - name: Build in it, rebuilding only what changed
+        if: startsWith(runner.name, 'blacksmith-')
+        run: tools/ci/build_folder.sh ~/horizon-target
+      # The same mold flags as verify-test's.
+      - name: Link with mold
+        if: startsWith(runner.name, 'blacksmith-')
+        run: echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C linker-features=-lld -C link-arg=-fuse-ld=mold -Zthreads=8" >> "$GITHUB_ENV"
+      - name: Test a native and a wasm mod together
+        run: tools/ci/extension_pair.sh
+      - name: Load probe
+        if: always()
+        continue-on-error: true
+        run: timeout -k 5 10 tools/ci/load_probe.sh || echo "The load probe did not run"
   # Exercise Windows file handles and ACLs in the cache and directory flushes in the chunk store. The two
   # packages ran as serial cargo tests on one windows-latest runner (10.33 min in the 2026-12 sample); as
   # parallel matrix legs each runs its own test on its own runner, and verify reads the job's one result, which
@@ -793,7 +834,7 @@ jobs:
   # needs no linker, only the target's std and a C cross compiler for the crates whose build scripts compile C
   # (mimalloc, through horizon-threads). It runs on a Blacksmith runner, like the other parts, and
   # checks the engine crates that hold the SIMD dispatcher, the simulation foundations, the threads and world code.
-  # The merge queue skips it, as it skips verify-lint: every queued pull request was checked on its head. A release
+  # The merge queue skips it, as it skips native-clippy: every queued pull request was checked on its head. A release
   # for Linux ARM64 still needs the default-features client, audio/controllers, and the ARM64 archives (#1709).
   verify-linux-arm64:
     name: verify (Linux ARM64 check)
@@ -838,7 +879,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/android-arm64.yml
   verify:
-    needs: [verify-scope, verify-tree, verify-lint, verify-server, verify-launcher, verify-test, verify-mod-api, verify-windows-wasm-cache, verify-linux-arm64, verify-android, native-clippy]
+    needs: [verify-scope, verify-tree, verify-lint, verify-server, verify-launcher, verify-test, verify-mod-api, verify-extension-pair, verify-windows-wasm-cache, verify-linux-arm64, verify-android, native-clippy]
     if: always()
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
@@ -858,30 +899,36 @@ jobs:
           LAUNCHER: ${{ needs.verify-launcher.result }}
           TEST: ${{ needs.verify-test.result }}
           MODAPI: ${{ needs.verify-mod-api.result }}
+          EXTENSION_PAIR: ${{ needs.verify-extension-pair.result }}
           WINDOWS_WASM_CACHE: ${{ needs.verify-windows-wasm-cache.result }}
           ARM64: ${{ needs.verify-linux-arm64.result }}
           ANDROID: ${{ needs.verify-android.result }}
           EVENT: ${{ github.event_name }}
+          QUEUE_LINT: ${{ vars.QUEUE_LINT }}
           RUST_ANSWER: ${{ needs.verify-scope.outputs.rust }}
           LAUNCHER_ANSWER: ${{ needs.verify-scope.outputs.launcher }}
           MODAPI_ANSWER: ${{ needs.verify-scope.outputs.mod_api }}
+          EXTENSION_PAIR_ANSWER: ${{ needs.verify-scope.outputs.extension_pair }}
           WINDOWS_WASM_CACHE_ANSWER: ${{ needs.verify-scope.outputs.windows_wasm_cache }}
           ANDROID_ANSWER: ${{ needs.verify-scope.outputs.android }}
         # A skipped part passes only where its own `if` left it out: verify-scope's answer for it exactly `false`
-        # (compared with case, as `if` doesn't), or, for the parts the merge queue leaves out (lint, server build,
-        # launcher and Linux ARM64), the merge queue. The Windows cache and Android parts have their own event
-        # checks. If verify-scope failed or the run was cancelled first, the gate fails.
+        # (compared with case, as `if` doesn't), or, for the parts the merge queue leaves out (native clippy,
+        # server build, native and wasm mods, and Linux ARM64), the merge queue. The lint part is left out there only
+        # by QUEUE_LINT=off. The Windows cache and Android parts have their own event checks. If verify-scope failed or the
+        # run was cancelled first, the gate fails.
         run: |
-          echo "which parts run: $SCOPE, tree and Python tests: $TREE, format and lint: $LINT, native clippy: $NATIVE, server build: $SERVER, launcher: $LAUNCHER, Rust tests: $TEST, mod API: $MODAPI, Windows Wasm cache and chunk store: $WINDOWS_WASM_CACHE, Linux ARM64 check: $ARM64, Android ARM64 check: $ANDROID"
+          echo "which parts run: $SCOPE, tree and Python tests: $TREE, format and lint: $LINT, native clippy: $NATIVE, server build: $SERVER, launcher: $LAUNCHER, Rust tests: $TEST, mod API: $MODAPI, native and wasm mods: $EXTENSION_PAIR, Windows Wasm cache and chunk store: $WINDOWS_WASM_CACHE, Linux ARM64 check: $ARM64, Android ARM64 check: $ANDROID"
           [ "$SCOPE" = success ] || exit 1
           [ "$TREE" = success ] || [ "$TREE" = skipped ] || exit 1
           left_out() { [ "$EVENT" = merge_group ] || [ "$1" = false ]; }
-          [ "$LINT" = success ] || { [ "$LINT" = skipped ] && left_out "$RUST_ANSWER"; } || exit 1
+          lint_off() { [ "$EVENT" = merge_group ] && [[ "$QUEUE_LINT" == [oO][fF][fF] ]]; }
+          [ "$LINT" = success ] || { [ "$LINT" = skipped ] && { [ "$RUST_ANSWER" = false ] || lint_off; }; } || exit 1
           [ "$NATIVE" = success ] || { [ "$NATIVE" = skipped ] && left_out "$RUST_ANSWER"; } || exit 1
           [ "$SERVER" = success ] || { [ "$SERVER" = skipped ] && left_out "$RUST_ANSWER"; } || exit 1
-          [ "$LAUNCHER" = success ] || { [ "$LAUNCHER" = skipped ] && left_out "$LAUNCHER_ANSWER"; } || exit 1
+          [ "$LAUNCHER" = success ] || { [ "$LAUNCHER" = skipped ] && [ "$LAUNCHER_ANSWER" = false ]; } || exit 1
           [ "$TEST" = success ] || { [ "$TEST" = skipped ] && [ "$RUST_ANSWER" = false ]; } || exit 1
           [ "$MODAPI" = success ] || { [ "$MODAPI" = skipped ] && [ "$MODAPI_ANSWER" = false ]; } || exit 1
+          [ "$EXTENSION_PAIR" = success ] || { [ "$EXTENSION_PAIR" = skipped ] && left_out "$EXTENSION_PAIR_ANSWER"; } || exit 1
           [ "$WINDOWS_WASM_CACHE" = success ] ||
             { [ "$WINDOWS_WASM_CACHE" = skipped ] &&
               { [ "$EVENT" != pull_request ] || [ "$WINDOWS_WASM_CACHE_ANSWER" = false ]; }; } || exit 1

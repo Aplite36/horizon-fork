@@ -343,6 +343,9 @@ pub const RAID_LOSS: u8 = 4;
 /// Villager state beyond `Extra`'s scratch fields.
 #[derive(Clone, Debug, Default)]
 pub struct Ext {
+    /// POI records removed while their positions were still remembered. A new
+    /// record at the same position starts with all its tickets available.
+    pub released_pois: Vec<[i32; 3]>,
     /// The raid `getRaidAt` finds where the villager stands (`RAID_NONE`
     /// ... `RAID_LOSS`), set by the game every tick.
     pub raid: u8,
@@ -1137,7 +1140,21 @@ pub fn write_nbt(m: &Mob, map: &mut horizon_core::nbt::Compound) {
         // LivingEntity.addAdditionalSaveData omits an absent modeled position.
         map.remove(&"sleeping_pos".into());
     }
+    // Horizon rebuilds tickets from memories. Keep the exceptions across
+    // chunk unloads, where a replaced POI can still be remembered.
+    map.remove(&"horizon:released_pois".into());
     let Some(e) = ext(m) else { return };
+    if !e.released_pois.is_empty() {
+        map.insert(
+            "horizon:released_pois".into(),
+            Tag::List(
+                e.released_pois
+                    .iter()
+                    .map(|p| Tag::IntArray(p.to_vec()))
+                    .collect(),
+            ),
+        );
+    }
     map.insert(
         "FoodLevel".into(),
         Tag::Byte(e.food_level.clamp(-128, 127) as i8),
@@ -1303,6 +1320,16 @@ pub fn read_nbt(m: &mut Mob, tag: &horizon_core::nbt::Tag) {
     );
     let e = ext_mut(m);
     e.memory_dimensions = dimensions;
+    e.released_pois.clear();
+    if let Some(Tag::List(entries)) = tag.get("horizon:released_pois") {
+        for entry in entries.iter().take(4) {
+            if let Tag::IntArray(p) = entry
+                && p.len() == 3
+            {
+                e.released_pois.push([p[0], p[1], p[2]]);
+            }
+        }
+    }
     // `Villager.readAdditionalSaveData`: finalized iff `VillagerDataFinalized`
     // is true or `VillagerData` decoded from the save.
     e.data_finalized = crate::mobs::villager::professions::save::has_decoded_villager_data(tag)

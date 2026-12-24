@@ -229,6 +229,16 @@ fn the_shared_log_has_no_home_folder_or_names() {
 }
 
 #[test]
+fn a_name_that_marks_a_token_does_not_keep_the_token_in_the_log() {
+    let names = vec!["token".to_string(), "accessToken".to_string()];
+    let out = private("token:abc123:069a79f4 --accessToken sekret", None, &names);
+    assert!(!out.contains("abc123") && !out.contains("sekret"), "{out}");
+    let home = Path::new("/home/Session ID is");
+    let out = private("/home/Session ID is abc123", Some(home), &[]);
+    assert!(!out.contains("abc123"), "{out}");
+}
+
+#[test]
 fn a_long_log_sends_its_end() {
     let log: String = (0..30_000).map(|i| format!("line {i}\n")).collect();
     let sent = fit(&log);
@@ -433,4 +443,24 @@ fn an_invalid_proxy_cannot_fall_back_to_direct_log_sharing() {
     let _saved = SavedEnv::take(&["NO_PROXY", "no_proxy"]);
     crate::proxy::announce(Some("http://".into()), None);
     assert!(agent("https://paste.invalid/1/log").is_err());
+}
+
+#[test]
+fn a_shared_log_holds_no_sign_in_token() {
+    let jwt = "eyJraWQiOiI.eyJ4dWlkIjoi.c2lnbmF0dXJl";
+    let log = format!(
+        "(Session ID is token:{jwt}:069a79f4)\n\
+         Setting user: token:abc123:069a79f4 ok\n\
+         args: [--accessToken, --version] --accessToken abc123 --x\n\
+         bare {jwt}\nThe next line stays.\n"
+    );
+    let shared = private(&log, None, &[]);
+    assert!(
+        !shared.contains("abc123") && !shared.contains("eyJ"),
+        "{shared}"
+    );
+    assert!(
+        shared.ends_with("--x\nbare <token>\nThe next line stays.\n"),
+        "{shared}"
+    );
 }

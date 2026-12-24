@@ -118,6 +118,8 @@ its recording and opens in the mod.
 The game still draws the minimap, for the native mod (`native_minimap` in `native_hooks/`, [mods.md](modding/src/how-to/content-mods.md)):
 - a corner map (top right by default), square or round, small/medium/large, zoom 0.5 to 4 blocks per pixel, rotating
   with the player or north up, with the player arrow (vanilla's map decoration sprite);
+- markers from `minimap_markers`: any listening mod pushes world positions, and the engine projects, clips, clamps
+  and draws them over the image and under the arrow and the north letter;
 - vanilla's `MapColor` per block, as map items use, with the map item's height shading and water-depth dithering;
 - underground, in the Nether and under any roof, the floor around the player's height instead of the top block;
 - one cached 16x16 tile per loaded chunk (packed map colour and height), filled nearest first and refreshed when

@@ -1073,13 +1073,15 @@ impl Config {
         // Not the server folder itself, nor one of the supervisor's own folders in it.
         if w.name.is_empty()
             || w.name.contains(['/', '\\'])
+            // `D:x` leaves the server folder for drive D on Windows.
+            || matches!(w.name.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
             || matches!(
                 w.name.as_str(),
                 "." | ".." | "backups" | "logs" | ".horizon"
             )
         {
             return Err(format!(
-                "world.name \"{}\" must be a folder name, without slashes",
+                "world.name \"{}\" must be a folder name, without slashes or a drive",
                 w.name
             ));
         }
@@ -2410,6 +2412,21 @@ words_file = \"../a.txt\"
         assert!(!off.lines().any(|l| l.trim() == "[combat]"), "{off}");
         assert!(Config::parse("[combat]\nlegacy = 1\n").is_err());
         assert!(Config::parse("[combat]\nlegcy = true\n").is_err());
+    }
+
+    #[test]
+    fn a_world_name_cannot_name_another_drive() {
+        for name in ["D:", "D:elsewhere", "c:world"] {
+            let text = TEMPLATE.replace("name = \"world\"", &format!("name = \"{name}\""));
+            assert_ne!(text, TEMPLATE);
+            let refused = Config::parse(&text).unwrap_err();
+            assert!(refused.contains("world.name"), "{refused}");
+        }
+        // Only a letter names a drive: other worlds with a colon keep their names.
+        for name in ["sky: two", "1:world"] {
+            let text = TEMPLATE.replace("name = \"world\"", &format!("name = \"{name}\""));
+            assert_eq!(Config::parse(&text).unwrap().world.name, name);
+        }
     }
 
     #[test]

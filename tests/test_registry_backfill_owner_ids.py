@@ -6,13 +6,23 @@ ENTRY = 'id = "coords_hud"\nkind = "mod"\nname = "Coordinates HUD"\nowners = ["a
 USERS = {"alice": {"id": 7, "login": "alice", "type": "User"}, "bob": {"id": 8, "login": "Bob", "type": "User"}}
 
 
+# The form's commits, naming the account each login had then.
+RECORDED = ("Co-authored-by: alice <7+alice@users.noreply.github.com>\n"
+            "Co-authored-by: Bob <8+Bob@users.noreply.github.com>\n")
+
+
 def resolve(login):
     return USERS.get(login.lower())
 
 
 class BackfillTests(unittest.TestCase):
-    def test_every_owner_resolved_is_written_after_owners(self):
+    def test_a_login_with_no_recorded_id_is_left_for_a_person(self):
         ids, problems = bf.plan(ENTRY, "", resolve)
+        self.assertIsNone(ids)
+        self.assertIn("recorded no ID", problems[0])
+
+    def test_every_owner_resolved_is_written_after_owners(self):
+        ids, problems = bf.plan(ENTRY, RECORDED, resolve)
         self.assertEqual((ids, problems), ([7, 8], []))
         self.assertIn('owners = ["alice", "Bob"]\nowner_ids = [7, 8]\nlicense', bf.with_owner_ids(ENTRY, ids))
 
@@ -20,7 +30,7 @@ class BackfillTests(unittest.TestCase):
         self.assertEqual(bf.plan(bf.with_owner_ids(ENTRY, [7, 8]), "", resolve), (None, []))
 
     def test_an_unknown_login_leaves_the_whole_entry_alone(self):
-        ids, problems = bf.plan(ENTRY.replace('"Bob"', '"gone"'), "", resolve)
+        ids, problems = bf.plan(ENTRY.replace('"Bob"', '"gone"'), RECORDED, resolve)
         self.assertIsNone(ids)
         self.assertIn("no such user", problems[0])
 
@@ -31,7 +41,7 @@ class BackfillTests(unittest.TestCase):
         self.assertIsNone(ids)
         self.assertIn("form recorded [99]", problems[0])
         # The same account the form recorded: written.
-        ok = log.replace("99+alice", "7+alice")
+        ok = log.replace("99+alice", "7+alice") + "Co-authored-by: Bob <8+Bob@users.noreply.github.com>\n"
         self.assertEqual(bf.plan(ENTRY, ok, resolve), ([7, 8], []))
 
     def test_owners_not_on_one_line_are_left_for_a_person(self):

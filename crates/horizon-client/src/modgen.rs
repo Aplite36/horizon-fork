@@ -607,10 +607,13 @@ mod tests {
         )
         .unwrap();
         let name = |x, y, z| biomes.name(back.biome(x, y, z)).to_owned();
-        assert_eq!(name(4, 28, 4), "minecraft:desert");
-        assert_eq!(name(7, 31, 7), "minecraft:desert");
+        // VanillaBiomeZoomOracle with seed 2 selects the source’s only desert quart [13, 7, -7]
+        // for the second of these two adjacent blocks in the same 4×4×4 cell.
+        assert_eq!(name(4, 28, 4), "minecraft:plains");
+        assert_eq!(name(4, 29, 4), "minecraft:desert");
+        assert_eq!(name(7, 31, 7), "minecraft:plains");
         assert_eq!(name(8, 28, 4), "minecraft:plains");
-        assert_eq!(name(4, 32, 4), "minecraft:plains");
+        assert_eq!(name(4, 32, 4), "minecraft:desert");
         assert_eq!(name(0, -64, 0), "minecraft:plains");
     }
 

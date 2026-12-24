@@ -300,7 +300,10 @@ fn theirs(error: &Stopped) -> bool {
     let has = |texts: &[&str]| texts.iter().any(|text| error.contains(text));
     if error == CANCELLED
         || Errors::of(error).computer
-        || has(&[tr("Registry dependency compilation was not approved")])
+        || has(&[
+            tr("Registry dependency compilation was not approved"),
+            tr("Compiling the mod's own proc macros was not approved"),
+        ])
     {
         return false;
     }

@@ -126,6 +126,20 @@ class MemorySwarmBenchTests(unittest.TestCase):
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertIn("base: Ir=1000\nbranch: Ir=900\nIr delta: -10.00%", result.stdout)
 
+    def test_compare_callgrind_only_accepts_parent_without_run_records(self):
+        cli = Path(bench.__file__).with_name("memory_compare.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results = root / "results"
+            results.mkdir()
+            for side, count in (("base", 1_000), ("branch", 900)):
+                (results / f"callgrind-{side}.txt").write_text(
+                    f"==42== I refs: {count}\n", encoding="utf-8")
+            result = subprocess.run([sys.executable, cli, "--callgrind-only", root],
+                                    capture_output=True, encoding="utf-8", timeout=20)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Ir delta: -10.00%", result.stdout)
+
     def test_copy_back_only_unreachable_box_is_not_still_running(self):
         # ssh exits 255 when it cannot connect (reclaimed box): that is a
         # dead run to restart (2), not a run still in progress (3).

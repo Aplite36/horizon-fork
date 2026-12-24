@@ -271,15 +271,35 @@ mod tests {
                 "{kind}"
             );
         }
-        assert!(!builtin(
+        assert!(builtin(
             ProvidedBy::Item,
             mod_api::ITEM_ITEMS.name,
             "minecraft:shulker_box"
+        ));
+        assert!(builtin(
+            ProvidedBy::Item,
+            mod_api::ITEM_ITEMS.name,
+            "minecraft:red_shulker_box"
+        ));
+        assert!(!builtin(
+            ProvidedBy::Item,
+            mod_api::ITEM_ITEMS.name,
+            "minecraft:stone"
+        ));
+        assert!(!builtin(
+            ProvidedBy::Item,
+            mod_api::ITEM_ITEMS.name,
+            "mymod:shulker_box"
         ));
         assert!(!builtin(
             ProvidedBy::Item,
             mod_api::ITEM_ENERGY.name,
             "minecraft:bucket"
+        ));
+        assert!(!builtin(
+            ProvidedBy::Item,
+            mod_api::ITEM_ITEMS.name,
+            "minecraft:bundle"
         ));
         assert!(!builtin(
             ProvidedBy::Block,

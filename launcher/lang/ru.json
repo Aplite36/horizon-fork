@@ -1,4 +1,7 @@
 {
+  "Compiling the mod's own proc macros was not approved": "Компиляция собственных процедурных макросов мода не была разрешена",
+  "Native mod runs its own code while compiling": "Нативный мод запускает собственный код при компиляции",
+  "The mod brings its own proc macros: native code that runs on this computer during compilation, before the game starts. Declining stops the compilation.": "Мод содержит собственные процедурные макросы: это нативный код, который выполняется на этом компьютере во время компиляции, до запуска игры. Отказ остановит компиляцию.",
   "\"I'm playing\" ping": "Сигнал «Я играю»",
   ", {count} listed by their Modrinth download": ", ссылками на Modrinth: {count}",
   ".mrpack (Modrinth), .zip (CurseForge), or a Prism, MultiMC or CurseForge instance. Horizon ports what it can on this computer, from your own downloads, and plays the pack as its own profile. Nothing is uploaded or shared.": ".mrpack (Modrinth), .zip (CurseForge) или сборка Prism, MultiMC или CurseForge. Horizon перенесёт всё, что возможно, прямо на этом компьютере из ваших собственных загрузок и будет запускать сборку как отдельный профиль. Ничего никуда не отправляется и не публикуется.",

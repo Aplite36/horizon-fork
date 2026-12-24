@@ -1,4 +1,7 @@
 {
+  "Compiling the mod's own proc macros was not approved": "Compiling the mod's own proc macros was not approved",
+  "Native mod runs its own code while compiling": "Native mod runs its own code while compiling",
+  "The mod brings its own proc macros: native code that runs on this computer during compilation, before the game starts. Declining stops the compilation.": "The mod brings its own proc macros: native code that runs on this computer during compilation, before the game starts. Declining stops the compilation.",
   "\n  • Sign in with a Microsoft account that owns Minecraft: Java Edition to download {version} from Mojang.": "\n  • Sign in with a Microsoft account that owns Minecraft: Java Edition to download {version} from Mojang.",
   "\"I'm playing\" ping": "\"I'm playing\" ping",
   ", {count} listed by their Modrinth download": ", {count} listed by their Modrinth download",

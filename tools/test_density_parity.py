@@ -1059,7 +1059,9 @@ def main():
     inputs = build / "inputs.txt"
     inputs.write_text("\n".join(commands) + "\n", encoding="utf-8")
     source = lab.ROOT / "mods/horizon/src/test/java/dev/horizonlab/parity/VanillaDensityOracle.java"
-    sources = [source, Path(__file__), lab.ROOT / "tools/test_rust_parity.py", lab.ROOT / "tools/lab.py",
+    cases = lab.ROOT / "crates/horizon-world/src/worldgen/density_cache_cases.json"
+    classified = {"minecraft:" + name for name in json.loads(cases.read_text())}
+    sources = [source, cases, Path(__file__), lab.ROOT / "tools/test_rust_parity.py", lab.ROOT / "tools/lab.py",
                *sorted((lab.ROOT / "crates/horizon-core").rglob("*.rs")),
                lab.ROOT / "crates/horizon-core/Cargo.toml", lab.ROOT / "Cargo.toml", lab.ROOT / "Cargo.lock"]
     tested_sources = test_rust_parity.source_hashes(sources)
@@ -1078,8 +1080,12 @@ def main():
     references = []
     for side, jar in jars.items():
         reference = build / f"vanilla-{side}.txt"
+        types = build / f"types-{side}.txt"
         run(["java", "-Xmx512M", "-cp", os.pathsep.join([str(classes), str(jar), dependency_path]),
-             "dev.horizonlab.parity.VanillaDensityOracle", str(inputs), str(reference)])
+             "dev.horizonlab.parity.VanillaDensityOracle", str(inputs), str(reference), str(types)])
+        registered = set(types.read_text().splitlines())
+        if registered != classified:
+            raise RuntimeError(f"{side}: density cache cases differ from vanilla: {sorted(registered ^ classified)}")
         matched = test_rust_parity.compare(reference, candidate)
         references.append({"side": side, "jar_sha256": lab.digest(jar, "sha256"),
                            "output_sha256": lab.digest(reference, "sha256"), "matched_output_lines": matched})

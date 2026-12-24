@@ -179,11 +179,17 @@ impl MaterialRuleLibrary {
                 density: self.compiler.get_sampler(self.roots[roots[0]])?,
                 richness: self.compiler.get_sampler(self.roots[roots[1]])?,
                 filler_gap: self.compiler.get_sampler(self.roots[roots[2]])?,
-                positive_y: self
-                    .compiler
-                    .graph()
-                    .positive_y_bounds(self.roots[roots[0]])?
-                    .unwrap_or([i32::MIN, i32::MAX]),
+                // Even above the vein, richness can populate a cache read
+                // later by the scalar filler gap. Keep the whole volume when
+                // a scalar read could differ from the cached bulk value.
+                positive_y: if !self.compiler.graph().can_skip_cache_fills() {
+                    [i32::MIN, i32::MAX]
+                } else {
+                    self.compiler
+                        .graph()
+                        .positive_y_bounds(self.roots[roots[0]])?
+                        .unwrap_or([i32::MIN, i32::MAX])
+                },
                 two_d: [
                     self.compiler.graph().domain_axes(self.roots[roots[0]])? & 2 == 0,
                     self.compiler.graph().domain_axes(self.roots[roots[1]])? & 2 == 0,

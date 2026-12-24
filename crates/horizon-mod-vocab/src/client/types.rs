@@ -1173,6 +1173,63 @@ pub struct Minimap {
     pub round: bool,
 }
 
+/// A marker a mod puts on the minimap (`minimap_markers`).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct MinimapMarker {
+    /// World position `[x, z]` in blocks; y is not projected.
+    pub at: [f64; 2],
+    /// Dimension id (`minecraft:overworld`); `None` is the player's. Others hide.
+    pub dimension: Option<String>,
+    /// Atlas sprite, as `MapDecoration::sprite`; unknown left out, `None` a dot.
+    pub sprite: Option<String>,
+    /// Tint or dot colour as `0xRRGGBB`.
+    pub rgb: u32,
+    /// Short label beside the icon; empty draws none.
+    pub label: String,
+    /// Clamp to the rim when off the map, instead of hiding.
+    pub clamp_to_edge: bool,
+}
+
+impl MinimapMarker {
+    /// A marker at world `[x, z]`, shown in every dimension as a white dot.
+    pub fn new(at: [f64; 2]) -> Self {
+        Self {
+            at,
+            dimension: None,
+            sprite: None,
+            rgb: 0xFF_FFFF,
+            label: String::new(),
+            clamp_to_edge: false,
+        }
+    }
+}
+
+/// Keep the payload sent to the next listener bounded, including across
+/// the Wasm boundary. A collector can only append to earlier contributions.
+pub(crate) fn limit_minimap_markers(
+    _: &str,
+    previous: &[MinimapMarker],
+    markers: &mut Vec<MinimapMarker>,
+) {
+    let mut kept: Vec<_> = previous.iter().take(256).cloned().collect();
+    for mut marker in markers.drain(..).take(1024).skip(previous.len()) {
+        if kept.len() == 256 {
+            break;
+        }
+        if !marker.at.iter().all(|v| v.is_finite())
+            || marker.dimension.as_ref().is_some_and(|id| id.len() > 256)
+            || marker.sprite.as_ref().is_some_and(|id| id.len() > 256)
+        {
+            continue;
+        }
+        marker.label = marker.label.chars().take(24).collect();
+        kept.push(marker);
+    }
+    *markers = kept;
+}
+
 /// An item the panel shows (`panel_items`): its id
 /// (`minecraft:diamond`), a count (1 draws none) and its components beyond
 /// the item's own, in vanilla's item syntax, or "".

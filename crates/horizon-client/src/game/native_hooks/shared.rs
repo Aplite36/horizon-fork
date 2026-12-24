@@ -3180,7 +3180,7 @@ impl Game<'_> {
     /// Shows these recipes in the panel instead of its items, as many as
     /// fit a page, under `title` and a back button, with a row of `tabs`
     /// (each an icon; `tab` is the selected one) between them. At most 256
-    /// recipes and 16 tabs; no recipes shows the items again. The same title
+    /// recipes and 64 tabs; no recipes shows the items again. The same title
     /// and tab again keep the page the player turned to.
     pub(super) fn native_panel_recipes(
         &mut self,
@@ -4643,6 +4643,12 @@ impl Game<'_> {
             blocks_per_pixel: finite(m.blocks_per_pixel, 0.5, 4.0),
             ..m
         })
+    }
+    /// Markers native mods put on the minimap this frame.
+    pub(super) fn native_minimap_markers_now(&self) -> Vec<mod_api::MinimapMarker> {
+        let mut markers = Vec::new();
+        self.native_minimap_markers(&mut markers);
+        markers
     }
 }
 

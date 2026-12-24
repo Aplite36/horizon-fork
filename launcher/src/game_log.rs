@@ -221,7 +221,8 @@ pub fn names(homes: &[&Path]) -> Vec<String> {
 pub fn private(text: &str, home: Option<&Path>, names: &[String]) -> String {
     // Borrowed until something actually changes: a name that never occurs in the log must
     // not cost a copy of the whole log per name.
-    let mut out: Cow<'_, str> = Cow::Borrowed(text);
+    // Tokens first: replacing the home folder or a name could take away what marks one.
+    let mut out = without_tokens(Cow::Borrowed(text));
     if let Some(home) = home
         .map(|h| h.to_string_lossy().into_owned())
         .filter(|h| h.len() > 1)
@@ -234,6 +235,52 @@ pub fn private(text: &str, home: Option<&Path>, names: &[String]) -> String {
         out = replace_word(out, name, "<player>");
     }
     out.into_owned()
+}
+
+/// The log without sign-in tokens: what old versions write after `Session ID is`, any
+/// `token:…` session, what follows `--accessToken`, and any JSON Web Token.
+fn without_tokens(text: Cow<'_, str>) -> Cow<'_, str> {
+    const HIDDEN: &str = "<token>";
+    if !["Session ID is", "token:", "--accessToken", "eyJ"]
+        .iter()
+        .any(|mark| text.contains(mark))
+    {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut secret_next = false;
+    for line in text.split_inclusive('\n') {
+        let end = &line[line.trim_end_matches(['\r', '\n']).len()..];
+        if let Some(at) = line.find("Session ID is") {
+            out += &line[..at];
+            out += "Session ID is ";
+            out += HIDDEN;
+            out += end;
+            continue;
+        }
+        for piece in
+            line.split_inclusive([' ', '\t', '\r', '\n', ',', '(', ')', '[', ']', '"', '\''])
+        {
+            let word =
+                piece.trim_end_matches([' ', '\t', '\r', '\n', ',', '(', ')', '[', ']', '"', '\'']);
+            let tail = &piece[word.len()..];
+            if word.is_empty() {
+                out += tail;
+                continue;
+            }
+            let jwt = word
+                .find("eyJ")
+                .is_some_and(|at| word[at..].matches('.').count() >= 2);
+            if secret_next || jwt || word.starts_with("token:") {
+                out += HIDDEN;
+            } else {
+                out += word;
+            }
+            out += tail;
+            secret_next = word == "--accessToken";
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// `text.replace(from, to)`, borrowing `text` unchanged when `from` never occurs in it.

@@ -122,7 +122,8 @@ pub struct RecipeView {
     /// Each slot's stacks, at most 64 each: a grid's row by row, else the
     /// layout's inputs in order (`Smithing`: template, base, addition).
     pub slots: Vec<Vec<Stack>>,
-    /// Up to four, left to right after the arrow.
+    /// Up to twelve, left to right after the arrow, wrapping onto further
+    /// rows under the first result.
     pub results: Vec<RecipeResult>,
     /// Fluids the recipe takes, `amount` in millibuckets, each in a well with
     /// its amount under it; at most eight. A well shows the fluid's client

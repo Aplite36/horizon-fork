@@ -1925,6 +1925,18 @@ impl Game<'_> {
     pub(super) fn world_dir(&self) -> Option<PathBuf> {
         (!self.world_root.as_os_str().is_empty()).then(|| self.world_root.clone())
     }
+
+    /// The `dimensions` of the open world's settings, as `resolve_world_gen_snapshot` read them
+    /// when it opened: a mod's own fields included. None on a client.
+    pub(super) fn world_gen_dimensions(&self) -> Option<mod_api::Compound> {
+        if !self.is_logical_server() {
+            return None;
+        }
+        match self.level.world_gen_settings.as_ref()?.get("dimensions")? {
+            horizon_core::nbt::Tag::Compound(dimensions) => Some(dimensions.clone()),
+            _ => None,
+        }
+    }
 }
 
 /// The box `min`..`max` with each axis's pair in order, as vanilla's `AABB` takes it;

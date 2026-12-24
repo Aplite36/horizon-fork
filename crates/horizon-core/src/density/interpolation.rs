@@ -432,12 +432,10 @@ impl InterpolatedSampler {
                 let values = tiles.get(key).unwrap();
                 let offset = tiles.coarse.index_of_block(minimum).unwrap();
                 let [_, sy, sz] = tiles.coarse.sizes();
-                let len = coarse.sizes()[1];
-                for (dst, col) in samples
-                    .chunks_exact_mut(len)
-                    .zip([0, sy, sz * sy, (sz + 1) * sy])
-                {
-                    dst.copy_from_slice(&values[offset + col..][..len]);
+                let [_, len, columns] = coarse.sizes();
+                for (i, dst) in samples.chunks_exact_mut(len).enumerate() {
+                    let column = i / columns * sz + i % columns;
+                    dst.copy_from_slice(&values[offset + column * sy..][..len]);
                 }
                 context.tiles = Some(tiles);
             } else if !self.samples_from_lattice(context, samples, coarse)? {
@@ -1611,6 +1609,17 @@ horizon_simd::kernel! {
     }
 }
 impl DensitySampler for InterpolatedSampler {
+    fn slab_inputs<'a>(
+        &'a self,
+        context: &'a SamplerContext,
+        cell: [i32; 3],
+    ) -> Option<Vec<&'a dyn DensitySampler>> {
+        // Slabs can visit two branches in a different order. A nested
+        // interpolation could then leave a shared cache on a different
+        // lattice, changing a later scalar read.
+        (self.cell_size == cell && (context.caches.is_none() || self.pointwise_input))
+            .then(Vec::new)
+    }
     fn sparse_batch_inputs<'a>(
         &'a self,
         context: &'a SamplerContext,

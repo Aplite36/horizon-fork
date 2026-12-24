@@ -15,6 +15,7 @@ targets left with another tree's artifacts are judged afresh.
 """
 
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -33,7 +34,7 @@ def load(snapshot):
     except (OSError, ValueError):
         previous = None
     if isinstance(previous, dict) and all(isinstance(old, list) and len(old) == 2 and isinstance(old[0], str)
-                                          and isinstance(old[1], int) for old in previous.values()):
+                                          and type(old[1]) is int for old in previous.values()):
         return previous
     print(f"::warning::{snapshot.name} is damaged: ignored, every source file is dated now")
     return {}
@@ -121,16 +122,25 @@ def restore_and_snapshot(root, snapshot, worktree=False):
         path = os.path.join(root, name)
         stat = os.stat(path)
         old = previous.get(name)
-        if old is not None and old[0] == identity:
-            mtime = old[1]
-            restored += 1
-        else:
+        mtime = old[1] if old is not None and old[0] == identity else None
+        if mtime is not None:
+            try:
+                if stat.st_mtime_ns != mtime:
+                    os.utime(path, ns=(stat.st_atime_ns, mtime))
+            except (OverflowError, OSError) as error:
+                if isinstance(error, OSError) and error.errno not in (errno.EINVAL, errno.EOVERFLOW):
+                    raise
+                print(f"::warning::{snapshot.name}: unusable cached mtime for {name!r}; refreshing it")
+                mtime = None
+            else:
+                restored += 1
+        if mtime is None:
             # The cache may have been saved after this job's checkout started.
             # Changed inputs must be newer than its artifacts, not merely new
             # relative to this checkout's start time.
             mtime = time.time_ns()
-        if stat.st_mtime_ns != mtime:
-            os.utime(path, ns=(stat.st_atime_ns, mtime))
+            if stat.st_mtime_ns != mtime:
+                os.utime(path, ns=(stat.st_atime_ns, mtime))
         # Record the mtime just set (or already present) instead of re-statting:
         # the snapshot only feeds the next run's utime, which requests it again.
         current[name] = [identity, mtime]

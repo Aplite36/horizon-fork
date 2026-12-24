@@ -52,6 +52,10 @@ pub struct Inner {
     pub compression: i32,
     keys: Option<auth::Keys>,
     status_enabled: bool,
+    /// `prevent-proxy-connections`: the account service is told the player's address.
+    prevent_proxy: bool,
+    /// The places of players who logged in while there was no game to take them.
+    waiting: Admission,
     accept_older_clients: bool,
     /// What the game is doing for the players: see [`Gate`].
     gate: Mutex<GameGate>,
@@ -312,6 +316,11 @@ pub fn start(
         status_enabled: !config
             .effective_property(dir, "enable-status")
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("false")),
+        prevent_proxy: config
+            .effective_property(dir, "prevent-proxy-connections")
+            // `Boolean.parseBoolean`, as the game reads it: no trimming.
+            .is_some_and(|v| v.eq_ignore_ascii_case("true")),
+        waiting: Admission::new(config.server.max_players as usize),
         gate: Mutex::new(GameGate {
             phase: Gate::Holding,
             generation: 0,
@@ -680,7 +689,12 @@ fn serve_login(
     if !auth::valid_name(&name) {
         return Err(format!("{name:?} is not a player name"));
     }
-    match auth::profile(&mut c, inner.keys.as_ref(), &name)? {
+    match auth::profile(
+        &mut c,
+        inner.keys.as_ref(),
+        &name,
+        inner.prevent_proxy.then_some(peer),
+    )? {
         Ok(who) => {
             session::run(inner, c, who, peer, intent, connection_id, deadline);
             Ok(())
