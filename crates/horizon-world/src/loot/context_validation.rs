@@ -265,6 +265,12 @@ impl<'a> Validation<'a> {
 
     fn modifier_step(&mut self, value: &Value) -> Check {
         if let Some(id) = value.as_str() {
+            if let Some(tag) = id.strip_prefix('#') {
+                return self
+                    .tag_members("item_modifier", tag)?
+                    .iter()
+                    .try_for_each(|member| self.reference(Registry::Modifier, member).map(drop));
+            }
             return self.reference(Registry::Modifier, id).map(drop);
         }
         if let Some(values) = value.as_array() {
@@ -327,7 +333,7 @@ impl<'a> Validation<'a> {
                 .iter()
                 .try_for_each(|effect| self.provider(&effect["duration"])),
             "modify_contents" => self.modifier(&value["modifier"]),
-            "sequence" => self.modifier_set(&value["functions"]),
+            "sequence" => self.modifier(&value["functions"]),
             "filtered" => {
                 self.modifier(&value["on_pass"])?;
                 self.modifier(&value["on_fail"])
@@ -337,16 +343,6 @@ impl<'a> Validation<'a> {
                 .try_for_each(|entry| self.entry(entry)),
             _ => Ok(()),
         }
-    }
-
-    fn modifier_set(&mut self, functions: &Value) -> Check {
-        if let Some(tag) = functions.as_str().and_then(|id| id.strip_prefix('#')) {
-            return self
-                .tag_members("item_modifier", tag)?
-                .iter()
-                .try_for_each(|member| self.reference(Registry::Modifier, member).map(drop));
-        }
-        self.modifier(functions)
     }
 
     /// Only statically known conditions can hide unavailable parameters.
@@ -567,6 +563,43 @@ mod tests {
         let loot = LootData::load(&root, &crate::loot::PackOverlay::NONE, &defaults).unwrap();
         fs::remove_dir_all(&root).unwrap();
         loot
+    }
+
+    #[test]
+    fn each_member_of_a_modifier_tag_is_checked() {
+        let tool = json!({"type": "minecraft:apply_bonus", "enchantment": "minecraft:fortune",
+            "formula": "minecraft:ore_drops"});
+        let naming = |id: &str| json!({"pools": [], "modifier": id});
+        let files = [
+            (
+                "item_modifier/four.json",
+                json!({"type": "minecraft:set_count", "count": 4}),
+            ),
+            ("item_modifier/tool.json", tool),
+            (
+                "tags/item_modifier/four.json",
+                json!({"values": ["minecraft:four"]}),
+            ),
+            (
+                "tags/item_modifier/tool.json",
+                json!({"values": ["minecraft:tool"]}),
+            ),
+            ("loot_table/four.json", naming("#minecraft:four")),
+            ("loot_table/tool.json", naming("#minecraft:tool")),
+            ("loot_table/missing.json", naming("#minecraft:missing")),
+        ];
+        let loot = loot_with(
+            "modifiers",
+            files.map(|(path, value)| (path.to_owned(), value)),
+        );
+        let valid = |id| loot.valid_command_loot_context(&naming(id), false);
+        assert!(valid("#minecraft:four"));
+        assert!(!valid("#minecraft:tool"));
+        assert!(!valid("#minecraft:missing"));
+        assert_eq!(
+            loot.faulty_table_report(),
+            ["Faulty loot table minecraft:missing: a referenced loot tag is missing"]
+        );
     }
 
     #[test]
