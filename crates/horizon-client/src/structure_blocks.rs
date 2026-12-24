@@ -16,21 +16,20 @@ use {
     horizon_world::{item_defaults::ItemDefaults, loot::LootData, worldgen::generator::ProtoChunk},
 };
 
-/// A generated chest's item, with its exploration map search kept in
-/// `minecraft:custom_data` (which vanilla loads as is).
+/// A rolled stack's item, count and damage.
 fn loot_item(s: &horizon_world::loot::LootStack) -> ItemStack {
-    let mut item = ItemStack {
+    ItemStack {
         stack_id: horizon_core::provenance::StackId::NONE,
         item: Arc::from(s.item.as_str()),
         count: s.count.max(0) as u32,
         damage: s.damage.max(0) as u32,
         extra: None,
-    };
-    item
+    }
 }
 
 /// A rolled stack as an item with its enchantments (stored ones on a
-/// book), potion and ominous bottle level.
+/// book), potion, ominous bottle level and components, and its exploration
+/// map search kept in `minecraft:custom_data` (which vanilla loads as is).
 pub fn loot_item_with_components(s: &horizon_world::loot::LootStack) -> ItemStack {
     let mut item = loot_item(s);
     for (id, level) in &s.enchantments {

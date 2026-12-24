@@ -90,8 +90,8 @@ CASES = [case for case in shared.CASES if kinds(case[2]) <= SHARED] + [
         'custom_effects': [{'id': 'minecraft:speed', 'duration': 20, 'amplifier': 1}]}), lore('append', 'a')]),
     ('loaded crossbow', 'crossbow', [
         shared.patch(charged_projectiles=[{'id': 'minecraft:arrow'}]), lore('append', 'a')]),
-    ('sherds', 'decorated_pot', [shared.patch(pot_decorations=[
-        'minecraft:brick', 'minecraft:arms_up_pottery_sherd', 'minecraft:brick', 'minecraft:brick']), lore('append', 'a')]),
+    ('sherds', 'decorated_pot', [shared.patch(pot_decorations={
+        'back': {'id': 'minecraft:brick'}, 'front': {'id': 'minecraft:arms_up_pottery_sherd'}}), lore('append', 'a')]),
     ('food', 'diamond', [shared.patch(consumable={'consume_seconds': 3.5}), lore('append', 'a')]),
     ('totem', 'diamond', [shared.patch(death_protection={}), lore('append', 'a')]),
     ('stored levels', 'enchanted_book', [
