@@ -85,6 +85,7 @@ CASES = [case for case in shared.CASES if kinds(case[2]) <= SHARED] + [
         {'type': 'minecraft:item', 'name': 'minecraft:map', 'modifier': modifier}
         for modifier in ([VILLAGE, MAP_ONLY], [NOWHERE, MAP_ONLY], [NOWHERE])])]),
     ('reference with a condition', 'diamond', [when(items='minecraft:diamond', on_pass='parity:lf_maybe'), DRAWS]),
+    ('tag', 'diamond', '#parity:lf_all'),
     ('long flight', 'firework_rocket', [fn('set_fireworks', flight_duration=200), lore('append', 'a')]),
     ('trimmed armour', 'iron_chestplate', [shared.TRIM, lore('append', 'a')]),
     ('mixed potion', 'potion', [shared.patch(potion_contents={
