@@ -372,12 +372,54 @@ printf 'ok a::slow <7.500s>\\nok a::fast <0.001s>\\n' > "$log"
             passing.chmod(0o755)
             cargo = self.fake_toolchain(root, [passing])
             messages = root / "messages.json"
-            messages.write_text(artifact(str(passing)).replace("/repo", str(root)) + "\n")
+            messages.write_text("\n".join([
+                "incidental output before Cargo JSON",
+                artifact(str(passing)).replace("/repo", str(root)),
+                json.dumps({"reason": "build-finished", "success": True}),
+                "incidental output after Cargo JSON", "",
+            ]))
             code, output = self.run_main(
                 "--jobs", "1", "--from-messages", str(messages), "--", str(cargo), "test", "--workspace")
             self.assertEqual(code, 0, output)
             self.assertIn("cwd=", output)
             self.assertFalse((root / "cargo-args").exists(), "the listing pass must not run")
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "requires a POSIX shell")
+    def test_incomplete_or_failed_prebuilt_builds_do_not_run_any_test_binaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "crates/horizon-world").mkdir(parents=True)
+            passing = root / "passing"
+            passing.write_text('#!/bin/sh\necho "TEST EXECUTED"\n')
+            passing.chmod(0o755)
+            cargo = self.fake_toolchain(root, [passing])
+            messages = root / "messages.json"
+            record = artifact(str(passing)).replace("/repo", str(root))
+            succeeded = json.dumps({"reason": "build-finished", "success": True})
+            failed = json.dumps({"reason": "build-finished", "success": False})
+            cases = {
+                "failed": [record, failed],
+                "truncated": [record],
+                "missing success": [record, '{"reason":"build-finished"}'],
+                "non-boolean success": [record, '{"reason":"build-finished","success":1}'],
+                "duplicate footer": [record, succeeded, succeeded],
+                "failed then succeeded": [record, failed, succeeded],
+                "record after footer": [record, succeeded, record],
+                "malformed JSON": [record, '{"reason":"build-finished","success":'],
+                "malformed JSON after footer": [record, succeeded, '{"reason":'],
+            }
+            for case, lines in cases.items():
+                with self.subTest(case=case):
+                    messages.write_text("\n".join(lines) + "\n")
+                    result = subprocess.run(
+                        [sys.executable, runner.__file__, "--jobs", "1", "--from-messages", str(messages),
+                         "--", str(cargo), "test", "--workspace"],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("prebuilt cargo messages", result.stdout)
+                    self.assertNotIn("TEST EXECUTED", result.stdout)
+                    self.assertFalse((root / "cargo-args").exists(), "the listing pass must not run")
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "requires a POSIX shell")
     def test_missing_prebuilt_messages_fails_closed_without_listing(self):

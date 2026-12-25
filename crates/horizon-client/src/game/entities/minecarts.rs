@@ -2044,13 +2044,25 @@ impl Game<'_> {
         });
         (Vec3::new(c.position.x, top, c.position.z), fit)
     }
-    /// `MinecartItem.useOn`: a cart on the clicked rail.
+    /// The cart type `AbstractMinecart.createMinecart` makes from a minecart item: the one
+    /// its entity data names (`TypedEntityData.getType`), None for no type or one that is
+    /// no `AbstractMinecart`.
+    pub(super) fn cart_item_kind(&self, stack: &ItemStack) -> Option<CartKind> {
+        CartKind::from_id(&stack.item)?;
+        CartKind::from_id(&self.vehicle_item_type(stack)?)
+    }
+    /// `MinecartItem.useOn`: a cart on the clicked rail. An item that makes no cart is its
+    /// FAIL there, which ends the click, so the off hand gets no turn.
     pub(super) fn place_minecart(&mut self, hit: &Hit, stack: &ItemStack) -> bool {
-        let Some(kind) = CartKind::from_id(&stack.item) else {
+        if CartKind::from_id(&stack.item).is_none() {
             return false;
-        };
+        }
         let Some(rail) = self.rail(None, hit.pos[0], hit.pos[1], hit.pos[2]) else {
             return false;
+        };
+        let Some(kind) = self.cart_item_kind(stack) else {
+            self.use_failed = true;
+            return true;
         };
         let offset = if rail.shape.is_slope() { 0.5 } else { 0.0 };
         let at = Vec3::new(

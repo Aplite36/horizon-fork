@@ -3874,6 +3874,67 @@ fn a_replacing_mod_tag_reaches_the_root() {
     let _ = fs::remove_dir_all(&scratch);
 }
 
+/// A mod's block tag may name a shared `c:` tag the game has built in, as its item tags do: both
+/// block tag bundles hold it, with what the mods add, and every tag resolves.
+#[test]
+#[ignore = "daily"]
+fn a_mod_block_tag_naming_a_shared_tag_resolves_in_both_bundles() {
+    let Some(base) = prepared() else {
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let bricks = folder_mod(
+        &scratch.path().join("bricks"),
+        &[
+            ("horizon-mod.toml", &manifest("bricks", "")),
+            (
+                "data/bricks/tags/block/materials.json",
+                r##"{"values": ["#c:cobblestones"]}"##,
+            ),
+            (
+                "data/bricks/tags/block/only_named.json",
+                r##"{"values": ["#c:stones"]}"##,
+            ),
+            (
+                "data/c/tags/block/cobblestones.json",
+                r#"{"values": ["minecraft:bricks"]}"#,
+            ),
+        ],
+    );
+    let root = resource_root_fixture(
+        &base,
+        Path::new(""),
+        &[bricks],
+        &scratch.path().join("cache"),
+    )
+    .unwrap();
+    let registry = horizon_world::level::data::load_registry(&root).unwrap();
+    for bundle in TAG_BUNDLES {
+        let tags: BTreeMap<String, String> =
+            serde_json::from_slice(&fs::read(root.join(bundle)).unwrap()).unwrap();
+        let mut definitions = horizon_world::worldgen::tags::TagDefinitions::default();
+        for (name, text) in &tags {
+            definitions.apply_json(name, "test", text).unwrap();
+        }
+        let built = definitions
+            .build(|name, _| registry.default_state(name).map(|_| name.to_owned()))
+            .unwrap();
+        assert!(built.missing.is_empty(), "{bundle}: {:?}", built.missing);
+        for block in ["cobblestone", "mossy_cobblestone", "bricks"] {
+            let block = format!("minecraft:{block}");
+            assert!(
+                built.tags["bricks:materials"].contains(&block),
+                "{bundle}: {block}"
+            );
+        }
+        // No mod has a file for this one.
+        assert!(
+            built.tags["bricks:only_named"].contains(&"minecraft:stone".to_owned()),
+            "{bundle}"
+        );
+    }
+}
+
 /// An old chunk's saved jigsaw start comes back with its pieces (`StructureStart.loadStaticStart`):
 /// a village this seed makes, saved as an older version would have, is loaded from its `Children`
 /// and has the same pieces, boxes and positions, so the neighbours can place what crosses into

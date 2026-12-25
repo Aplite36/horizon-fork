@@ -306,7 +306,7 @@ class PrReadyTests(unittest.TestCase):
         self.assertTrue(pr_ready.launcher_rust("crates/horizon-theme/src/lib.rs"))
         self.assertTrue(pr_ready.launcher_rust("crates/horizon-system/src/lib.rs"))
         self.assertTrue(pr_ready.launcher_rust("crates/horizon-mod-api-gen/src/injection.rs"))
-        self.assertFalse(pr_ready.launcher_rust("launcher/links.json"))
+        self.assertTrue(pr_ready.launcher_rust("launcher/links.json"))
         self.assertFalse(pr_ready.launcher_rust("launcher/README.md"))
         self.assertFalse(pr_ready.launcher_rust("crates/horizon-client/src/game.rs"))
 
@@ -428,6 +428,7 @@ class PrReadyTests(unittest.TestCase):
         by_name = {step.name: step for step in steps}
         for name in ("launcher rustfmt", "launcher clippy", "launcher tests"):
             self.assertIsNone(by_name[name].skip)
+        self.assertIn("cargo test --locked --lib --bins --tests", by_name["launcher tests"].command)
 
     @unittest.skipUnless(os.name == "nt", "the Windows runner's own jobs")
     def test_a_windows_check_ends_what_it_left_running(self):
@@ -441,7 +442,7 @@ class PrReadyTests(unittest.TestCase):
         self.assertEqual((step.status, step.output.strip()), ("pass", "left one"))
 
     @unittest.skipUnless(shutil.which("cargo"), "needs cargo")
-    def test_windows_launcher_checks_include_binary_tests(self):
+    def test_windows_launcher_checks_include_binary_and_integration_tests(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             launcher = root / "launcher"
@@ -450,7 +451,10 @@ class PrReadyTests(unittest.TestCase):
                 '[package]\nname = "launcher-check-fixture"\nversion = "0.1.0"\nedition = "2021"\n[workspace]\n')
             (launcher / "src/lib.rs").write_text('#[test]\nfn library_passes() {}\n')
             (launcher / "src/main.rs").write_text(
-                'fn main() {}\n#[test]\nfn binary_fails() { panic!("launcher binary test ran"); }\n')
+                'fn main() {}\n#[test]\nfn binary_passes() {}\n')
+            (launcher / "tests").mkdir()
+            (launcher / "tests/example.rs").write_text(
+                '#[test]\nfn integration_fails() { panic!("launcher integration test ran"); }\n')
             with mock.patch.object(pr_ready, "ROOT", root), \
                     patched_environment({"CARGO_TARGET_DIR": str(root / "target")}):
                 subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=launcher, check=True,
@@ -458,7 +462,8 @@ class PrReadyTests(unittest.TestCase):
                 step = pr_ready.Step("launcher tests", "cargo test --locked --lib --bins")
                 pr_ready.run_windows([step], verbose=False)
             self.assertEqual(step.status, "fail")
-            self.assertIn("launcher binary test ran", step.output)
+            self.assertIn("test binary_passes ... ok", step.output)
+            self.assertIn("launcher integration test ran", step.output)
 
     @unittest.skipUnless(shutil.which("cargo"), "needs cargo")
     def test_windows_launcher_tests_run_in_a_scratch_home_that_goes_afterwards(self):

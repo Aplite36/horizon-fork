@@ -1,15 +1,18 @@
 //! Probe for test_first_person_parity.py: drives horizon_client::first_person
 //! and attack_strength over the harness's scripted clicks, targets and use
 //! results, printing what VanillaFirstPersonOracle prints.
+use horizon_assets::item_model::ItemModels;
 use horizon_client::{
     Result,
-    attack_strength::{AttackStrength, HeldStack},
+    attack_strength::{AttackStrength, HeldStack, needed_charge, too_early},
     first_person::{
         Clicks, Hand, HandHeights, HandSway, HandWorld, Hit, SwingAnimation, SwingState, UseResult,
         swing_duration,
     },
+    items::ItemStack,
 };
-use serde_json::Value;
+use horizon_core::json_nbt::json_to_tag;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fs::File,
@@ -36,6 +39,9 @@ struct Stack {
     /// optional third element ("piercing" on, "-piercing" off), else the
     /// item default (a spear's).
     piercing: bool,
+    /// The charge an attack with it needs: the components a third element
+    /// that is a map gives the stack go before its item's.
+    charge: f32,
 }
 impl Stack {
     fn empty(&self) -> bool {
@@ -79,7 +85,19 @@ impl Probe<'_> {
             return 0;
         }
         let item = v[0].as_str().unwrap();
+        let mut own = ItemStack::new(item, 1);
+        for (id, value) in v.get(2).and_then(Value::as_object).into_iter().flatten() {
+            own.data_mut().set_other(id, json_to_tag(value).ok());
+        }
+        let mut models = ItemModels::default();
+        if let Some(charge) = self.table("minimum_attack_charge").get(item) {
+            std::sync::Arc::make_mut(&mut models.prototypes).insert(
+                item.into(),
+                json!({"minecraft:minimum_attack_charge": fl(charge)}),
+            );
+        }
         self.stacks.push(Stack {
+            charge: needed_charge(&models, &own),
             piercing: match v.get(2).and_then(Value::as_str) {
                 Some("piercing") => true,
                 Some("-piercing") => false,
@@ -306,6 +324,7 @@ fn run(case: &Value, out: &mut impl Write) -> Result<()> {
             item: "minecraft:air".into(),
             count: 0,
             piercing: false,
+            charge: 0.0,
         }],
         hands: [0, 0],
         blocks: case["blocks"]
@@ -484,19 +503,11 @@ impl HandWorld for ResetWorld<'_, '_> {
     fn reset_attack_strength(&mut self) {
         self.strength.reset();
     }
-    /// `Player.cannotAttackWithItem(main, 0)`: the item's
-    /// MINIMUM_ATTACK_CHARGE (scripted per item) against the charged fraction.
+    /// `Player.cannotAttackWithItem(main, 0)`.
     fn cannot_attack(&mut self) -> bool {
-        let item = self.probe.stack(Hand::Main).effective().0.to_string();
-        let charge = self
-            .probe
-            .table("minimum_attack_charge")
-            .get(item)
-            .map_or(0.0, fl);
-        charge > 0.0
-            && (self.strength.ticker as f32)
-                / horizon_client::attack_strength::delay(self.probe.attack_speed())
-                < charge
+        let stack = self.probe.stack(Hand::Main);
+        let (ticks, speed) = (self.strength.ticker, self.probe.attack_speed());
+        !stack.empty() && too_early(stack.charge, ticks, speed)
     }
     /// `MultiPlayerGameMode.piercingAttack`'s client effects: the event, the
     /// swing, and `onAttack`'s ticker reset (the packet, sound and lunge are

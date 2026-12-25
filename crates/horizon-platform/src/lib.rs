@@ -157,6 +157,11 @@ pub mod mod_links {
     pub use horizon_hooks::mod_links::{Links, register};
 }
 
+/// Source-agnostic in-game resource pack browser (`horizon_hooks::pack_browser`).
+pub mod pack_browser {
+    pub use horizon_hooks::pack_browser::{DownloadedPack, Filter, Hit, Provider, register};
+}
+
 /// Establish the executable stack policy before starting the game or supervisor.
 pub use horizon_guest_stack::prepare_main as prepare_main_stack;
 /// Run an executable's whole `main` on a main thread stack the guest fits on.

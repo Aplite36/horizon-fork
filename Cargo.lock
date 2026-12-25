@@ -3224,6 +3224,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-modrinth"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "horizon-name-tag"
 version = "0.1.0"
 dependencies = [
@@ -3255,6 +3262,7 @@ dependencies = [
  "horizon-inventory",
  "horizon-name-tag",
  "horizon-official-servers",
+ "horizon-pack-browser",
  "horizon-perf-share",
  "horizon-platform",
  "horizon-pregen",
@@ -3282,6 +3290,18 @@ dependencies = [
  "log",
  "regex",
  "zip",
+]
+
+[[package]]
+name = "horizon-pack-browser"
+version = "0.1.0"
+dependencies = [
+ "horizon-addresses",
+ "horizon-modrinth",
+ "horizon-platform",
+ "serde_json",
+ "sha1 0.10.7",
+ "ureq",
 ]
 
 [[package]]
@@ -3371,6 +3391,7 @@ dependencies = [
  "horizon-mod-api",
  "horizon-mod-api-gen",
  "horizon-mod-package",
+ "horizon-modrinth",
  "serde",
  "serde_json",
  "sha1 0.10.7",

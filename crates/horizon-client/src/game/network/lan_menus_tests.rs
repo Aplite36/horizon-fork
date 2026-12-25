@@ -171,3 +171,35 @@ fn removing_a_fake_player_drops_its_menu_owners() {
         ));
     });
 }
+
+/// `BaseContainerBlockEntity.canOpen` asks `Player.getMainHandItem`, also when a mod opens the
+/// menu from the player's own click.
+#[test]
+#[ignore = "daily"]
+fn a_lock_reads_the_acting_guests_hand() {
+    use crate::game::lan_actions::MenuOpen;
+    use horizon_client::containers::BlockEntity;
+    use horizon_core::nbt::Tag;
+    with_guests(|game| {
+        let conn = game.lan.as_ref().unwrap().hub.guests[0].conn;
+        let pos = (1, 200, 1);
+        let barrel = game.pack.assets.registry.default_state("minecraft:barrel");
+        let mut chunk = horizon_client::chunk::Chunk::empty(0, 0);
+        chunk.set(1, 200, 1, barrel.unwrap().0);
+        game.world.chunks.insert((0, 0), std::sync::Arc::new(chunk));
+        let items = BlockEntity::Chest(vec![None; 27]);
+        game.world.block_entities.insert(pos, items);
+        let stick = Tag::compound([("items", Tag::String("minecraft:stick".into()))]);
+        let lock = Tag::compound([("lock", stick)]);
+        game.world.set_block_lock(pos, &lock);
+        for (held, opens) in [("minecraft:stone", false), ("minecraft:stick", true)] {
+            let mut opened = None;
+            game.as_guest(conn, |game| {
+                let selected = game.selected;
+                game.inventory[selected] = Some(horizon_client::items::ItemStack::new(held, 1));
+                opened = Some(game.open_block_menu(conn, pos) == MenuOpen::Opened);
+            });
+            assert_eq!(opened, Some(opens), "{held}");
+        }
+    });
+}

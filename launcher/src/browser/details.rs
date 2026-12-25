@@ -305,23 +305,13 @@ pub fn modrinth_details(project: &Value, members: &Value) -> Details {
             });
         }
     }
-    let mut owners: Vec<(bool, String)> = members
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|m| {
-            let name = m["user"]["username"].as_str()?.to_owned();
-            Some((m["role"].as_str() != Some("Owner"), name))
-        })
-        .collect();
-    owners.sort();
     let mut categories = strings(&project["categories"]);
     categories.extend(strings(&project["additional_categories"]));
     Details {
         body: text(&project["body"]),
         gallery: gallery.into_iter().map(|(_, i)| i).collect(),
         links,
-        authors: owners.into_iter().map(|(_, n)| n).collect(),
+        authors: horizon_modrinth::parse_member_authors(members),
         followers: project["followers"].as_u64().unwrap_or(0),
         published: text(&project["published"]),
         updated: text(&project["updated"]),

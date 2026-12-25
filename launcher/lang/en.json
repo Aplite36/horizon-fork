@@ -1801,6 +1801,7 @@
   "technology": "technology",
   "the fields of {item} changed": "the fields of {item} changed",
   "the fields of {item} changed, and {at} builds it field by field": "the fields of {item} changed, and {at} builds it field by field",
+  "the game ended while it was starting ({status})": "the game ended while it was starting ({status})",
   "the message in the server list": "the message in the server list",
   "the pinned address has no host": "the pinned address has no host",
   "the port": "the port",

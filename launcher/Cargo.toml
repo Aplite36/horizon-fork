@@ -9,6 +9,7 @@ description = "Downloads, prepares and starts Horizon builds"
 
 [dependencies]
 horizon-addresses = { path = "../crates/horizon-addresses" }
+horizon-modrinth = { path = "../crates/horizon-modrinth" }
 # Reads the object members out of the mods' rlibs for the API route's C link (`native_mods/api_route.rs`).
 object = { version = "0.39", default-features = false, features = ["read_core", "archive", "elf", "pe", "std"] }
 # The catalog and mod-owned trait injections share their generation rules.
@@ -41,6 +42,7 @@ httpdate = "1"
 # The mod browser checks Modrinth's SHA-512 before a pack reaches the game folder (browser/download.rs).
 sha2 = "0.10"
 tempfile = "3"
+same-file = "1"
 # The secrets file is encrypted where no keychain answers (account.rs, FileStore).
 chacha20poly1305 = "0.10"
 pulldown-cmark = { version = "0.12", default-features = false }

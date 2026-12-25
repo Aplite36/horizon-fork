@@ -287,6 +287,8 @@ pub(super) enum Held {
     Worn(u8),
     /// A spear: its use doesn't slow the client, which sprints on (`use_effects`).
     Spear,
+    /// Food whose stack has `use_effects` of its own: slowed to half, sprinting on.
+    HalfSpeed,
 }
 
 impl Held {
@@ -294,6 +296,7 @@ impl Held {
     fn slowed(self) -> (f32, bool) {
         match self {
             Self::Spear => (1.0, false),
+            Self::HalfSpeed => (0.5, false),
             _ => (0.2, true),
         }
     }
@@ -518,6 +521,14 @@ impl Bench {
         match held {
             Held::Food => ItemStack::new("minecraft:bread", 64),
             Held::Spear => ItemStack::new("minecraft:wooden_spear", 1),
+            Held::HalfSpeed => {
+                let effects = "{can_sprint:1b,speed_multiplier:0.5f}";
+                let (effects, _) = horizon_core::nbt::parse_snbt(effects).unwrap();
+                let mut bread = Self::stack(game, Held::Food);
+                let data = bread.data_mut();
+                data.set_other("minecraft:use_effects", Some(effects));
+                bread
+            }
             Held::Riptide(level) | Held::Worn(level) => {
                 let mut trident = ItemStack::new("minecraft:trident", 1);
                 trident.enchant("minecraft:riptide", u32::from(level));
@@ -778,7 +789,7 @@ impl Bench {
                 let starts = match held {
                     Some(Held::Riptide(_)) => self.wet || !self.rule.0,
                     Some(Held::Worn(_)) => !self.rule.0,
-                    Some(Held::Food | Held::Spear) => true,
+                    Some(Held::Food | Held::Spear | Held::HalfSpeed) => true,
                     None => false,
                 };
                 if starts {
@@ -1664,6 +1675,38 @@ fn the_log_names_the_item_in_use() {
         "{}",
         jump.lines.join("\n")
     );
+}
+
+/// A stack's own `use_effects` slow its player instead of its item's: a client that sprints on
+/// at half its speed while it eats is not flagged, one that keeps all of it is.
+#[test]
+#[ignore = "daily"]
+fn a_stacks_own_use_effects_slow_the_replay() {
+    if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+        return;
+    }
+    let at = Vec3::new(8.5, f64::from(FLOOR), 8.5);
+    let mut flat = |put: &mut dyn FnMut(i32, i32, i32, &str)| {
+        let mut none = Rng::new(1);
+        blocks(Terrain::Ice, &mut none, put);
+    };
+    let mut eats = |lie: Option<Lie>| {
+        run(
+            &mut flat,
+            at,
+            Some(Held::HalfSpeed),
+            (true, 10, 1.0),
+            40,
+            &mut |i, _| {
+                let act = (i == 10).then_some(Act::Use(Hand::Main));
+                (FORWARD | SPRINT, 0.0, 0.0, act, lie, true)
+            },
+        )
+    };
+    let honest = eats(None);
+    assert!(honest.server_uses >= 20, "{}", honest.server_uses);
+    assert!(honest.lines.is_empty(), "{}", honest.lines.join("\n"));
+    assert!(!eats(Some(Lie::NoSlow)).lines.is_empty());
 }
 
 /// A client that jumps in the air and says it stands on the ground: the `ground` check judges

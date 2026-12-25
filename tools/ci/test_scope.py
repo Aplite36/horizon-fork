@@ -217,8 +217,9 @@ def flags(chosen):
     return "packages=" + " ".join(f"-p {name}" for name in sorted(chosen or ()))
 
 
-def cargo_metadata():
-    return json.loads(subprocess.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"]))
+def cargo_metadata(cwd=None):
+    command = ["cargo", "metadata", "--no-deps", "--format-version", "1"]
+    return json.loads(subprocess.check_output(command, cwd=cwd))
 
 
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')

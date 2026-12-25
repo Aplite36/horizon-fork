@@ -306,6 +306,32 @@ fn a_world_pack_filter_hides_a_content_mods_terrain() {
     assert!(!o.hides("densities", "litho:kept"));
 }
 
+/// A pack's filter hides a shared `c:` tag, or a content mod's, from the generator too.
+#[test]
+fn a_world_pack_filter_hides_a_shared_block_tag_from_the_generator() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("root");
+    write(
+        &root,
+        "worldgen/block_tags.json",
+        r#"{"c:stones":"{}","c:ores":"{}","minecraft:dirt":"{}"}"#,
+    );
+    let pack = scratch.path().join("pack");
+    write(
+        &pack,
+        "pack.mcmeta",
+        r#"{"pack":{"description":"","min_format":107,"max_format":107},"filter":{"block":[{"namespace":"c","path":"tags/block/stones\\.json"}]}}"#,
+    );
+    let pack = DataPack::from_source("file/pack".into(), ResourceSource::directory(pack));
+    let (o, _) = worldgen_overrides_in(&root, &[&pack], |_| true);
+    let bundle = std::fs::read(root.join("worldgen/block_tags.json")).unwrap();
+    let left = o.apply("block_tags", serde_json::from_slice(&bundle).unwrap());
+    assert_eq!(
+        left.keys().collect::<Vec<_>>(),
+        ["c:ores", "minecraft:dirt"]
+    );
+}
+
 /// A level that a mod registers in code keeps its generator and type when the mod also carries
 /// files for it: worlds were saved with the code's terrain.
 #[test]

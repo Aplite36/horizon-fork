@@ -170,6 +170,20 @@ def scenarios():
             steps += [step(('entity', True), ac=1)] + [step()] * 25
         steps += [step(block_hit(TARGETS[0]), ac=1, ad=True)] + [step(block_hit(TARGETS[0]), ad=True)] * 4 + [step()] * 10
         yield case(steps, False, main, blocks=stone)
+    # What a stack itself says of its MINIMUM_ATTACK_CHARGE goes before its
+    # item's (a stack spec's third element as a component patch). Clicks come
+    # faster than most of these charge, so refused ones stand between those
+    # that attack, at the air, an entity and a block.
+    charge, spear = 'minecraft:minimum_attack_charge', 'minecraft:iron_spear'
+    for main in [[spear, 1], [spear, 1, {'!' + charge: {}}], [spear, 1, {charge: 0.25}], [spear, 1, {charge: 0.0}],
+                 ['minecraft:diamond_sword', 1, {charge: 1.0}], ['minecraft:diamond_sword', 1, {charge: 0.6}],
+                 ['minecraft:stick', 1, {charge: 0.5}], ['minecraft:stick', 1, {charge: 1.0}]]:
+        for hit in [('miss',), ('entity', True), block_hit(TARGETS[0])]:
+            steps = [step(hit)] * 25
+            for gap in (0, 1, 2, 3, 4, 5, 7, 9, 12, 15, 18, 19, 20, 24):
+                steps += [step(hit, ac=1, ad=True)] + [step(hit)] * gap
+            for creative in (False, True):
+                yield case(steps, creative, main, blocks=stone)
     # The patched stick pierces in creative too (no block breaking either).
     steps = [step(ac=1)] + [step()] * 6 + [step(block_hit(TARGETS[0]), ac=1, ad=True)] + [step(block_hit(TARGETS[0]), ad=True)] * 4 + [step()] * 10
     yield case(steps, True, ['minecraft:stick', 1, 'piercing'], blocks=stone)
@@ -244,7 +258,7 @@ def main():
              'or absorbed; every vanilla item plays the swap animation unscaled (the scripted spears included, at scale 1.0) '
              'except one scripted case with a no-swap held model; spears are scripted for the piercing guard (a plain spear, '
              'a spear with PIERCING_WEAPON removed and a stick with it patched on), with piercingAttack packet, sound and '
-             'lunge absorbed. Steps also turn the player: the real LocalPlayer.applyInput moves xBob and yBob, the hands\' '
+             'lunge absorbed, and for MINIMUM_ATTACK_CHARGE: the item\'s own, a stack\'s and none. Steps also turn the player: the real LocalPlayer.applyInput moves xBob and yBob, the hands\' '
              'lag behind the view, and rests them while the player does not control the camera.')
     harness.differential(
         'rust-first-person-parity', 'VanillaFirstPersonOracle', 'first_person_probe', make_cases, scope,

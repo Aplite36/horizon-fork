@@ -170,6 +170,26 @@ pub fn entity_data_type_with(
     stack.item.strip_suffix("_spawn_egg").map(namespaced)
 }
 
+/// `TypedEntityData.getType` of a boat or minecart item: the type its
+/// `minecraft:entity_data` names, None when it names none or was removed
+/// (`oak_boat[!entity_data]`). An item whose prototype `info` declares no entity
+/// data is the vehicle of its own id.
+pub fn vehicle_item_type(
+    stack: &crate::items::ItemStack,
+    info: Option<&crate::items::ItemInfo>,
+) -> Option<String> {
+    if stack
+        .data()
+        .is_some_and(|d| d.other("!minecraft:entity_data").is_some())
+    {
+        return None;
+    }
+    if effective_entity_data(stack, info).is_some() {
+        return entity_data_type_with(stack, info);
+    }
+    Some(stack.item.to_string())
+}
+
 /// An identifier with `minecraft:` added when it names no namespace, as
 /// `Identifier.parse` reads `"creeper"`.
 fn namespaced(id: &str) -> String {
@@ -964,6 +984,42 @@ mod tests {
             "minecraft:pig"
         ));
         assert_eq!(entity_data_type(&stick), Some("minecraft:pig".into()));
+    }
+
+    /// #28183: a boat or minecart item is the vehicle its `entity_data` names, the
+    /// one of its own id when its prototype declares none, and none once removed.
+    #[test]
+    fn a_vehicle_item_is_the_type_its_entity_data_names() {
+        let vanilla = crate::items::ItemInfo {
+            entity_data: Some(snbt("{id:\"minecraft:oak_boat\"}")),
+            ..Default::default()
+        };
+        let undeclared = crate::items::ItemInfo::default();
+        for info in [Some(&vanilla), Some(&undeclared), None] {
+            for (components, expected) in [
+                ("{}", Some("minecraft:oak_boat")),
+                (
+                    "{\"minecraft:entity_data\":{id:\"minecraft:cherry_boat\"}}",
+                    Some("minecraft:cherry_boat"),
+                ),
+                (
+                    "{\"minecraft:entity_data\":{id:\"cherry_boat\"}}",
+                    Some("minecraft:cherry_boat"),
+                ),
+                ("{\"!minecraft:entity_data\":{}}", None),
+                // No type to name: a save edited by hand.
+                ("{\"minecraft:entity_data\":{NoGravity:1b}}", None),
+            ] {
+                let mut boat = crate::items::ItemStack::new("minecraft:oak_boat", 1);
+                (boat.damage, boat.extra) =
+                    crate::item_data::decode_components(Some(&snbt(components)));
+                assert_eq!(
+                    vehicle_item_type(&boat, info).as_deref(),
+                    expected,
+                    "{components}"
+                );
+            }
+        }
     }
 
     #[test]

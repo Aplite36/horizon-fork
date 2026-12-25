@@ -92,6 +92,56 @@ fn file(game: &Game<'_>) -> std::path::PathBuf {
     game.world_root.join("data/horizon_portal_arrivals.dat")
 }
 
+/// A portal arrival joins the destination worker before its entity-pass cutoffs:
+/// the pearl flies during this tick, not one tick after it has landed.
+#[test]
+#[ignore = "daily"]
+fn an_arriving_pearl_moves_in_its_regions_first_tick() {
+    regions_tests::with_worker_region(Dim::Overworld, |region, _| {
+        light_the_exit(region);
+        // Out of the End, the shared spawn's column top is the arrival point.
+        // Leave air above the stone and keep the pearl clear of the players.
+        let stone = region
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        region.world.set(4, 79, 4, stone).unwrap();
+        let plan = Plan::end_portal(Dim::End, region.dim, BlockPos::new(4, 80, 4), 0.25, 0.25);
+        let uuid = [7, 7, 7, 28316];
+        let (tag, _) = horizon_core::nbt::parse_snbt(
+            r#"{id:"minecraft:ender_pearl",Pos:[0d,80d,0d],Motion:[0.3d,0d,0d],NoGravity:1b,UUID:[I;7,7,7,28316]}"#,
+        )
+        .unwrap();
+        region.queue_arrival(plan, tag, None, Some(PROJECTILE_DELAY), false);
+        assert!(region.arrival_pending(uuid));
+        assert!(region.creatures.projectiles.is_empty());
+
+        // The real worker tick resolves, joins and ticks the arrival. Calling
+        // land_portal_arrivals directly would bypass the ordering under test.
+        region
+            .with_residency_tick(|w| w.tick_region_phases())
+            .unwrap();
+
+        assert!(!region.arrival_pending(uuid), "the queued pearl landed");
+        let mut pearls = region.creatures.projectiles.iter().filter(|p| {
+            p.kind == horizon_client::projectiles::ProjectileKind::EnderPearl
+                && region.persist.uuids.get(&p.id) == Some(&uuid)
+        });
+        let pearl = pearls.next().expect("the arriving pearl");
+        assert!(pearls.next().is_none(), "the pearl landed only once");
+        let advance = pearl.position.x - 4.5;
+        // The destination is x=4.5. One unobstructed tick at the captured
+        // speed 0.3 advances by about 0.3 after air drag; no tick gives 0.
+        assert!(
+            (0.25..0.35).contains(&advance),
+            "the pearl must move on its arrival tick: {:?}",
+            pearl.position
+        );
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn an_arrival_a_region_waits_to_land_survives_a_crash_after_the_autosave() {

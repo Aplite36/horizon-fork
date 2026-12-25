@@ -431,7 +431,20 @@ pub fn build_with_conditions(
     let mut bundles: Vec<(&str, J)> = Vec::new();
     for name in TAG_BUNDLES {
         if base.join(name).exists() {
-            bundles.push((name, read_json(&base.join(name))?));
+            let mut doc = read_json(&base.join(name))?;
+            // The shared `c:` tags, below the mods' layers: `Known` keeps the entries naming them.
+            // Optional entries, as the item tags' defaults are.
+            for (id, entries) in horizon_core::convention_tags::defaults("block") {
+                if doc.get(id).is_none() {
+                    let values: Vec<_> = entries
+                        .iter()
+                        .map(|entry| serde_json::json!({"id": entry, "required": false}))
+                        .collect();
+                    let text = serde_json::json!({"values": values}).to_string();
+                    doc.set(id, J::Str(text));
+                }
+            }
+            bundles.push((name, doc));
         }
     }
     for (file, merge) in &tags {

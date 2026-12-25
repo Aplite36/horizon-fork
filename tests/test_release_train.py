@@ -108,8 +108,9 @@ def merged_node(number, commit):
             "labels": {"nodes": []}, "closingIssuesReferences": {"nodes": []}}
 
 
-def metadata_page(nodes):
-    return {"data": {"repository": {"pullRequests": {"nodes": nodes}}}}
+def metadata_page(nodes, more=False):
+    return {"data": {"repository": {"pullRequests": {
+        "nodes": nodes, "pageInfo": {"hasNextPage": more, "endCursor": f"after-{nodes[-1]['number']}" if nodes else "x"}}}}}
 
 
 class ReleaseTrainTests(unittest.TestCase):
@@ -119,15 +120,16 @@ class ReleaseTrainTests(unittest.TestCase):
                     mock.patch.object(train, "run", return_value="root"), \
                     mock.patch.object(train, "merged_pull_requests", return_value=[
                         (27, "imported"), (28, "collision"), (28, "own")]), \
-                    mock.patch.object(train, "gh_json", return_value=[metadata_page([]),
+                    mock.patch.object(train, "gh_json", side_effect=[metadata_page([], more=True),
                         metadata_page([merged_node(28, "own")])]) as api, \
                     mock.patch.object(train, "changed_paths", return_value=["launcher/src/main.rs"]):
                 last, prs = train.gather("launcher", "head", releases=[])
                 self.assertIsNone(last)
                 self.assertEqual([p["number"] for p in prs], [28])
-                api.assert_called_once()
+                # An imported pair is in no page, so the lookup reads to the last one.
+                self.assertEqual(api.call_count, 2)
                 args = api.call_args.args
-                self.assertEqual(args[:4], ("api", "graphql", "--paginate", "--slurp"))
+                self.assertEqual(args[:2], ("api", "graphql"))
                 self.assertIn(f"owner={repository.split('/')[0]}", args)
                 self.assertIn("name=horizon", args)
                 release, _ = train.decision("launcher", prs, NOW)
@@ -139,7 +141,7 @@ class ReleaseTrainTests(unittest.TestCase):
     def test_first_fork_release_with_only_imported_history(self):
         with mock.patch.object(train, "run", return_value="root"), \
                 mock.patch.object(train, "merged_pull_requests", return_value=[(27, "imported")]), \
-                mock.patch.object(train, "gh_json", return_value=[metadata_page([])]):
+                mock.patch.object(train, "gh_json", return_value=metadata_page([])):
             last, prs = train.gather("launcher", "head", releases=[])
             self.assertIsNone(last)
             self.assertEqual(prs, [])
@@ -157,7 +159,7 @@ class ReleaseTrainTests(unittest.TestCase):
         broken = merged_node(28, "own")
         broken["mergedAt"] = "invalid date"
         with mock.patch.object(train, "merged_pull_requests", return_value=[(28, "own")]), \
-                mock.patch.object(train, "gh_json", return_value=[metadata_page([broken])]):
+                mock.patch.object(train, "gh_json", return_value=metadata_page([broken])):
             with self.assertRaises(ValueError):
                 train.merged_between("launcher", "base", "head")
 
@@ -166,12 +168,14 @@ class ReleaseTrainTests(unittest.TestCase):
         nodes[0]["author"] = None
         nodes[0]["labels"]["nodes"] = [{"name": "bug"}]
         nodes[0]["closingIssuesReferences"]["nodes"] = [{"number": 9}, {"number": 3}]
-        pages = [metadata_page(nodes[i:i + 100]) for i in range(0, 300, 100)]
+        # Newest first, as the query orders them; the 300 wanted ones are on the first three of four pages.
+        older = [merged_node(n, f"old-{n}") for n in range(1001, 1101)]
+        pages = [metadata_page(nodes[i:i + 100], more=True) for i in range(0, 300, 100)] + [metadata_page(older)]
         # Support the old N+1 implementation too: it returns the same records but must
         # fail the request-count assertion, rather than failing on a changed fixture shape.
         def response(*args):
             if args[1] == "graphql":
-                return pages
+                return pages.pop(0)
             if args[0] == "api":
                 return [[{"number": n["number"], "merge_commit_sha": n["mergeCommit"]["oid"],
                           "merged_at": n["mergedAt"]} for n in nodes]]
@@ -191,8 +195,10 @@ class ReleaseTrainTests(unittest.TestCase):
         self.assertEqual(prs[0]["author"], "")
         self.assertEqual(prs[-1]["number"], 300)
         self.assertEqual(prs[-1]["merged_at"], NOW - dt.timedelta(hours=9))
-        api.assert_called_once()
-        self.assertEqual(api.call_args.args[:4], ("api", "graphql", "--paginate", "--slurp"))
+        # One request a page, and none past the last wanted pull request.
+        self.assertEqual(api.call_count, 3)
+        self.assertEqual(len(pages), 1)
+        self.assertIn("endCursor=after-200", api.call_args.args)
 
     def test_the_launcher_paths_are_every_crate_the_launcher_builds_in(self):
         listed = {path for path in train.LAUNCHER_PATHS if path.startswith("crates/")}

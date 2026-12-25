@@ -953,6 +953,30 @@ impl ItemStack {
         self.own_max_stack_size()
             .unwrap_or_else(|| items.get(&self.item).map_or(64, |i| i.max_stack))
     }
+    /// How using the stack slows its player: the share of its speed it keeps
+    /// (`LocalPlayer.itemUseSpeedMultiplier`), and whether it can't start to sprint
+    /// (`isSlowDueToUsingItem`). The stack's own `use_effects` go before its `item`'s.
+    pub fn use_slowdown(&self, item: Option<&crate::items::ItemInfo>) -> (f32, bool) {
+        let own = |id| self.data().and_then(|data| data.other(id));
+        match (own("minecraft:use_effects"), item) {
+            // Not held to the range of the saved form: the network's takes any number.
+            (Some(effects), _) => {
+                let speed = effects.get("speed_multiplier");
+                let sprints = effects.get("can_sprint").and_then(component_bool);
+                (
+                    speed
+                        .and_then(crate::properties::component_float)
+                        .unwrap_or(0.2),
+                    !sprints.unwrap_or(false),
+                )
+            }
+            (None, Some(item)) if own("!minecraft:use_effects").is_none() => {
+                (item.use_speed, !item.can_sprint)
+            }
+            // `UseEffects.DEFAULT`
+            _ => (0.2, true),
+        }
+    }
     /// The patch the server sent for this stack, while the stack is still what
     /// it decoded to (its count aside); None once anything else changed.
     pub fn wire_patch(&self) -> Option<Arc<[u8]>> {
@@ -3761,6 +3785,34 @@ mod tests {
             panic!("expected a component patch");
         };
         patch
+    }
+
+    #[test]
+    fn a_stacks_own_use_effects_decide_how_it_slows() {
+        // An item that slows to a half and lets its player sprint.
+        let item = crate::items::ItemInfo {
+            use_speed: 0.5,
+            can_sprint: true,
+            ..Default::default()
+        };
+        for (components, slows) in [
+            ("{}", (0.5, false)),
+            (r#"{"minecraft:use_effects":{}}"#, (0.2, true)),
+            // More than a save takes: only a server can say so.
+            (
+                r#"{"minecraft:use_effects":{can_sprint:1b,speed_multiplier:2.0f}}"#,
+                (2.0, false),
+            ),
+            (r#"{"!minecraft:use_effects":{}}"#, (0.2, true)),
+        ] {
+            let mut stack = ItemStack::new("minecraft:stick", 1);
+            for (id, value) in patch(components) {
+                stack
+                    .data_mut()
+                    .set_other(&id.to_string_lossy(), Some(value));
+            }
+            assert_eq!(stack.use_slowdown(Some(&item)), slows, "{components}");
+        }
     }
 
     #[test]

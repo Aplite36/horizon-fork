@@ -3,11 +3,12 @@ use super::{
     details::{self, Dependency, DependencyKind},
     FileRef, Kind, Project, Query, SearchPage, Source, SourceId, Version, GAME,
 };
+pub(super) use horizon_modrinth::encode;
 use serde_json::Value;
 use std::collections::HashMap;
 
-const API: &str = "https://api.modrinth.com/v2";
-pub(super) const SITE: &str = "https://modrinth.com";
+const API: &str = horizon_addresses::MODRINTH_API;
+pub(super) const SITE: &str = horizon_addresses::MODRINTH_SITE;
 
 pub struct Modrinth;
 
@@ -79,31 +80,18 @@ pub(super) fn facets(query: &Query) -> String {
 }
 
 pub(super) fn search_url(query: &Query) -> String {
-    let mut url = format!(
-        "{API}/search?facets={}&index={}&offset={}&limit={}",
-        encode(&facets(query)),
+    horizon_modrinth::search_url(
+        API,
+        &facets(query),
         query.filters.sort(&query.text).modrinth(),
         query.offset,
-        query.limit.clamp(1, 100),
-    );
-    if !query.text.is_empty() {
-        url.push_str("&query=");
-        url.push_str(&encode(&query.text));
-    }
-    url
+        query.limit,
+        &query.text,
+    )
 }
 
 fn strings(v: &Value) -> Vec<String> {
-    let arr = v.as_array();
-    // Sized to the source array: `collect` from a filter_map grows by doubling and
-    // retains the overshoot for the result's whole life in a browse list.
-    let mut out = Vec::with_capacity(arr.map_or(0, Vec::len));
-    for s in arr.into_iter().flatten() {
-        if let Some(s) = s.as_str() {
-            out.push(s.to_owned());
-        }
-    }
-    out
+    horizon_modrinth::strings(v)
 }
 
 /// The game versions a `Project` must retain. Nothing displays the full list: its only
@@ -176,28 +164,22 @@ fn project_loaders<'a>(lists: impl IntoIterator<Item = &'a Value>) -> Vec<String
     kept
 }
 
-fn text(v: &Value) -> String {
-    v.as_str().unwrap_or_default().to_owned()
-}
-
 /// A search hit. Its `categories` hold the loaders too; `versions` its Minecraft versions.
 pub(super) fn parse_hit(hit: &Value) -> Option<Project> {
-    let kind = kind_of(hit["project_type"].as_str()?)?;
-    let slug = text(&hit["slug"]);
+    let parsed = horizon_modrinth::parse_search_hit(hit)?;
+    let kind = kind_of(parsed.project_type.as_deref()?)?;
+    let page = horizon_modrinth::project_page_url(SITE, project_type(kind), &parsed.slug);
     Some(Project {
         source: SourceId::Modrinth,
-        id: hit["project_id"].as_str()?.to_owned(),
-        page: format!("{SITE}/{}/{slug}", project_type(kind)),
-        slug,
-        title: text(&hit["title"]),
-        summary: text(&hit["description"]),
-        author: text(&hit["author"]),
-        downloads: hit["downloads"].as_u64().unwrap_or(0),
-        icon: hit["icon_url"]
-            .as_str()
-            .filter(|u| !u.is_empty())
-            .map(str::to_owned),
-        license: text(&hit["license"]),
+        id: parsed.id,
+        page,
+        slug: parsed.slug,
+        title: parsed.title.unwrap_or_default(),
+        summary: parsed.description,
+        author: parsed.author,
+        downloads: parsed.downloads,
+        icon: parsed.icon_url,
+        license: parsed.license,
         kind,
         game_versions: project_game_versions(&hit["versions"]),
         loaders: project_loaders([&hit["categories"]]),
@@ -208,8 +190,8 @@ pub(super) fn parse_hit(hit: &Value) -> Option<Project> {
 
 /// `GET /project/{id}`: the fields differ from a search hit's.
 pub(super) fn parse_project(p: &Value) -> Option<Project> {
-    let kind = kind_of(p["project_type"].as_str()?)?;
-    let slug = text(&p["slug"]);
+    let parsed = horizon_modrinth::parse_project(p)?;
+    let kind = kind_of(parsed.project_type.as_deref()?)?;
     let mut loaders = project_loaders([&p["loaders"]]);
     if kind == Kind::ResourcePack {
         loaders.extend(project_loaders([
@@ -217,20 +199,18 @@ pub(super) fn parse_project(p: &Value) -> Option<Project> {
             &p["additional_categories"],
         ]));
     }
+    let page = horizon_modrinth::project_page_url(SITE, project_type(kind), &parsed.slug);
     Some(Project {
         source: SourceId::Modrinth,
-        id: p["id"].as_str()?.to_owned(),
-        page: format!("{SITE}/{}/{slug}", project_type(kind)),
-        slug,
-        title: text(&p["title"]),
-        summary: text(&p["description"]),
+        id: parsed.id,
+        page,
+        slug: parsed.slug,
+        title: parsed.title.unwrap_or_default(),
+        summary: parsed.description,
         author: String::new(),
-        downloads: p["downloads"].as_u64().unwrap_or(0),
-        icon: p["icon_url"]
-            .as_str()
-            .filter(|u| !u.is_empty())
-            .map(str::to_owned),
-        license: text(&p["license"]["id"]),
+        downloads: parsed.downloads,
+        icon: parsed.icon_url,
+        license: parsed.license_id,
         kind,
         game_versions: project_game_versions(&p["game_versions"]),
         loaders,
@@ -272,52 +252,54 @@ pub(super) fn parse_dependencies(list: &Value) -> Vec<Dependency> {
 }
 
 pub(super) fn parse_version(v: &Value) -> Option<Version> {
-    let files_arr = v["files"].as_array()?;
-    let mut files = Vec::with_capacity(files_arr.len());
-    files.extend(files_arr.iter().filter_map(|f| {
-        Some(FileRef {
-            url: f["url"].as_str()?.to_owned(),
-            name: f["filename"].as_str()?.to_owned(),
-            size: f["size"].as_u64().unwrap_or(0),
-            sha512: f["hashes"]["sha512"].as_str().map(str::to_ascii_lowercase),
+    let parsed = horizon_modrinth::parse_version(v)?;
+    let files = parsed
+        .files
+        .into_iter()
+        .map(|f| FileRef {
+            url: f.url,
+            name: f.filename,
+            size: f.size,
+            sha512: f.sha512,
             sha256: None,
-            sha1: f["hashes"]["sha1"].as_str().map(str::to_ascii_lowercase),
-            primary: f["primary"].as_bool().unwrap_or(false),
+            sha1: f.sha1,
+            primary: f.primary,
         })
-    }));
+        .collect();
     let structured_deps = parse_dependencies(&v["dependencies"]);
-    let dependencies = v["dependencies"].as_array().into_iter().flatten();
-    let required = dependencies
-        .clone()
-        .filter(|d| d["dependency_type"] == "required");
-    let blocked = required.clone().find_map(|d| {
+    let required_deps: Vec<_> = parsed
+        .dependencies
+        .iter()
+        .filter(|d| d.dependency_type == "required")
+        .collect();
+    let blocked = required_deps.iter().find_map(|d| {
         use crate::i18n::tr;
-        if !d["version_id"].is_null() && d["version_id"].as_str().is_none() {
+        if d.version_id_invalid {
             return Some(tr("This version has a required dependency Modrinth describes badly. It cannot be installed.").into());
         }
-        d["project_id"].as_str().is_none().then(|| {
+        d.project_id.is_none().then(|| {
             tr("This version has a required dependency without a project ID. It cannot be installed.").into()
         })
     });
-    let pinned = required
-        .clone()
-        .filter_map(|d| {
-            let version = d["version_id"].as_str()?;
-            Some((d["project_id"].as_str()?.to_owned(), version.to_owned()))
-        })
+    let pinned = required_deps
+        .iter()
+        .filter_map(|d| Some((d.project_id.clone()?, d.version_id.clone()?)))
         .collect();
-    let required = required
-        .filter(|d| d["version_id"].is_null())
-        .filter_map(|d| d["project_id"].as_str().map(str::to_owned))
+    let required = required_deps
+        .iter()
+        .filter(|d| d.version_id.is_none() && !d.version_id_invalid)
+        .filter_map(|d| d.project_id.clone())
         .collect();
-    let optional = dependencies
-        .filter(|d| d["dependency_type"] == "optional")
+    let optional = parsed
+        .dependencies
+        .into_iter()
+        .filter(|d| d.dependency_type == "optional")
         .filter_map(|d| {
-            if let Some(id) = d["project_id"].as_str() {
-                Some(OptionalDependency::Project(id.to_owned()))
-            } else if let Some(id) = d["version_id"].as_str() {
-                Some(OptionalDependency::Version(id.to_owned()))
-            } else if d["file_name"].as_str().is_some_and(|name| {
+            if let Some(id) = d.project_id {
+                Some(OptionalDependency::Project(id))
+            } else if let Some(id) = d.version_id {
+                Some(OptionalDependency::Version(id))
+            } else if d.file_name.as_deref().is_some_and(|name| {
                 name.rsplit_once('.')
                     .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("jar"))
             }) {
@@ -328,11 +310,11 @@ pub(super) fn parse_version(v: &Value) -> Option<Version> {
         })
         .collect();
     Some(Version {
-        id: v["id"].as_str()?.to_owned(),
-        number: text(&v["version_number"]),
-        published: text(&v["date_published"]),
-        game_versions: strings(&v["game_versions"]),
-        loaders: strings(&v["loaders"]),
+        id: parsed.id,
+        number: parsed.number,
+        published: parsed.published,
+        game_versions: parsed.game_versions,
+        loaders: parsed.loaders,
         files,
         required,
         optional,
@@ -344,7 +326,7 @@ pub(super) fn parse_version(v: &Value) -> Option<Version> {
 
 /// The files of one version (`GET /version/{id}`), with their downloads and checksums.
 pub fn version_files(version: &str) -> Result<Vec<FileRef>, String> {
-    let v = get(&format!("{API}/version/{}", encode(version)))?;
+    let v = get(&horizon_modrinth::version_url(API, version))?;
     parse_version(&v)
         .map(|v| v.files)
         .ok_or_else(|| format!("Modrinth: no version {version}."))
@@ -364,7 +346,7 @@ impl OptionalDependency {
             Self::JavaFile => return Ok(true),
             Self::Project(id) => id,
             Self::Version(id) => {
-                metadata = get(&format!("{API}/version/{}", encode(id)))?;
+                metadata = get(&horizon_modrinth::version_url(API, id))?;
                 metadata["project_id"].as_str().ok_or_else(|| {
                     crate::i18n::tr(
                         "Modrinth did not identify the project for an optional dependency.",
@@ -389,24 +371,14 @@ fn project_titles(ids: &[String]) -> HashMap<String, String> {
         return HashMap::new();
     }
     let ids = &ids[..ids.len().min(100)];
-    let Ok(list) = serde_json::to_string(ids) else {
+    let Some(url) = horizon_modrinth::projects_url(API, ids) else {
         return HashMap::new();
     };
-    let Ok(v) = get(&format!("{API}/projects?ids={}", encode(&list))) else {
+    let Ok(v) = get(&url) else {
         return HashMap::new();
     };
-    v.as_array()
+    horizon_modrinth::parse_project_titles(&v)
         .into_iter()
-        .flatten()
-        .filter_map(|p| {
-            let id = text(&p["id"]);
-            let title = p["title"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .or_else(|| p["slug"].as_str().filter(|s| !s.is_empty()))?
-                .to_owned();
-            (!id.is_empty()).then_some((id, title))
-        })
         .collect()
 }
 
@@ -415,8 +387,9 @@ fn project_titles(ids: &[String]) -> HashMap<String, String> {
 /// that have one.
 pub fn icons(ids: &[String]) -> (Vec<(String, String)>, usize, Option<String>) {
     icons_with(ids, &|chunk| {
-        let list = serde_json::to_string(chunk).map_err(|e| e.to_string())?;
-        get(&format!("{API}/projects?ids={}", encode(&list)))
+        let url = horizon_modrinth::projects_url(API, chunk)
+            .ok_or_else(|| "Modrinth projects URL failed".to_owned())?;
+        get(&url)
     })
 }
 
@@ -433,13 +406,7 @@ fn icons_with(
     for chunk in ids.chunks(100) {
         match fetch(chunk) {
             Ok(v) => {
-                out.extend(
-                    v.as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|p| Some((text(&p["id"]), p["icon_url"].as_str()?.to_owned())))
-                        .filter(|(id, url)| !id.is_empty() && !url.is_empty()),
-                );
+                out.extend(horizon_modrinth::parse_project_icons(&v));
                 completed += chunk.len();
             }
             Err(e) => return (out, completed, Some(e)),
@@ -449,12 +416,9 @@ fn icons_with(
 }
 
 fn parse_search_page(found: &Value, query: &Query) -> Result<SearchPage, String> {
-    let hits = found["hits"]
-        .as_array()
-        .ok_or_else(|| crate::i18n::tr("The search didn't go through.").to_string())?;
-    let total = found["total_hits"]
-        .as_u64()
-        .and_then(|n| usize::try_from(n).ok());
+    let (hits, total) = horizon_modrinth::parse_search_hits(found)
+        .map_err(|_| crate::i18n::tr("The search didn't go through.").to_string())?;
+    let total = total.and_then(|n| usize::try_from(n).ok());
     let offset = query.offset + hits.len();
     let more = hits.len() == query.limit.clamp(1, 100) && total.is_none_or(|total| offset < total);
     // Sized to the page: a `Project` is hundreds of bytes, so collect's doubling
@@ -536,11 +500,11 @@ impl Source for Modrinth {
             if query.offset > 0 {
                 return Ok(named_page(None, query));
             }
-            let found = read_found(ask(&format!("{API}/project/{}", encode(name))))?;
+            let found = read_found(ask(&horizon_modrinth::project_url(API, name)))?;
             let mut page = named_page(found.as_ref(), query);
             // A project names no author, as a search hit does; without the answer it shows none.
             for p in &mut page.projects {
-                let members = get(&format!("{API}/project/{}/members", encode(&p.id)));
+                let members = get(&horizon_modrinth::members_url(API, &p.id));
                 p.author = details::modrinth_details(&Value::Null, &members.unwrap_or_default())
                     .authors
                     .into_iter()
@@ -554,19 +518,19 @@ impl Source for Modrinth {
     }
 
     fn project(&self, id: &str) -> Result<Project, String> {
-        let p = get(&format!("{API}/project/{}", encode(id)))?;
+        let p = get(&horizon_modrinth::project_url(API, id))?;
         parse_project(&p).ok_or_else(|| format!("Modrinth: {id} is not a pack Horizon loads."))
     }
 
     fn versions(&self, project: &Project) -> Result<Vec<Version>, String> {
-        let found = get(&format!("{API}/project/{}/version", encode(&project.id)))?;
+        let found = get(&horizon_modrinth::versions_url(API, &project.id))?;
         let mut all: Vec<Version> = Vec::with_capacity(found.as_array().map_or(0, Vec::len));
         all.extend(
             found
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|v| v["status"].as_str().is_none_or(|s| s == "listed"))
+                .filter(|v| horizon_modrinth::is_listed_version(v))
                 .filter_map(parse_version),
         );
         if project.kind == Kind::Shader {
@@ -591,9 +555,8 @@ impl Source for Modrinth {
     }
 
     fn details(&self, project: &Project) -> Result<details::Details, String> {
-        let id = encode(&project.id);
-        let p = get(&format!("{API}/project/{id}"))?;
-        let members = get(&format!("{API}/project/{id}/members")).unwrap_or_default();
+        let p = get(&horizon_modrinth::project_url(API, &project.id))?;
+        let members = get(&horizon_modrinth::members_url(API, &project.id)).unwrap_or_default();
         let mut out = details::modrinth_details(&p, &members);
         if let Ok(versions) = self.versions(project) {
             let picked = super::pick(project.kind, &versions, true).or_else(|| versions.first());
@@ -617,9 +580,9 @@ impl Source for Modrinth {
         let mut cached = TAGS.lock().unwrap_or_else(|e| e.into_inner());
         if cached.is_none() {
             *cached = Some((
-                get(&format!("{API}/tag/category"))?,
-                get(&format!("{API}/tag/loader"))?,
-                get(&format!("{API}/tag/game_version"))?,
+                get(&horizon_modrinth::tag_category_url(API))?,
+                get(&horizon_modrinth::tag_loader_url(API))?,
+                get(&horizon_modrinth::tag_game_version_url(API))?,
             ));
         }
         let (c, l, v) = cached.as_ref().expect("filled above");
@@ -670,27 +633,6 @@ fn read_found(answer: Answer) -> Result<Option<Value>, String> {
         Err(e) if matches!(*e, ureq::Error::Status(404, _)) => Ok(None),
         answer => read(answer).map(Some),
     }
-}
-
-/// Percent-encoding for a query value or a path segment.
-pub(super) fn encode(s: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    const fn plain(b: u8) -> bool {
-        matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~')
-    }
-    let cap: usize = s.bytes().map(|b| if plain(b) { 1 } else { 3 }).sum();
-    // One exact-sized buffer instead of a one-char `String` (or a `format!`) per byte.
-    let mut out = String::with_capacity(cap);
-    for b in s.bytes() {
-        if plain(b) {
-            out.push(b as char);
-        } else {
-            out.push('%');
-            out.push(HEX[(b >> 4) as usize] as char);
-            out.push(HEX[(b & 0xf) as usize] as char);
-        }
-    }
-    out
 }
 
 #[cfg(test)]

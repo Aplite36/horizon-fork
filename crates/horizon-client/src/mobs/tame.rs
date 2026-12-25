@@ -600,10 +600,15 @@ impl Goal for FollowOwner {
         }
     }
 }
+/// `LivingEntity.canBeSeenAsEnemy` of a mob: alive and not
+/// `Entity.isInvulnerable`, nor playing dead (`Axolotl.canBeSeenAsEnemy`).
+fn can_be_seen_as_enemy(s: &super::Seen) -> bool {
+    s.alive && !s.invulnerable && !s.playing_dead
+}
 /// Whether an owner-defence goal's player or mob target is still there to
 /// attack: a player victim by the UUID the record named (the generic
 /// `Who::Player` target alone would read the selected player instead), a
-/// mob victim as before.
+/// mob victim while it can be seen as an enemy (`LivingEntity.canAttack`).
 fn owner_target_alive(m: &Mob, w: &MobWorld, record: Option<(HurtWho, i64)>) -> bool {
     match record {
         // `TargetGoal.canContinueToUse`: the target must still be attackable
@@ -622,11 +627,10 @@ fn owner_target_alive(m: &Mob, w: &MobWorld, record: Option<(HurtWho, i64)>) -> 
                     })
                 })
         }
-        _ => {
-            m.ai.target
-                .and_then(|t| w.target_info(t))
-                .is_some_and(|t| t.alive)
-        }
+        _ => m.ai.target.is_some_and(|who| match who {
+            Who::Mob(id) if w.seen(id).is_some_and(|s| !can_be_seen_as_enemy(s)) => false,
+            _ => w.target_info(who).is_some_and(|t| t.alive),
+        }),
     }
 }
 /// `OwnerHurtByTargetGoal`: attack what hurt the owner.
@@ -801,8 +805,9 @@ fn wants_to_attack_mob(m: &Mob, w: &MobWorld, id: u32) -> bool {
     let Some(s) = w.seen(id) else {
         return false;
     };
-    // `TargetingConditions.test` starts with `canBeSeenByAnyone`.
-    if !s.alive {
+    // The goals ask `TargetingConditions.DEFAULT` first, a combat test:
+    // `LivingEntity.canAttack` refuses what cannot be seen as an enemy.
+    if !can_be_seen_as_enemy(s) {
         return false;
     }
     match s.species {
@@ -2914,6 +2919,99 @@ mod tests {
             vec![true, false],
             "an alive attacker is avenged; a dead one is not"
         );
+    }
+    /// `LivingEntity.canBeSeenAsEnemy` and `Axolotl`'s own.
+    #[test]
+    fn a_dead_invulnerable_or_playing_dead_mob_is_not_seen_as_an_enemy() {
+        let cow = Mob::new(2, kind(), Vec3::ZERO, 0.0).seen(None, &crate::items::Items::empty());
+        let enemy = |alive, invulnerable, playing_dead| {
+            can_be_seen_as_enemy(&crate::mobs::Seen {
+                alive,
+                invulnerable,
+                playing_dead,
+                ..cow.clone()
+            })
+        };
+        assert!(enemy(true, false, false));
+        assert!(!enemy(false, false, false), "dead");
+        assert!(!enemy(true, true, false), "invulnerable");
+        assert!(!enemy(true, false, true), "playing dead");
+    }
+    /// `OwnerHurtByTargetGoal` and `OwnerHurtTargetGoal` never take an
+    /// invulnerable mob or an axolotl playing dead, and
+    /// `TargetGoal.canContinueToUse` drops a target that becomes either: all
+    /// three end in `LivingEntity.canAttack`.
+    #[test]
+    #[ignore = "daily"]
+    fn a_pet_leaves_an_invulnerable_or_playing_dead_mob_alone() {
+        use crate::health::TestLevel;
+        use crate::mobs::goals::Cx;
+        use crate::mobs::world::{test_player, with_test_world};
+        let mut outcomes = Vec::new();
+        if !with_test_world(&[], |w, _| {
+            for case in 0..4 {
+                let (hurt_by, axolotl) = (case < 2, case % 2 == 1);
+                // Whether the cow is invulnerable, or the axolotl playing dead, at each of the
+                // wolf's two goal ticks.
+                for spared in [[false, false], [false, true], [true, true]] {
+                    let mut owner = test_player(Vec3::new(1.5, 64.0, 0.5));
+                    let record = Some((HurtWho::Mob(2), 5));
+                    let mut wolf_kind = (*kind()).clone();
+                    wolf_kind.species = Species::Wolf;
+                    let mut wolf = Mob::new(1, Arc::new(wolf_kind), Vec3::new(0.5, 64.0, 0.5), 0.0);
+                    wolf.extra.tame = true;
+                    wolf.extra.owner = Some(owner.uuid);
+                    if hurt_by {
+                        owner.hurt_by = record;
+                        let goal = OwnerHurtBy {
+                            timestamp: 0,
+                            record: None,
+                        };
+                        wolf.ai.targets.add(1, goal);
+                    } else {
+                        owner.last_hurt = record;
+                        let goal = OwnerHurt {
+                            timestamp: 0,
+                            record: None,
+                        };
+                        wolf.ai.targets.add(1, goal);
+                    }
+                    let mut prey_kind = (*kind()).clone();
+                    if axolotl {
+                        prey_kind.species = Species::Axolotl;
+                    }
+                    let mut prey = Mob::new(2, Arc::new(prey_kind), Vec3::new(2.5, 64.0, 0.5), 0.0);
+                    let mut goals = std::mem::take(&mut wolf.ai.targets);
+                    outcomes.push(spared.map(|flag| {
+                        if axolotl {
+                            prey.extra.axolotl.playing_dead = flag;
+                        } else {
+                            prey.invulnerable_flag = flag;
+                        }
+                        let seen = [prey.seen(None, &crate::items::Items::empty())];
+                        let world = crate::mobs::MobWorld {
+                            others: &seen,
+                            player: Some(owner.clone()),
+                            ..w.clone()
+                        };
+                        let mut lr = TestLevel::new(0);
+                        let mut events = Vec::new();
+                        let mut cx = Cx {
+                            w: &world,
+                            level: &mut lr.level(),
+                            events: &mut events,
+                        };
+                        goals.tick(&mut wolf, &mut cx);
+                        wolf.ai.target
+                    }));
+                }
+            }
+        }) {
+            return;
+        }
+        let prey = Some(Who::Mob(2));
+        let expected = [[prey, prey], [prey, None], [None, None]];
+        assert_eq!(outcomes, [expected; 4].concat());
     }
     /// `Wolf.wantsToAttack` refuses a tamed `AbstractHorse` of every kind
     /// (undead horses, camels and trader llamas included) and any other

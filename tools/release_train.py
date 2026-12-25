@@ -94,6 +94,7 @@ LAUNCHER_PATHS = [
     "crates/horizon-mod-source/",
     "crates/horizon-mod-surface/",
     "crates/horizon-mod-vocab/",
+    "crates/horizon-modrinth/",
     "crates/horizon-perf-format/",
     "crates/horizon-platform/",
     "crates/horizon-port-pack/",
@@ -300,13 +301,17 @@ def changed_paths(commit):
     return [os.fsdecode(path) for path in raw.split(b"\0") if path]
 
 
-def merged_pull_request_metadata():
-    """Repository-owned merge identities and note fields, without one network call per PR."""
+def merged_pull_request_metadata(wanted):
+    """Repository-owned merge identities and note fields of at least the `wanted` (number, merge commit) pairs this
+    repository has, without one network call per PR. Newest pull requests first, and no further than the last wanted
+    one: a release's are recent, and reading all 14,852 took 113 s of every decision (2026-12-24). A pair another
+    repository's history brought is found nowhere, so it reads them all. By creation: a pull request updated between
+    two pages can't move past the reader."""
     owner, name = REPO.split("/")
     query = """
     query($owner: String!, $name: String!, $endCursor: String) {
       repository(owner: $owner, name: $name) {
-        pullRequests(first: 100, states: MERGED, after: $endCursor) {
+        pullRequests(first: 100, states: MERGED, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC}) {
           nodes {
             number title url mergedAt mergeCommit { oid } author { login }
             labels(first: 100) { nodes { name } }
@@ -317,11 +322,12 @@ def merged_pull_request_metadata():
       }
     }
     """
-    pages = gh_json("api", "graphql", "--paginate", "--slurp",
-                    "-F", f"owner={owner}", "-F", f"name={name}", "-f", f"query={query}")
-    owned = {}
-    for page in pages:
-        for data in page["data"]["repository"]["pullRequests"]["nodes"]:
+    owned, cursor = {}, None
+    while True:
+        after = ("-f", f"endCursor={cursor}") if cursor else ()
+        page = gh_json("api", "graphql", "-F", f"owner={owner}", "-F", f"name={name}", *after, "-f", f"query={query}")
+        found = page["data"]["repository"]["pullRequests"]
+        for data in found["nodes"]:
             # A historical merge commit can have been removed by a force-push. It cannot
             # match a reachable candidate; GraphQL explicitly permits a null commit.
             if data["mergeCommit"] is None:
@@ -335,6 +341,9 @@ def merged_pull_request_metadata():
                 "author": (data["author"] or {}).get("login", ""),
                 "merged_at": dt.datetime.fromisoformat(data["mergedAt"].replace("Z", "+00:00")),
             }
+        if owned.keys() >= wanted or not found["pageInfo"]["hasNextPage"]:
+            break
+        cursor = found["pageInfo"]["endCursor"]
     return owned
 
 
@@ -605,8 +614,8 @@ def merged_between(kind, base, head):
     if not candidates:
         return []
     # Merge subjects survive imports and PR numbers are repository-local. Fetch this
-    # repository's merge identities AND note fields in one fully paginated query.
-    owned = merged_pull_request_metadata()
+    # repository's merge identities AND note fields in one paginated query.
+    owned = merged_pull_request_metadata(set(candidates))
     prs = []
     for number, commit in candidates:
         if (number, commit) not in owned:

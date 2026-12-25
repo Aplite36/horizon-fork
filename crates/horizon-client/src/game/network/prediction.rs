@@ -449,7 +449,7 @@ impl Game<'_> {
         (&*stack.item == "minecraft:trident").then_some(stack)
     }
 
-    /// The item guest `conn` uses, as its client moves with it: the item's `use_effects` speed
+    /// The stack guest `conn` uses, as its client moves with it: its `use_effects` speed
     /// (ItemUseModifier, 0.2 for most), and whether it may not sprint. The server's copy of a guest
     /// doesn't follow it (Game.sync_player_body is the window's player's), so the replay walked a
     /// guest eating at full speed: 0.173 blocks a tick off, the live log's most common flag. A
@@ -463,19 +463,17 @@ impl Game<'_> {
             .get(&conn)
             .and_then(|play| play.using())
             .and_then(|(slot, _)| {
-                let stack = if slot == super::shield::OFFHAND_SLOT {
+                if slot == super::shield::OFFHAND_SLOT {
                     g.offhand.as_ref()
                 } else {
                     g.inventory.get(slot)?.as_ref()
-                }?;
-                self.res.items().get(&stack.item)
+                }
             });
-        let item = server.or_else(|| {
-            g.riptide_charge
-                .filter(|c| c.wet && Self::charged_trident(g, c).is_some())?;
-            self.res.items().get("minecraft:trident")
+        let stack = server.or_else(|| {
+            let charge = g.riptide_charge.as_ref().filter(|c| c.wet)?;
+            Self::charged_trident(g, charge)
         })?;
-        Some((item.use_speed, !item.can_sprint))
+        Some(stack.use_slowdown(self.res.items().get(&stack.item)))
     }
 
     /// What the server made of guest `conn`'s use packet `sequence`, once it handled it: the

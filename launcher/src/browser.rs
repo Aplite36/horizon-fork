@@ -93,11 +93,7 @@ impl SourceId {
     /// alone names nothing.
     pub fn named(self, text: &str) -> Option<&str> {
         match self {
-            SourceId::Modrinth => text
-                .trim()
-                .strip_prefix('#')
-                .map(str::trim)
-                .filter(|name| !name.is_empty()),
+            SourceId::Modrinth => horizon_modrinth::parse_named(text),
             SourceId::CurseForge | SourceId::Horizon => None,
         }
     }
@@ -187,7 +183,9 @@ impl Project {
     pub fn as_datapack(self) -> Project {
         Project {
             page: match self.source {
-                SourceId::Modrinth => format!("https://modrinth.com/datapack/{}", self.slug),
+                SourceId::Modrinth => {
+                    horizon_modrinth::project_page_url(modrinth::SITE, "datapack", &self.slug)
+                }
                 _ => self.page,
             },
             kind: Kind::DataPack,

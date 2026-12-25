@@ -1503,6 +1503,41 @@ fn a_remote_mount_screen_with_nine_columns_keeps_every_chest_slot() {
     });
 }
 
+/// `handleSetSpawn` keeps the spawn's dimension, so a compass points at a spawn
+/// outside the Overworld.
+#[test]
+#[ignore = "daily"]
+fn a_servers_spawn_keeps_its_dimension_for_the_compass() {
+    use super::super::native_entity_refs::tests::with_game;
+    use horizon_protocol::packets::play::{
+        Clientbound as C, GlobalPos, SetDefaultSpawnPosition,
+    };
+    with_game(|game| {
+        let (_reader, _writer) = connect_menu_test(game);
+        spawn_menu_test(game);
+        // The Nether's spawn lies outside the border of the level the player is in.
+        game.border.set_size(100.0);
+        for (dimension, pos) in [
+            ("minecraft:the_nether", [500, 70, -900]),
+            ("minecraft:overworld", [5, 70, -9]),
+        ] {
+            // The level state is kept for a frame.
+            game.frames += 1;
+            game.handle_packet(C::SetDefaultSpawnPosition(SetDefaultSpawnPosition {
+                pos: GlobalPos {
+                    dimension: dimension.into(),
+                    pos,
+                },
+                yaw: 0.0,
+                pitch: 0.0,
+            }))
+            .unwrap();
+            let target = game.with_item_level(|level| level.respawn.clone()).unwrap();
+            assert_eq!((&*target.dimension, target.pos), (dimension, pos));
+        }
+    });
+}
+
 /// A remote mount packet with zero or negative columns opens a mount menu
 /// with no chest (vanilla adds chest slots only for a positive count), and
 /// an absurd count is held in bounds: none of them divides by zero, indexes

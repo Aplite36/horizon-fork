@@ -5497,7 +5497,7 @@ pub use play_log::{prepare_command, starting, RuntimeGuard};
 
 /// Spawn a terminal-attached game through the same lifetime protocol as GUI launches.
 pub fn spawn_attached(cmd: &mut Command) -> std::io::Result<std::process::Child> {
-    crate::run_leases::spawn(cmd, false)
+    crate::run_leases::spawn(cmd, false, None)
 }
 
 mod game_start;

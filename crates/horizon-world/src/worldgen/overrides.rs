@@ -35,8 +35,15 @@ pub const MULTI_NOISE_PARAMETER_LIST_FOLDER: &str =
 pub const WORLD_PRESET_TAGS: &str = "world_preset_tags";
 pub const FLAT_LEVEL_GENERATOR_PRESET_TAGS: &str = "flat_level_generator_preset_tags";
 
-/// The prepared bundles that content mods add terrain of their own to.
-pub const MOD_TERRAIN: [&str; 4] = ["noises", "densities", NOISE_SETTINGS, WORLD_PRESETS];
+/// The prepared bundles that content mods add terrain of their own to. The block tags also hold
+/// the shared `c:` ones.
+pub const MOD_TERRAIN: [&str; 5] = [
+    "noises",
+    "densities",
+    NOISE_SETTINGS,
+    WORLD_PRESETS,
+    "block_tags",
+];
 
 /// The content root's file for what the content mods give `bundle`, one of
 /// those no prepared bundle holds (`DIMENSIONS`, `DIMENSION_TYPES`,
@@ -357,7 +364,8 @@ impl WorldgenOverrides {
         bundle: &str,
         ids: impl Iterator<Item = &'a String>,
     ) {
-        let Some((kind, _)) = KINDS.iter().find(|(_, b)| *b == bundle) else {
+        let mut kinds = KINDS.iter().chain(&TAG_KINDS);
+        let Some((kind, _)) = kinds.find(|(_, b)| *b == bundle) else {
             return;
         };
         let hidden: Vec<String> = ids

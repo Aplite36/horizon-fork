@@ -1014,6 +1014,37 @@ public final class VanillaCommandExecOracle {
                             mob.getId(), net.minecraft.world.InteractionHand.MAIN_HAND,
                             net.minecraft.world.phys.Vec3.ZERO, false));
                     }
+                    case "entity_interact" -> {
+                        // The player's real Interact packet on any live entity, by UUID; one that is gone takes no click.
+                        var entity = player.level().getEntity(UUID.fromString(op.get("uuid").getAsString()));
+                        if (entity == null) break;
+                        JsonArray at = op.getAsJsonArray("at");
+                        player.connection.handleInteract(new net.minecraft.network.protocol.game.ServerboundInteractPacket(
+                            entity.getId(), net.minecraft.world.InteractionHand.MAIN_HAND, new net.minecraft.world.phys.Vec3(
+                                at.get(0).getAsDouble(), at.get(1).getAsDouble(), at.get(2).getAsDouble()), false));
+                    }
+                    case "menu_click" -> {
+                        // The player's real click in whatever menu is open, its own inventory included.
+                        player.connection.handleContainerClick(new net.minecraft.network.protocol.game.ServerboundContainerClickPacket(
+                            player.containerMenu.containerId, player.containerMenu.getStateId(), (short) op.get("slot").getAsInt(),
+                            (byte) op.get("button").getAsInt(), net.minecraft.world.inventory.ContainerInput.values()[op.get("input").getAsInt()],
+                            new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>(), net.minecraft.network.HashedStack.EMPTY));
+                    }
+                    case "block_states" -> {
+                        JsonArray from = op.getAsJsonArray("from"), to = op.getAsJsonArray("to");
+                        JsonObject blocks = new JsonObject();
+                        for (int y = from.get(1).getAsInt(); y <= to.get(1).getAsInt(); y++)
+                            for (int z = from.get(2).getAsInt(); z <= to.get(2).getAsInt(); z++)
+                                for (int x = from.get(0).getAsInt(); x <= to.get(0).getAsInt(); x++) {
+                                    String state = net.minecraft.commands.arguments.blocks.BlockStateParser.serialize(
+                                        player.level().getBlockState(new BlockPos(x, y, z)));
+                                    if (!state.equals("minecraft:air")) blocks.addProperty((x - from.get(0).getAsInt()) + " "
+                                        + (y - from.get(1).getAsInt()) + " " + (z - from.get(2).getAsInt()), state);
+                                }
+                        JsonObject record = new JsonObject(); record.addProperty("cmd", "#block_states");
+                        record.add("messages", new JsonArray()); record.add("results", new JsonArray()); record.add("state", blocks);
+                        out.append(gson.toJson(record)).append('\n');
+                    }
                     case "player_command" -> {
                         // The player's real ServerboundPlayerCommandPacket, through its handler.
                         var action = switch (op.get("action").getAsString()) {
@@ -1324,8 +1355,12 @@ public final class VanillaCommandExecOracle {
                         JsonArray p = op.getAsJsonArray("pos");
                         BlockPos pos = new BlockPos(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt());
                         int face = op.has("face") ? op.get("face").getAsInt() : 1;
+                        JsonArray c = op.getAsJsonArray("cursor");
+                        // The packet's cursor is three floats.
+                        double[] at = c == null ? new double[] {0.5, 1.0, 0.5}
+                            : new double[] {c.get(0).getAsFloat(), c.get(1).getAsFloat(), c.get(2).getAsFloat()};
                         var hit = new net.minecraft.world.phys.BlockHitResult(
-                            new net.minecraft.world.phys.Vec3(pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5),
+                            new net.minecraft.world.phys.Vec3(pos.getX() + at[0], pos.getY() + at[1], pos.getZ() + at[2]),
                             net.minecraft.core.Direction.from3DDataValue(face), pos, false);
                         player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(),
                             net.minecraft.world.InteractionHand.MAIN_HAND, hit);
@@ -1350,6 +1385,9 @@ public final class VanillaCommandExecOracle {
                             throw new IllegalStateException(e);
                         }
                         player.level().getRandom().setSeed(op.get("level_seed").getAsLong());
+                        if (op.has("player_seed")) {
+                            player.getRandom().setSeed(op.get("player_seed").getAsLong());
+                        }
                     }
                     case "break" -> {
                         JsonArray pos = op.getAsJsonArray("pos");

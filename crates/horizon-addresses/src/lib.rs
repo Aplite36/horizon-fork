@@ -34,6 +34,12 @@ pub const LAUNCHER_DOWNLOAD: &str = "https://playhorizon.dev/download";
 /// The CurseForge website, where the launcher opens a project's listing.
 pub const CURSEFORGE: &str = "https://www.curseforge.com";
 
+/// Modrinth's public v2 API base URL.
+pub const MODRINTH_API: &str = "https://api.modrinth.com/v2";
+
+/// Modrinth's website base URL, for project pages and listing validation.
+pub const MODRINTH_SITE: &str = "https://modrinth.com";
+
 /// Minecraft's product links, offered by the official build's Mods screen.
 pub const MINECRAFT_WEBSITE: &str = "https://minecraft.net";
 pub const MINECRAFT_ISSUES: &str = "https://bugs.mojang.com";

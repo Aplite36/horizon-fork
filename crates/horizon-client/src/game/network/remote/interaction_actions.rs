@@ -66,12 +66,12 @@ impl Game<'_> {
             self.send(S::SpectatorAction(play::SpectatorAction { target }));
             return true;
         }
+        if self.cannot_attack_with_item(self.hand_strength.ticker, 0) {
+            return false;
+        }
         let spear = self
             .held()
             .and_then(|s| horizon_client::spear::Kinetic::of(&s.item));
-        if spear.is_some() && self.cannot_attack_with_item(self.hand_strength.ticker, 0) {
-            return false;
-        }
         // InputEvent.InteractionKeyMappingTriggered, after the checks that stop
         // an attack: a cancel ends it there, swinging unless the mod said not to.
         if let Some(swing) = self

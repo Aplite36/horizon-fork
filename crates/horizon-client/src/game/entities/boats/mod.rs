@@ -1496,20 +1496,28 @@ impl Game<'_> {
             .filter(|p| self.attackable_projectile(p))
             .any(|p| crate::game::deflect::pick_box(p).contains(eye))
     }
-    /// The boat `BoatItem.use` would place for `stack` (its SUCCESS), or
-    /// None when it aims at nothing (PASS) or the spot is taken (FAIL).
+    /// The boat type `BoatItem.getBoat` and `PlaceBoatDispenseBehavior` make from a boat
+    /// item, its wood and whether it has a chest: the one its entity data names
+    /// (`TypedEntityData.getType`), None for no type or one that is no `AbstractBoat`.
+    pub(super) fn boat_item_wood(&self, stack: &ItemStack) -> Option<(Arc<str>, bool)> {
+        any_boat_wood(&stack.item)?;
+        let kind = self.vehicle_item_type(stack)?;
+        let (wood, chest) = any_boat_wood(&kind)?;
+        self.boat_models
+            .has(wood, chest)
+            .then(|| (Arc::from(wood), chest))
+    }
+    /// The boat `BoatItem.use` would place for `stack` (its SUCCESS), or None when it
+    /// aims at nothing (PASS), or the spot is taken or the item makes no boat (FAIL).
     pub(super) fn boat_to_place(&self, stack: &ItemStack) -> Option<Boat> {
-        let (wood, chest) = any_boat_wood(&stack.item)?;
-        if !self.boat_models.has(wood, chest) {
-            return None;
-        }
+        let (wood, chest) = self.boat_item_wood(stack)?;
         let hit = self.boat_item_hit()?;
         if self.eye_inside_pickable() {
             return None;
         }
         let mut boat = Boat::new(
             self.next_entity + 1,
-            Arc::from(wood),
+            wood,
             Vec3::new(hit[0], hit[1], hit[2]),
             self.yaw,
         );
@@ -2272,6 +2280,53 @@ mod tests {
                 "inside a dying dragon's head part"
             );
             assert!(game.boat_to_place(&stack).is_none());
+        });
+    }
+
+    /// #28183: `BoatItem.getBoat` makes the boat the item's entity data names, and none
+    /// for a type that is no boat or a removed component.
+    #[test]
+    #[ignore = "daily"]
+    fn a_used_boat_item_places_the_type_its_entity_data_names() {
+        use horizon_client::motion::PlayerMotion;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            let registry = &game.pack.assets.registry;
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            for x in 6..=11 {
+                for z in 6..=14 {
+                    game.world.set(x, 63, z, stone).unwrap();
+                }
+            }
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 8.5)).unwrap());
+            game.yaw = 0.0;
+            game.pitch = 30.0;
+            let named = |id: &str| Tag::compound([("id", Tag::String(id.into()))]);
+            let removed = Tag::Compound(Default::default());
+            for (key, data, expected) in [
+                (
+                    "minecraft:entity_data",
+                    named("minecraft:cherry_boat"),
+                    Some("minecraft:cherry_boat"),
+                ),
+                ("minecraft:entity_data", named("minecraft:minecart"), None),
+                ("!minecraft:entity_data", removed, None),
+            ] {
+                let mut stack = ItemStack::new("minecraft:oak_boat", 1);
+                stack.data_mut().set_other(key, Some(data));
+                let placed = game.boat_to_place(&stack).map(|b| b.entity_type());
+                assert_eq!(placed.as_deref(), expected, "{key}");
+            }
+            // An item of another kind is no boat, whatever its entity data names.
+            let mut stick = ItemStack::new("minecraft:stick", 1);
+            stick.data_mut().set_other(
+                "minecraft:entity_data",
+                Some(named("minecraft:cherry_boat")),
+            );
+            assert!(game.boat_to_place(&stick).is_none());
         });
     }
 

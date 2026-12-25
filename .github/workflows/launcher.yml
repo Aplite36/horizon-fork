@@ -58,6 +58,7 @@ on:
       - 'crates/horizon-mod-source/**'
       - 'crates/horizon-mod-surface/**'
       - 'crates/horizon-mod-vocab/**'
+      - 'crates/horizon-modrinth/**'
       - 'crates/horizon-perf-format/**'
       - 'crates/horizon-platform/**'
       - 'crates/horizon-port-pack/**'
@@ -134,6 +135,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
       - id: mode
         # Off main every run is a dry run (a launcher branch's push only builds), and main=false: the build signs and
         # takes main's runner only on main. Compared in the shell, case-sensitively: an expression's == ignores case,

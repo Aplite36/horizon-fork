@@ -103,7 +103,7 @@ impl PackInfo {
 pub fn load_icon(png: &[u8]) -> Option<Arc<[u8]>> {
     scale_icon(crate::hud::decode_bytes(png).ok()?)
 }
-/// A project icon Modrinth served (PNG, WebP or JPEG,
+/// A project icon served by the pack browser provider (PNG, WebP or JPEG,
 /// [`crate::hud::decode_image_bytes`]), scaled as [`load_icon`] scales a pack's.
 pub fn load_fetched_icon(bytes: &[u8]) -> Option<Arc<[u8]>> {
     scale_icon(crate::hud::decode_image_bytes(bytes).ok()?)
@@ -373,7 +373,7 @@ pub enum Action {
     Done,
     /// Horizon's own: the options button on the card of this pack, which has Polytone options.
     Options(String),
-    /// Horizon's own: a Modrinth hit the player picked, to download into the
+    /// Horizon's own: a pack browser hit the player picked, to download into the
     /// packs folder. The screen does not know where that is.
     BrowsePick(usize),
 }
@@ -399,7 +399,7 @@ pub struct PackScreen {
     pub mouse_input: bool,
     /// The packs' icons by their [`icon_texture`], and the browser's.
     pub icons: HashMap<String, Arc<[u8]>>,
-    /// Horizon's own Add button and its Modrinth list, when the player has
+    /// Horizon's own Add button and its provider list, when the player has
     /// turned `packBrowser` on. Off, the screen stays vanilla's exactly
     /// (tools/test_pack_screen_parity.py).
     pub browser: Option<crate::pack_browser::Browser>,
@@ -1204,7 +1204,7 @@ impl PackScreen {
                 self.browser_submit();
                 return Some(Action::None);
             }
-            for i in 0..crate::pack_browser::FILTERS.len() as i32 {
+            for i in 0..self.browser.as_ref().map_or(0, |b| b.filters().len()) as i32 {
                 let (fx, fy, fw, fh) = self.filter_box(i);
                 if d::inside(point, fx, fy, fw, fh) {
                     let query = self.browser_search.value.clone();
@@ -1234,9 +1234,12 @@ impl PackScreen {
             // The screen is modal: nothing beneath it takes the click.
             return Some(Action::None);
         }
+        if !crate::pack_browser::available() {
+            return None;
+        }
         let (bx, by) = self.add_button(m);
         if d::inside(point, bx, by, ADD_SIZE, ADD_SIZE) {
-            let mut browser = crate::pack_browser::Browser::new();
+            let mut browser = crate::pack_browser::Browser::open()?;
             // Opens on the text already in the search box, so a player who
             // searched their own packs first keeps the term; it is then the
             // browser's box that carries it.
@@ -1312,6 +1315,9 @@ impl PackScreen {
             return;
         }
         let Some(browser) = &self.browser else {
+            if !crate::pack_browser::available() {
+                return;
+            }
             let (bx, by) = self.add_button(m);
             let hover = d::inside(mouse, bx, by, ADD_SIZE, ADD_SIZE);
             d::button(
@@ -1383,7 +1389,7 @@ impl PackScreen {
             ..Style::default()
         });
         d::string_widget(out, m, &heading, 6, TOPBAR_H + 5, 0);
-        for (i, (key, _, _)) in crate::pack_browser::FILTERS.iter().enumerate() {
+        for (i, filter) in browser.filters().iter().enumerate() {
             let i = i as i32;
             let (fx, fy, fw, fh) = self.filter_box(i);
             let on = browser.filters.contains(&(i as usize));
@@ -1396,7 +1402,7 @@ impl PackScreen {
             if on {
                 d::fill(out, fx + 1, fy + 1, fx + 6, fy + 6, 0xFF_6C_C6_4Bu32 as i32);
             }
-            let label = tr(key).with_color(if on { d::WHITE as u32 } else { d::GRAY });
+            let label = tr(filter.label_key).with_color(if on { d::WHITE as u32 } else { d::GRAY });
             d::string_widget(out, m, &label, fx + 11, fy - 1, 0);
         }
         let (px, py, pw, ph) = self.browser_area();
@@ -2142,6 +2148,32 @@ mod click_sound_tests {
     #[test]
     #[ignore = "daily"]
     fn the_browsers_search_button_submits_what_was_typed() {
+        struct Stub;
+        impl crate::pack_browser::Provider for Stub {
+            fn filters(&self) -> &'static [crate::pack_browser::Filter] {
+                &[]
+            }
+            fn search(
+                &self,
+                _query: &str,
+                _chosen: &std::collections::BTreeSet<usize>,
+            ) -> Result<Vec<crate::pack_browser::Hit>, String> {
+                Ok(Vec::new())
+            }
+            fn fetch_icon(&self, _url: &str, _max_bytes: usize) -> Result<Vec<u8>, String> {
+                Err("unused".into())
+            }
+            fn download(
+                &self,
+                _id: &str,
+                _game_version: &str,
+                _max_bytes: usize,
+            ) -> Result<crate::pack_browser::DownloadedPack, String> {
+                Err("unused".into())
+            }
+        }
+        static STUB: Stub = Stub;
+        let _ = horizon_hooks::pack_browser::register(&STUB);
         let atlas = test_atlas();
         let m = Measure(&atlas.font);
         let mut screen = PackScreen::new(

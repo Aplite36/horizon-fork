@@ -20,6 +20,10 @@ ROOT_RUST = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", 
 # The check itself: a change to it runs it. install_rust.sh sets the job up (needs_rust already counts it: tools/ shell).
 LAUNCHER_CHECK = {".github/workflows/ci.yml", "tools/ci/rust_changes.py", "tools/release_train.py",
                   "tools/ci/install_rust.sh"}
+# Cargo reads the parent configuration and the launcher's local mimalloc patch.
+LAUNCHER_CHECK_PREFIXES = (*release_train.LAUNCHER_PATHS, ".cargo/", "third_party/libmimalloc-sys/")
+# Verification builds integration tests and reads their fixtures.
+LAUNCHER_CHECK_IGNORED = ("launcher/docs/",)
 
 
 # The Python under tools/ and tests/: verify's Python steps and the parity jobs run it, and no Rust build or test reads
@@ -90,8 +94,8 @@ def needs_server_build(paths):
 
 def needs_launcher(paths):
     return any(path in ROOT_RUST or path in LAUNCHER_CHECK or (
-        path.startswith(tuple(release_train.LAUNCHER_PATHS))
-        and not path.startswith(tuple(release_train.LAUNCHER_IGNORED))
+        path.startswith(LAUNCHER_CHECK_PREFIXES)
+        and not path.startswith(LAUNCHER_CHECK_IGNORED)
         and not path.endswith(".md")
     ) for path in with_embedders(paths))
 
@@ -135,8 +139,8 @@ def needs_android(paths):
                for path in with_embedders(paths))
 
 
-# Stands for "everything changed" when no diff can be computed: a root manifest every check and shard selector
-# treats as touching all of them.
+# Every check and shard selector treats this root manifest as "everything changed" when the diff is unavailable
+# or unreadable.
 UNKNOWN_CHANGE = "Cargo.lock"
 
 
@@ -269,6 +273,7 @@ def selections(changes):
 def changed_entries(base, head):
     # Disable rename folding: retain both deleted and added paths, including source moved into docs.
     command = ["git", "diff", "--name-status", "--no-renames", "-z", f"{base}...{head}", "--"]
+    failure = "no diff"
     for fetch_base in (False, True):
         # The event's base can be newer than the checked-out history (main moved on): fetch it once.
         if fetch_base:
@@ -276,10 +281,14 @@ def changed_entries(base, head):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         diff = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
         if diff.returncode == 0:
-            fields = diff.stdout.decode("utf-8").split("\0")[:-1]
+            try:
+                fields = diff.stdout.decode("utf-8").split("\0")[:-1]
+            except UnicodeDecodeError:
+                failure = "non-UTF-8 path in diff"
+                break
             return list(zip(fields[::2], fields[1::2]))
     # Never an error and never "nothing changed": assume everything did.
-    print(f"rust_changes: no diff for {base}...{head}; treating everything as changed", file=sys.stderr)
+    print(f"rust_changes: {failure} for {base}...{head}; treating everything as changed", file=sys.stderr)
     return [("?", UNKNOWN_CHANGE)]
 
 

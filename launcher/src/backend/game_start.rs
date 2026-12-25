@@ -45,8 +45,9 @@ pub fn stage(job: Job, cmd: Command) -> Result<RunFolder, String> {
 }
 
 impl RunFolder {
-    /// Creates the process. Its output waits in its pipes until [`hand_over`].
-    pub fn spawn(self, tx: &Sender<Msg>) -> Result<Started, String> {
+    /// Creates the process, and gives it up if `stop` is set before the game has answered. Its
+    /// output waits in its pipes until [`hand_over`].
+    pub fn spawn(self, tx: &Sender<Msg>, stop: Option<&AtomicBool>) -> Result<Started, String> {
         let RunFolder {
             job,
             mut cmd,
@@ -67,7 +68,7 @@ impl RunFolder {
         let direct = job == Job::Client && crate::refusals::runs_horizon_directly(&cmd);
         let home = cmd.get_current_dir().map(|d| d.to_path_buf());
         let spawned = Instant::now();
-        let mut child = play_log::spawn(&mut cmd)?;
+        let mut child = play_log::spawn(&mut cmd, stop)?;
         let stdin = child.stdin.take();
         let out = child
             .stdout
@@ -122,7 +123,7 @@ pub fn start_game(
         stop: Arc::downgrade(stop),
         late_stop: false,
     });
-    folder.spawn(tx)
+    folder.spawn(tx, Some(stop))
 }
 
 /// A start that has read its Stop unset and gone on to create its process.
@@ -133,17 +134,18 @@ struct Commit {
 }
 
 /// The Stops of the starts that have read theirs and gone on to create their process. Held
-/// while a start reads its Stop and creates its process ([`start_game`]), and while the window
-/// sets a Stop ([`stop_start`], [`stop_unless_started`]): a Stop lands either before the check
-/// (no game) or once the process exists, never while it is being created.
+/// while a start reads its Stop and creates its process ([`start_game`]), and while the Stop
+/// button sets a Stop ([`stop_unless_started`]): that one lands either before the check (no
+/// game) or once the process exists, never while it is being created.
 static SPAWNING: Mutex<Vec<Commit>> = Mutex::new(Vec::new());
 
-/// Sets a start's `stop` once no start is creating its process: for the window closing, which
-/// must not exit halfway through a spawn. Waits at most for one process to be created. A start
-/// that has started keeps its game, as a running game does when the launcher closes.
+/// Sets a start's `stop`, for the window closing, and waits until no start is creating its
+/// process: it must not exit halfway through a spawn. A game that has not answered yet is given
+/// up, so this never waits for macOS to check a new one. A start that has started keeps its
+/// game, as a running game does when the launcher closes.
 pub fn stop_start(stop: &AtomicBool) {
-    let _spawning = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
     stop.store(true, Ordering::Relaxed);
+    drop(SPAWNING.lock().unwrap_or_else(|e| e.into_inner()));
 }
 
 /// The Stop button during a start: sets `stop` unless the start has already started (read it
@@ -205,7 +207,7 @@ pub fn hand_over<T>(
 /// [`stage`], [`RunFolder::spawn`] and [`hand_over`] at once, for starts that don't come from a
 /// start's thread of their own.
 pub fn spawn(job: Job, cmd: Command, tx: Sender<Msg>) -> Result<Running, String> {
-    hand_over(stage(job, cmd)?.spawn(&tx), |launched| {
+    hand_over(stage(job, cmd)?.spawn(&tx, None), |launched| {
         launched.map(|l| l.running)
     })
 }
@@ -246,8 +248,8 @@ mod tests {
         }
     }
 
-    /// Closing the window while a start creates its process waits for the process to exist,
-    /// then sets the Stop; with no spawn under way it sets it at once.
+    /// Closing the window while a start creates its process sets the Stop at once, then waits
+    /// for the start to be done with the process.
     #[test]
     fn closing_waits_for_a_spawn_under_way() {
         let stop = Arc::new(AtomicBool::new(false));
@@ -256,14 +258,13 @@ mod tests {
             let stop = stop.clone();
             move || stop_start(&stop)
         });
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::yield_now();
+        }
         std::thread::sleep(Duration::from_millis(200));
-        assert!(
-            !stop.load(Ordering::Relaxed),
-            "the spawn under way finishes first"
-        );
+        assert!(!closing.is_finished(), "the spawn under way finishes first");
         drop(spawning);
         closing.join().unwrap();
-        assert!(stop.load(Ordering::Relaxed));
     }
 
     /// The Stop button stops a start until its thread goes on to create the game's process; a

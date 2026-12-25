@@ -70,6 +70,8 @@ jobs:
   # to do. It runs even in a cancelled run (`always()`), so it fails there instead of being skipped, which GitHub
   # would count as passed. A failed part re-runs alone ("Re-run failed jobs"), not the others.
   # The pooled Linux build parts print a load line (tools/ci/load_probe.sh) for choosing runner sizes.
+  # The parts that only compile and test HEAD clone that commit alone: `blob:none` with the whole history fetched every
+  # file's contents in a second round, 13 s of each job (2026-12-24). The parts that read history keep the full clone.
   #
   # The Linux parts use Blacksmith's runners (blacksmith.sh sponsors our minutes), each on a size that fits it,
   # for every pull request (a fork's once a maintainer approves it), the merge queue and main's pushes. They are
@@ -294,6 +296,7 @@ jobs:
   # errors and warnings count: Clippy's lints stay with the pull requests and main, because every new stable Rust brings
   # new ones for old code (1.101 did on 2026-12-24) and would stop every merge. Should a new rustc warning do that, the
   # repository variable QUEUE_LINT=off leaves this part out of the queue until main is fixed (docs/ci-runners.md).
+  # 8 vCPU: on 16 it kept 16% of the cores busy (median of 4,341 runs, 31% at p95; about 9 GB of memory, 2026-12-24).
   verify-lint:
     name: verify (format and lint)
     needs: verify-scope
@@ -301,13 +304,10 @@ jobs:
     # Pass verify-scope's decision through so native-clippy can wait on this job's answer without re-running it.
     outputs:
       rust: ${{ needs.verify-scope.outputs.rust }}
-    runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && fromJSON('["self-hosted", "linux", "horizon-checks"]') || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && fromJSON('["self-hosted", "linux", "horizon-checks"]') || 'blacksmith-8vcpu-ubuntu-2404' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
       - name: Install Rust toolchain and the ALSA and udev headers the client links against
         env:
           HOSTED: ${{ startsWith(runner.name, 'blacksmith-') }}
@@ -397,9 +397,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
       - name: Install Rust toolchain
         env:
           HOSTED: ${{ startsWith(runner.name, 'blacksmith-') }}
@@ -426,18 +423,16 @@ jobs:
   # after their merge shows it. A push's range is the commits it added to main; a range verify-scope cannot read (a push
   # with no earlier commit, or one a force push removed) runs everything. The merge queue runs it for an entry whose own
   # range changes it, without the formatting and Clippy, which a new stable Rust could fail for code nobody touched.
-  # 8 vCPU: load 2.7-6.7 at its end, 13-21% of 16 cores busy (14 pull requests, 2026-11-20), well inside 32 GB.
+  # 4 vCPU: on 8 it kept 29% of the cores busy (median of 2,187 runs, 40% at p95), with 7 GB of memory at p95 of the
+  # 16 GB it has here (2026-12-24).
   verify-launcher:
     name: verify (launcher)
     needs: verify-scope
     if: needs.verify-scope.outputs.launcher != 'false'
-    runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && fromJSON('["self-hosted", "linux", "horizon-checks"]') || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.SELF_HOSTED_CI == 'all' && fromJSON('["self-hosted", "linux", "horizon-checks"]') || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
       - name: Did the merge queue already verify this commit?
         id: queued
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -501,9 +496,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
       - name: Did the merge queue already verify this commit?
         id: queued
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -767,8 +759,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
       - name: Install Rust toolchain, the ALSA and udev headers the client links against, and the mold linker
         env:
@@ -1162,6 +1152,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - id: scope
         env:

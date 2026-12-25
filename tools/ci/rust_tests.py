@@ -10,9 +10,11 @@ into other files. Used by tools/ci/check_game_boot_tests.py and tools/ci/move_to
 import re
 from typing import NamedTuple
 
-# What `blank` acts on: a comment, a raw string (group 1: its hashes), a string, a quote (character or lifetime).
-TOKEN = re.compile(r"""//|/\*|(?<!\w)[bc]?r(#*)"|(?<!\w)[bc]?"|"|'""")
-NOT_NEWLINE = re.compile(r"[^\n]")
+# What `blank` acts on: a comment, a string (`raw_hashes` tells a raw one), a quote (character or lifetime).
+TOKEN = re.compile(r"""//|/\*|["']""")
+COMMENT_EDGE = re.compile(r"/\*|\*/")
+STRING_END = re.compile(r'[^"\\]*(?:\\.[^"\\]*)*', re.S)
+NOT_NEWLINE = re.compile(r"[^\n]+")
 BRACES = re.compile(r"[{}]")
 FN = re.compile(r"\bfn\s+(?:r#)?([A-Za-z_]\w*)")
 ATTRIBUTE = re.compile(r"#\s*\[\s*((?:\w+\s*::\s*)*\w+)")
@@ -46,63 +48,89 @@ class Function(NamedTuple):
         return bool(DAILY_MARK.search(self.attribute_text))
 
 
+def raw_hashes(source, quote, prefixes):
+    """The hashes of the raw string whose opening quote is at `quote`, or None for an ordinary string.
+
+    Looking back from the quote is what keeps TOKEN to plain characters: a pattern with the `r` prefixes in it is
+    tried at every letter of the file."""
+    mark = quote
+    while mark and source[mark - 1] == "#":
+        mark -= 1
+    if not mark or source[mark - 1] != "r":
+        return None
+    start = mark - 1
+    if start and source[start - 1] in prefixes:
+        start -= 1
+    if start and (source[start - 1].isalnum() or source[start - 1] == "_"):
+        return None
+    return source[mark:quote]
+
+
+def spaces(text):
+    """`text` with everything but its line breaks replaced by spaces."""
+    if "\n" not in text:
+        return " " * len(text)
+    return NOT_NEWLINE.sub(lambda run: " " * len(run[0]), text)
+
+
 def blank(source, keep=frozenset()):
     """`source` with comments and literal contents replaced by spaces, line breaks kept.
 
     A string literal whose whole content is in `keep` stays as written, so a check can still see it."""
-    out = list(source)
-    i, n = 0, len(source)
+    out = []
+    copied, i, n = 0, 0, len(source)
 
     def wipe(start, end):
-        out[start:end] = NOT_NEWLINE.sub(" ", source[start:end])
+        nonlocal copied
+        out.append(source[copied:start])
+        out.append(spaces(source[start:end]))
+        copied = max(start, end)
 
-    while (token := TOKEN.search(source, i)):
+    while token := TOKEN.search(source, i):
         i = token.start()
-        c = source[i]
-        if source.startswith("//", i):
+        if token[0] == "//":
             end = source.find("\n", i)
             end = n if end < 0 else end
             wipe(i, end)
             i = end
-        elif source.startswith("/*", i):
+        elif token[0] == "/*":
             depth, j = 1, i + 2
-            while j < n and depth:
-                if source.startswith("/*", j):
-                    depth, j = depth + 1, j + 2
-                elif source.startswith("*/", j):
-                    depth, j = depth - 1, j + 2
-                else:
-                    j += 1
+            while depth:
+                edge = COMMENT_EDGE.search(source, j)
+                if edge is None:
+                    j = n
+                    break
+                depth += 1 if edge[0] == "/*" else -1
+                j = edge.end()
             wipe(i, j)
             i = j
-        elif token[1] is not None:
-            close = '"' + token[1]
-            start = token.end()
-            end = source.find(close, start)
-            end = n if end < 0 else end
+        elif token[0] == '"':
+            start = i + 1
+            hashes = raw_hashes(source, i, "bc")
+            if hashes is None:
+                end = STRING_END.match(source, start).end()
+                if source.startswith("\\", end):  # a backslash that ends the file
+                    end = n
+                close = 1
+            else:
+                end = source.find('"' + hashes, start)
+                end = n if end < 0 else end
+                close = 1 + len(hashes)
             if source[start:end] not in keep:
                 wipe(start, end)
-            i = end + len(close)
-        elif c != "'":
-            start = token.end()
-            j = start
-            while j < n and source[j] != '"':
-                j += 2 if source[j] == "\\" else 1
-            if source[start:j] not in keep:
-                wipe(start, j)
-            i = j + 1
-        elif c == "'":
-            # A character literal ('a', '\n', '\u{1F600}', b'x'), or a lifetime or label ('a, 'static), which stays.
-            if source.startswith("\\", i + 1):
-                end = source.find("'", i + 3)
-                end = n if end < 0 else end
-                wipe(i + 1, end)
-                i = end + 1
-            elif i + 2 < n and source[i + 2] == "'":
-                wipe(i + 1, i + 2)
-                i += 3
-            else:
-                i += 1
+            i = end + close
+        # A character literal ('a', '\n', '\u{1F600}', b'x'), or a lifetime or label ('a, 'static), which stays.
+        elif source.startswith("\\", i + 1):
+            end = source.find("'", i + 3)
+            end = n if end < 0 else end
+            wipe(i + 1, end)
+            i = end + 1
+        elif i + 2 < n and source[i + 2] == "'":
+            wipe(i + 1, i + 2)
+            i += 3
+        else:
+            i += 1
+    out.append(source[copied:])
     return "".join(out)
 
 

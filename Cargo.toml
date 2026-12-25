@@ -13,6 +13,8 @@ members = [
     "extras/mods/inventory",
     "crates/horizon-heartbeat",
     "crates/horizon-name-tag",
+    "crates/horizon-modrinth",
+    "crates/horizon-pack-browser",
     "crates/horizon-pregen",
     "crates/horizon-pregen-runner",
     "crates/horizon-pvp-hud",

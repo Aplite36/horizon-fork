@@ -9,6 +9,7 @@ horizon-client game::nether_portal::arrival_list_tests::an_arrival_in_a_region_t
 horizon-client game::nether_portal::arrival_list_tests::an_arrival_is_kept_until_the_writer_has_taken_the_whole_save lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::an_arrival_that_leaves_its_region_after_the_regions_part_of_a_save_waits_for_the_next lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::an_arrival_whose_region_fails_as_it_lands_is_the_servers_again lib daily resources
+horizon-client game::nether_portal::arrival_list_tests::an_arriving_pearl_moves_in_its_regions_first_tick lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::an_item_that_lands_before_its_regions_part_of_a_save_is_in_that_save_only lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::an_unreadable_entity_record_keeps_no_arrival_from_another_chunk lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::arrivals_of_a_region_the_watchdog_lets_go_land_once_though_it_wakes_up lib daily resources

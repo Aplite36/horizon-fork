@@ -3335,6 +3335,8 @@ impl Game<'_> {
         // What the blocks spawned (a dispensed minecart, a lit TNT, a placed boat) joins before entities tick.
         self.native_joins_flush(false, 0);
         self.lan_mark_synced();
+        // Arrivals join before both entity-pass cutoffs, as in `tick_world`.
+        self.tick_portal_arrivals();
         self.ticked_entities_through = self.next_entity;
         self.begin_ordered_ticks();
         self.tick_paintings();
@@ -3345,9 +3347,7 @@ impl Game<'_> {
         let late_stands = self.late_armor_stand_joins();
         self.tick_armor_stands_if(|a| !late_stands.contains(&a.join))?;
         self.tick_cushions();
-        // The arrivals in its own ground land before its entities tick, and each vehicle handles its portal as
-        // its own tick opens, as the server's tick does (`tick_world`).
-        self.tick_portal_arrivals();
+        // Each vehicle handles its portal as its own tick opens, as in `tick_world`.
         self.handle_vehicle_portals();
         self.ordered_before(super::ordered_tick::Batch::Boats)?;
         self.tick_boats();
@@ -6862,7 +6862,7 @@ pub(super) mod tests {
 
     /// Sets up a single worker region over a 3x3 lit chunk grid around `(0, 0)` with guests resident,
     /// pausing chunk streaming so synthetic test chunks stay loaded while `tick_region_phases()` runs.
-    pub(super) fn with_worker_region(
+    pub(in crate::game) fn with_worker_region(
         dim: Dim,
         test: impl FnOnce(&mut Game<'_>, Arc<Spares>) + Send + 'static,
     ) {

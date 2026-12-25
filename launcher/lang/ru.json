@@ -1200,6 +1200,7 @@
   "ssh doesn't know {host}'s key yet, or it changed. Connect once in a terminal with ssh {host} to check and accept it.": "ssh ещё не знает ключ {host} или он изменился. Подключитесь один раз в терминале командой ssh {host}, чтобы проверить и принять его.",
   "storage": "хранение",
   "technology": "технологии",
+  "the game ended while it was starting ({status})": "игра завершилась во время запуска ({status})",
   "the message in the server list": "сообщение в списке серверов",
   "the port": "порт",
   "the update failed: {error}": "обновление не удалось: {error}",

@@ -8,8 +8,9 @@
 The cargo command (without anything after its own `--`) is run once more with `--no-run
 --message-format=json-render-diagnostics` to list the test executables, already built, so nothing compiles.
 `--from-messages FILE` skips that listing pass: FILE holds the build pass's own
-`--message-format=json-render-diagnostics` output (CI emits it there), so Cargo runs once (#24216). Each
-binary runs from its package's directory with the arguments after `--`, the package's main CARGO_* variables
+`--message-format=json-render-diagnostics` output (CI emits it there), so Cargo runs once (#24216). It must
+end its JSON records with a single successful `build-finished` message; an incomplete or failed build is refused.
+Each binary runs from its package's directory with the arguments after `--`, the package's main CARGO_* variables
 (manifest dir and path, package name and version, crate name), CARGO, and a library path with the target's and the
 toolchain's libraries; this is close to `cargo test`'s environment, not all of it. Output goes to a temporary file per
 binary and is printed whole when the binary ends. Binaries start largest first, since the largest are the slow ones.
@@ -335,13 +336,32 @@ def confirm_slow_tests(times: list[tuple[float, str, str]], binaries: list[dict]
 def listing_messages(args, command) -> tuple[int, str]:
     """Cargo's listing output: the build pass's prebuilt messages, or a fresh listing pass.
 
-    A prebuilt file that cannot be read fails closed (status 1) rather than listing nothing."""
+    A prebuilt file that cannot be read, or lacks a single successful terminal Cargo build record, fails closed
+    (status 1) rather than running the subset of test executables that happened to build."""
     if args.from_messages is not None:
         try:
-            return 0, Path(args.from_messages).read_text(errors="replace")
+            messages = Path(args.from_messages).read_text(errors="replace")
         except OSError as error:
             print(f"::error::reading the prebuilt cargo messages ({args.from_messages}) failed: {error}")
             return 1, ""
+        try:
+            finished = False
+            for line in messages.splitlines():
+                if not line.startswith("{"):
+                    continue  # As in test_binaries: incidental non-JSON output is not a Cargo record.
+                message = json.loads(line)
+                if finished:
+                    raise ValueError("JSON record after build-finished")
+                if message.get("reason") == "build-finished":
+                    if message.get("success") is not True:
+                        raise ValueError("build-finished does not report success")
+                    finished = True
+            if not finished:
+                raise ValueError("missing build-finished")
+        except ValueError as error:
+            print(f"::error::invalid prebuilt cargo messages ({args.from_messages}): {error}")
+            return 1, ""
+        return 0, messages
     listing = subprocess.run([*command, "--no-run", "--message-format=json-render-diagnostics"],
                              stdout=subprocess.PIPE, text=True)
     if listing.returncode:

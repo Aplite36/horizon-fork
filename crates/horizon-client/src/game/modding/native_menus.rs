@@ -147,8 +147,20 @@ impl Game<'_> {
             return None;
         }
         self.close_for_open(conn, replace);
+        let window = self.open_with_own_items(conn, open)?;
+        self.player_menu_opening(conn);
+        Some(window)
+    }
+
+    /// Runs `open`, which sends a menu's first contents, with the player's own inventory and
+    /// cursor in their record: in their own turn those are in the game's fields.
+    pub(in crate::game) fn open_with_own_items(
+        &mut self,
+        conn: u32,
+        open: impl FnOnce(&mut LanHost) -> Option<i32>,
+    ) -> Option<i32> {
         let host = self.lan.as_mut()?;
-        let window = if acting {
+        if self.lan_acting == Some(conn) {
             let index = host.hub.guests.connection_index(conn)?;
             let mut swap = |guest: &mut horizon_client::lan::guest::Guest| {
                 std::mem::swap(&mut self.inventory, &mut guest.inventory);
@@ -157,12 +169,10 @@ impl Game<'_> {
             host.hub.guests.update_nameless(index, &mut swap);
             let result = open(host);
             host.hub.guests.update_nameless(index, swap);
-            result?
+            result
         } else {
-            open(host)?
-        };
-        self.player_menu_opening(conn);
-        Some(window)
+            open(host)
+        }
     }
     /// [`Self::open_menu`] for a hopper's menu (`minecraft:hopper`, 5 slots).
     pub(super) fn open_hopper_menu(

@@ -552,6 +552,16 @@ impl Game<'_> {
                 }
                 return true;
             } else if let Some(stack) = held.as_ref().filter(|_| item_used).filter(|s| {
+                crate::game::minecarts::CartKind::from_id(&s.item).is_some()
+                    && self.rail(None, hit.pos[0], hit.pos[1], hit.pos[2]).is_some()
+            }) {
+                // MinecartItem.useOn on a client level's rail: SUCCESS (swing), or FAIL for
+                // an item that makes no cart. Either ends the click.
+                if self.cart_item_kind(stack).is_some() {
+                    self.with_hand(hand, Game::swing_arm);
+                }
+                return true;
+            } else if let Some(stack) = held.as_ref().filter(|_| item_used).filter(|s| {
                 matches!(
                     &*s.item,
                     "minecraft:flint_and_steel" | "minecraft:fire_charge"

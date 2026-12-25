@@ -4073,7 +4073,7 @@ pub(crate) mod tests {
     /// Whether this is the copy of the test `name` that runs in a launcher home of its own (the
     /// version folders are the process's). Run from the test harness, it starts that copy and
     /// waits for it to pass.
-    fn in_own_home(name: &str) -> bool {
+    pub(crate) fn in_own_home(name: &str) -> bool {
         if std::env::var_os("HORIZON_OWN_HOME_TEST").is_some() {
             return true;
         }

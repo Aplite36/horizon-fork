@@ -1343,8 +1343,7 @@ pub trait PlayersBackendMut {
     /// Their recovery and lodestone compasses are not changed. The world's spawn replaces it
     /// again whenever the game sends it to them (a respawn, a change of level, `/setworldspawn`),
     /// so a mod that wants it to stay sends it again then; to point back at the spawn, send the spawn.
-    /// False for a stale or offline player, a player outside the Overworld (Horizon's client keeps
-    /// a spawn position only there) and on a client.
+    /// False for a stale or offline player and on a client.
     #[access(WorldOnly)]
     fn player_set_compass_target(&mut self, player: PlayerRef, pos: [i32; 3]) -> bool;
     /// Side: server.

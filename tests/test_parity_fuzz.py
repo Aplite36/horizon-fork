@@ -846,6 +846,58 @@ class ShulkerHitTests(unittest.TestCase):
         self.assertGreater(ops.index(player_modes[1]), max(ticks))
 
 
+class PlayerTests(unittest.TestCase):
+    scenario = {'family': 'player', 'seed': 1, 'player_at': [7.5, 0, 4.5], 'look': [0, 30], 'steps': [
+        {'k': 'use', 'at': [7, 0, 7], 'face': 1, 'cursor': [0.5, 1.0, 0.5]},
+        {'k': 'states', 'from': [6, 0, 6], 'to': [8, 1, 8], 'subject': 'use pot'},
+        {'k': 'read_player', 'path': 'Inventory', 'subject': 'use pot>player'}]}
+
+    def test_the_player_looks_at_the_block_and_leaves_nothing_for_the_next_scenario(self):
+        ops = fuzz.render(self.scenario, 0)
+        teleport = next(op['cmd'] for op in ops if op.get('cmd', '').startswith('/tp'))
+        use = next(i for i, op in enumerate(ops) if op['op'] == 'use_block')
+        x, y, z = ops[use]['pos']
+        self.assertEqual(teleport, f'/tp @a {x + 0.5} {y} {z - 2.5} 0 30')
+        after = [op.get('cmd', op['op']) for op in ops[use:]]
+        self.assertLess(after.index('close_menu'), after.index('/clear @s'))
+        self.assertIn('/ride @s dismount', after)
+        # `/item replace` stops after its one stack of air; `fill` empties every slot.
+        self.assertIn('/item fill entity @s enderchest.* with minecraft:air', after)
+
+    def test_every_player_action_is_in_the_family(self):
+        kinds = {step['k'] for seed in range(100) for step in families.FAMILIES['player'](random.Random(seed), seed)['steps']}
+        self.assertLessEqual({'use', 'break', 'interact', 'click', 'close'}, kinds)
+
+    def test_a_changed_block_state_is_a_divergence_at_its_place(self):
+        states = [{'cmd': '#block_states', 'messages': [], 'results': [], 'state': {'1 0 1': state}}
+                  for state in ('minecraft:comparator[powered=true]', 'minecraft:comparator[powered=false]')]
+        self.assertEqual(fuzz.compare(states[0], states[0]), [])
+        (path, vanilla, horizon), = fuzz.compare(*states)
+        self.assertIn('1 0 1', path)
+        self.assertNotEqual(vanilla, horizon)
+
+    def test_a_scenario_that_reads_only_block_states_still_shrinks(self):
+        only = {**self.scenario, 'steps': [{'k': 'tick', 'n': 3}, *self.scenario['steps'][:2]]}
+        self.assertTrue(fuzz.runnable(fuzz.reduce(only, {('drop', 0)})))
+        self.assertFalse(fuzz.runnable(fuzz.reduce(only, {('drop', 2)})))
+
+    def test_an_ender_chest_and_what_dropped_are_read_after_the_ticks_too(self):
+        for seed in range(400):
+            steps = families.FAMILIES['player'](random.Random(seed), seed)['steps']
+            tick = max(i for i, step in enumerate(steps) if step['k'] == 'tick')
+            after = steps[tick + 1:]
+            self.assertTrue(any(step['k'] == 'read_near' for step in after), seed)
+            if any(step.get('subject') == 'menu ender_chest' for step in steps):
+                self.assertTrue(any(step.get('path') == 'EnderItems' for step in after), seed)
+
+    def test_shrinking_keeps_where_the_player_looks(self):
+        reduced = fuzz.reduce(self.scenario, {('drop', 2)})
+        self.assertEqual((reduced['look'], len(reduced['steps'])), ([0, 30], 2))
+        self.assertEqual(fuzz.strip_scenario({**self.scenario, 'commands': []}), self.scenario)
+        with self.assertRaises(ValueError):
+            fuzz.validate_scenario({**self.scenario, 'look': [0]})
+
+
 class ReloadWitnessTests(unittest.TestCase):
     def test_a_reload_gives_the_oracle_time_to_unload_the_chunk(self):
         scenario = {'family': 'persist', 'seed': 1, 'steps': [{'k': 'reload'}, {'k': 'tick', 'n': 4}]}

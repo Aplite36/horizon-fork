@@ -945,6 +945,8 @@ pub(super) struct Remote {
     default_clock: Option<i32>,
     overworld_clock: Option<i32>,
     clock_game_time: i64,
+    /// The level the server's spawn (`Game::spawn`) is in: `RespawnData.dimension`.
+    pub(in crate::game) spawn_dimension: Option<String>,
     /// `ClientChunkCache.Storage`'s view centre (ClientboundSetChunkCacheCenterPacket).
     pub(in crate::game) chunk_center: (i32, i32),
     /// Ring-indexed slots mirroring `ClientChunkCache.Storage` eviction on slot reuse.

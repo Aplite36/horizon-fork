@@ -80,6 +80,15 @@ impl Game<'_> {
         horizon_client::block_entity_item::spawn_egg_type_with(stack, info)
     }
 
+    /// `TypedEntityData.getType` of a boat or minecart item, against the item prototype.
+    pub(in crate::game) fn vehicle_item_type(
+        &self,
+        stack: &horizon_client::items::ItemStack,
+    ) -> Option<String> {
+        let info = world_items!(self).get(&stack.item);
+        horizon_client::block_entity_item::vehicle_item_type(stack, info)
+    }
+
     /// Recursively drops `Passengers` whose entity type is disallowed in Peaceful,
     /// along with their subtrees, matching vanilla's checked `loadEntityRecursive`.
     pub(super) fn prune_peaceful_passengers(&self, tag: &mut horizon_core::nbt::Tag) {

@@ -183,7 +183,8 @@ pub(super) fn build_tags(
             dropped.push(format!("{name}: tag {tag} from vanilla skipped: {e}"));
         }
     }
-    let mut has_pack_layers = false;
+    // A pack's filter may hide a tag that another one names, too.
+    let mut has_pack_layers = overrides.changes(name);
     for (id, pack, json) in overrides.tags(name) {
         has_pack_layers = true;
         // A malformed layer is skipped, not fatal. `apply_json` decodes the

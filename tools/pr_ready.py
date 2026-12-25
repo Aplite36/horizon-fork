@@ -795,7 +795,7 @@ def plan(args, base, changed, crates_of, libraries, dependencies, review_base=No
     launcher_skip = None if launcher else "launcher untouched"
     for name, command in [("launcher rustfmt", "cargo fmt --check"),
                           ("launcher clippy", "python3 ../tools/ci/check_warnings.py cargo clippy --keep-going --all-targets --locked $features"),
-                          ("launcher tests", "cargo test --locked --lib --bins $features")]:
+                          ("launcher tests", "cargo test --locked --lib --bins --tests $features")]:
         home = f"\n{LAUNCHER_TEST_SCRATCH}" if name == "launcher tests" else ""
         steps.append(Step(name, f"cd launcher && {LAUNCHER_FEATURES}{home}\nin_shell {shlex.quote(command)}",
                           skip=launcher_skip, summary=tests_passed if name == "launcher tests" else None))
@@ -1236,7 +1236,7 @@ def run_windows(steps, verbose, environment=None, processes=None):
                        "--all-targets", "--locked"]
             cwd = ROOT / "launcher"
         elif step.name == "launcher tests":
-            command = ["cargo", "test", "--locked", "--lib", "--bins"]
+            command = ["cargo", "test", "--locked", "--lib", "--bins", "--tests"]
             cwd = ROOT / "launcher"
             scratch = tempfile.mkdtemp(prefix="horizon-launcher-tests-", dir=launcher_test_base())
             env.update({name: os.path.join(scratch, path) for name, path in LAUNCHER_TEST_HOME})

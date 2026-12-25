@@ -1305,6 +1305,7 @@
   "storage": "存储",
   "technology": "科技",
   "the fields of {item} changed": "{item} 的字段已更改",
+  "the game ended while it was starting ({status})": "游戏在启动时就结束了（{status}）",
   "the message in the server list": "服务器列表中的消息",
   "the port": "端口",
   "the update failed: {error}": "更新失败：{error}",

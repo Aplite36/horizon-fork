@@ -53,6 +53,18 @@ class TokenizeTests(unittest.TestCase):
         found, _ = strings("fn f<'a>(c: char) { if c == '\"' {} let r = r#\"x \"q\" y\"#; let s = \"z\"; }")
         self.assertEqual(found, ['x "q" y', "z"])
 
+    def test_a_long_unicode_escape_in_a_char_does_not_hide_the_strings_after_it(self):
+        found, _ = strings("""let c = ['\\u{1_F_6_0_0}', '"', '\\x41', '\\'']; let s = "https://a.com";""")
+        self.assertEqual(found, ["https://a.com"])
+
+    def test_a_string_cut_short_after_a_backslash_keeps_its_text_and_the_masks_length(self):
+        source = 'const A: &str = "https://a.com/\\'
+        literals, mask = check_addresses.tokenize(source)
+        self.assertEqual(len(literals), 1)
+        self.assertEqual(literals[0][0], source.index("https"))
+        self.assertTrue(literals[0][1].startswith("https://a.com/"))
+        self.assertEqual(mask, 'const A: &str = "'.ljust(len(source)))
+
     def test_cfg_test_modules_are_skipped_whatever_their_strings_hold(self):
         source = ('const A: &str = "https://a.com";\n#[cfg(test)]\nmod tests {\n    const R: &str = r#"\n}\n"#;\n'
                   '    const B: &str = "https://b.com";\n}\nconst C: &str = "https://c.com";\n')

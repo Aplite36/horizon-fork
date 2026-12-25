@@ -508,7 +508,11 @@ impl Game<'_> {
             sun_angle: sky.sun_angle,
             moon_phase: self.dimension_type().moon_phase(self.world.day_time) as i32,
             respawn: self.spawn.map(|s| GlobalPos {
-                dimension: "minecraft:overworld".to_owned(),
+                dimension: self
+                    .remote
+                    .as_ref()
+                    .and_then(|r| r.spawn_dimension.clone())
+                    .unwrap_or_else(|| "minecraft:overworld".to_owned()),
                 pos: [s.x.floor() as i32, s.y.floor() as i32, s.z.floor() as i32],
             }),
             runs_normally: true,

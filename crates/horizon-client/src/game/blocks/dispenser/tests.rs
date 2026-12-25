@@ -1277,3 +1277,52 @@ fn a_dispensed_equip_sound_plays_on_the_wearers_source() {
         assert_eq!(equips(game), [SoundSource::Neutral as usize]);
     });
 }
+
+/// #28183: `PlaceBoatDispenseBehavior` and `AbstractMinecart.createMinecart` make the type
+/// the item's entity data names. With no type, or one that is no vehicle of theirs, the
+/// next behaviour of the list drops the item.
+#[test]
+#[ignore = "daily"]
+fn a_dispensed_vehicle_is_the_type_its_entity_data_names() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
+        let registry = &game.pack.assets.registry;
+        let water = registry.default_state("minecraft:water").unwrap();
+        let rail = registry.default_state("minecraft:rail").unwrap();
+        game.world.set(6, 64, 5, water).unwrap();
+        game.world.set(6, 64, 9, rail).unwrap();
+        let removed = "\"!minecraft:entity_data\":{}";
+        let cherry = "\"minecraft:entity_data\":{id:\"minecraft:cherry_boat\"}";
+        let chest = "\"minecraft:entity_data\":{id:\"minecraft:oak_chest_boat\"}";
+        let tnt = "\"minecraft:entity_data\":{id:\"minecraft:tnt_minecart\"}";
+        for (z, item, components, expected) in [
+            (5, "oak_boat", "", "minecraft:oak_boat"),
+            (5, "oak_boat", cherry, "minecraft:cherry_boat"),
+            (5, "oak_boat", chest, "minecraft:oak_chest_boat"),
+            (5, "oak_boat", tnt, "drop"),
+            (5, "oak_boat", removed, "drop"),
+            (9, "minecart", "", "minecraft:minecart"),
+            (9, "minecart", tnt, "minecraft:tnt_minecart"),
+            (9, "minecart", cherry, "drop"),
+            (9, "minecart", removed, "drop"),
+        ] {
+            let text = format!("{{id:\"minecraft:{item}\",count:1,components:{{{components}}}}}");
+            let stack = horizon_client::item_data::parse_stack(&text)
+                .unwrap()
+                .unwrap();
+            let left = game.dispense_item((5, 64, z), Direction::East, stack);
+            assert_eq!(left.unwrap(), None, "{text}");
+            let mut made: Vec<String> = game.boats.iter().map(|b| b.entity_type()).collect();
+            made.extend(game.carts.iter().map(|c| c.kind.id().to_owned()));
+            made.extend(game.dropped.iter().map(|_| "drop".to_owned()));
+            assert_eq!(made, [expected], "{text}");
+            game.boats.clear();
+            game.carts.clear();
+            game.dropped.clear();
+        }
+    });
+}

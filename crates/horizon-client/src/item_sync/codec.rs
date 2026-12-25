@@ -658,9 +658,14 @@ impl Shape {
             }
             Self::Int => Tag::Int(r.i32().ok()?),
             Self::Float => Tag::Float(r.f32().ok()?.to_bits()),
+            // The range is the saved form's. The network takes any number, and only a
+            // creative edit is held to both (`ItemStack.validatedStreamCodec`).
             Self::FloatRange(min, max) => {
                 let n = r.f32().ok()?;
-                Tag::Float(checked_float(n, *min, *max)?.to_bits())
+                if cx.creative.is_some() {
+                    checked_float(n, *min, *max)?;
+                }
+                Tag::Float(n.to_bits())
             }
             Self::Ident => string(&identifier(&r.string(32767).ok()?)?),
             Self::DebugStickState

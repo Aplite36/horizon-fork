@@ -1537,17 +1537,15 @@ impl Game<'_> {
         // The chain's next behaviour is drop_item.
         (self.default_execute(pos, facing, stack), CLICK)
     }
-    /// `BoatDispenseItemBehavior`.
+    /// `PlaceBoatDispenseBehavior`, then the list's `drop_item` when it fails.
     fn dispense_boat(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> Dispensed {
-        let Some((wood, chest)) =
-            super::boats::any_boat_wood(&stack.item).map(|(w, c)| (w.to_owned(), c))
-        else {
+        let Some((wood, chest)) = self.boat_item_wood(&stack) else {
             return (self.default_execute(pos, facing, stack), CLICK);
         };
         let front = offset(pos, facing);
         let s = step(facing);
         let c = Self::center(pos);
-        // Boat width 1.375.
+        // `EntityType.getWidth`: 1.375 for every boat and raft.
         let outside = 0.5625 + 1.375 / 2.0;
         let (x, y, z) = (
             c[0] + f64::from(s[0]) * outside,
@@ -1562,13 +1560,10 @@ impl Game<'_> {
         } else {
             return (self.default_execute(pos, facing, stack), CLICK);
         };
-        if !self.boat_models.has(&wood, chest) {
-            return (self.default_execute(pos, facing, stack), CLICK);
-        }
         self.next_entity += 1;
         let mut boat = super::boats::Boat::new(
             self.next_entity,
-            wood.as_str().into(),
+            wood,
             Vec3::new(x, y + y_offset, z),
             y_rot(facing),
         );
@@ -1591,9 +1586,9 @@ impl Game<'_> {
         }
         (shrink(stack), CLICK)
     }
-    /// `MinecartDispenseItemBehavior`.
+    /// `PlaceMinecartDispenseBehavior`, then the list's `drop_item` when it fails.
     fn dispense_minecart(&mut self, pos: Pos, facing: Direction, stack: ItemStack) -> Dispensed {
-        let Some(kind) = super::minecarts::CartKind::from_id(&stack.item) else {
+        let Some(kind) = self.cart_item_kind(&stack) else {
             return (self.default_execute(pos, facing, stack), CLICK);
         };
         let s = step(facing);
