@@ -918,6 +918,7 @@ impl Game<'_> {
             let changed = b.destroy_block(level, ticks, at, drop);
             (changed, level.drop_into.take().unwrap_or_default())
         });
+        self.search_drop_maps(&mut drops, Some(pos.map(|v| f64::from(v) + 0.5)), false);
         let _ = self.process_level_events();
         if changed && collect && self.provenance_on() {
             use horizon_core::provenance::{Actor, MintSource};
@@ -959,6 +960,7 @@ impl Game<'_> {
             let changed = b.destroy_block_with_entity(level, ticks, at, drop, breaker.is_some());
             (changed, level.drop_into.take().unwrap_or_default())
         });
+        self.search_drop_maps(&mut drops, Some(pos.map(|v| f64::from(v) + 0.5)), false);
         // The primary `block_destroy` event is posted when the queued level events
         // process, with this breaker as its source; the neighbour events the break
         // cascades post sourceless from inside the update, as in vanilla.

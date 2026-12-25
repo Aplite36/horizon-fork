@@ -3451,14 +3451,14 @@ fn keep_patch_entry(
 }
 
 /// `ItemStack.applyComponentsAndValidate`: commit a patch only when the
-/// resulting components and the original count pass `validateStrict`.
+/// resulting components and the original count pass `validateStrict`. True when it did.
 pub fn apply_components_and_validate(
     stack: &mut ItemStack,
     patch: &horizon_core::nbt::Compound,
     items: &crate::items::Items,
-) {
+) -> bool {
     let Ok(patch) = component_values::decode_live_patch(patch, &items.component_registry) else {
-        return;
+        return false;
     };
     let prototype = items.component_defaults.get(&*stack.item);
     let mut merged = match components_tag(stack.damage, stack.data()) {
@@ -3505,9 +3505,11 @@ pub fn apply_components_and_validate(
             candidate.data_mut().bundle_selected = old.bundle_selected;
         }
     }
-    if validate_strict(&candidate, items) {
+    let valid = validate_strict(&candidate, items);
+    if valid {
         *stack = candidate;
     }
+    valid
 }
 
 /// `ItemStack.validateComponents`' contained-stack rules, in vanilla's

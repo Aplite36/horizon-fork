@@ -160,6 +160,32 @@ mod command_exploration_map_tests {
         assert_eq!(ids, [Some(2); 2]);
         assert_eq!(game.inventory[4], game.inventory[5]);
         assert_eq!(game.maps.last_id, Some(2));
+        // The same for the pieces in a box, and for those a block drops on its own.
+        let map = "{type:\"minecraft:item\",name:\"minecraft:map\",modifier:[{type:\"minecraft:set_components\",components:{\"minecraft:max_stack_size\":1}},{type:\"minecraft:set_count\",count:2},{type:\"minecraft:exploration_map\",destination:\"#minecraft:on_ocean_monument_maps\",skip_existing_chunks:false}]}";
+        assert!(game.run_command(&format!(
+            "execute positioned 0.0 64.0 0.0 run loot replace entity @s hotbar.6 loot {{type:\"minecraft:chest\",pools:[{{rolls:1,entries:[{{type:\"minecraft:item\",name:\"minecraft:shulker_box\",modifier:{{type:\"minecraft:set_contents\",component:\"minecraft:container\",entries:[{map}]}}}}]}}]}}"
+        )));
+        let held = &game.inventory[6]
+            .as_ref()
+            .unwrap()
+            .data()
+            .unwrap()
+            .container;
+        let ids = held.iter().map(|(_, map)| map.data().unwrap().map_id);
+        assert_eq!(ids.collect::<Vec<_>>(), [Some(3); 2]);
+        let (map, _) = horizon_core::nbt::parse_snbt(map).unwrap();
+        let map = horizon_client::scoreboard::tag_to_json(&map);
+        let table = serde_json::json!({"pools": [{"rolls": 1, "entries": [map]}]});
+        let tables = [("minecraft:blocks/dirt".to_owned(), table)];
+        let mut items = game.items().clone();
+        items.set_loot_tables(Arc::new(tables.into_iter().collect()));
+        game.server_items = Some(Arc::new(items));
+        assert!(game.run_command("setblock 4 201 4 dirt"));
+        let before = game.dropped.len();
+        assert!(game.run_command("setblock 4 201 4 air destroy"));
+        let ids = game.dropped[before..].iter();
+        let ids = ids.map(|item| item.stack.data().unwrap().map_id);
+        assert_eq!(ids.collect::<Vec<_>>(), [Some(4); 2]);
     }
 }
 

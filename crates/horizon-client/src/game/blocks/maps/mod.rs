@@ -1280,13 +1280,46 @@ impl Game<'_> {
         let mut container = std::mem::take(&mut data.container);
         let mut bundle = std::mem::take(&mut data.bundle_contents);
         let mut charged = std::mem::take(&mut data.charged);
-        container.retain_mut(|(_, held)| self.search_loot_maps(held, origin));
-        bundle.retain_mut(|held| self.search_loot_maps(held, origin));
-        charged.retain_mut(|held| self.search_loot_maps(held, origin));
+        let last = &mut None;
+        container.retain_mut(|(_, held)| self.search_map_piece(held, origin, last));
+        bundle.retain_mut(|held| self.search_map_piece(held, origin, last));
+        charged.retain_mut(|held| self.search_map_piece(held, origin, last));
         let data = item.data_mut();
         (data.container, data.bundle_contents, data.charged) = (container, bundle, charged);
         item.tidy();
         true
+    }
+    /// [`Self::search_loot_maps`] for the next stack of a roll. `searched` is the last one, as it
+    /// was and as it is unless it was discarded: `LootTable.createStackSplitter` splits a stack
+    /// that already is one map, so the pieces after the first are what that one became.
+    pub(super) fn search_map_piece(
+        &mut self,
+        item: &mut ItemStack,
+        origin: Option<[f64; 3]>,
+        searched: &mut Option<(ItemStack, Option<ItemStack>)>,
+    ) -> bool {
+        if !horizon_client::items::holds_pending_map(item) {
+            return true;
+        }
+        let shared = horizon_client::items::take_shared_map(item);
+        let count = item.count;
+        let piece = |whole: &ItemStack| ItemStack {
+            count,
+            ..whole.clone()
+        };
+        if shared
+            && let Some((before, after)) = searched
+            && piece(before) == *item
+        {
+            if let Some(after) = after {
+                *item = piece(after);
+            }
+            return after.is_some();
+        }
+        let before = item.clone();
+        let kept = self.search_loot_maps(item, origin);
+        *searched = Some((before, kept.then(|| item.clone())));
+        kept
     }
     /// The existing exploration-map materialization, shared with command modifiers.
     pub(super) fn materialize_exploration_map(
@@ -1333,30 +1366,13 @@ impl Game<'_> {
         origin: Option<[f64; 3]>,
         keep_empty: bool,
     ) {
-        // The last stack searched: as it was, and as it is unless it was discarded.
-        let mut searched: Option<(ItemStack, Option<ItemStack>)> = None;
+        let mut searched = None;
         drops.retain_mut(|drop| {
-            let shared = horizon_client::items::take_shared_map(drop);
-            let count = drop.count;
-            let piece = |whole: &ItemStack| ItemStack {
-                count,
-                ..whole.clone()
-            };
-            // `LootTable.createStackSplitter` splits a stack that already is one map.
-            let found = match &searched {
-                Some((before, after)) if shared && piece(before) == *drop => {
-                    after.as_ref().map(piece)
-                }
-                _ => {
-                    let before = drop.clone();
-                    let after = self.search_loot_maps(drop, origin).then(|| drop.clone());
-                    searched = Some((before, after.clone()));
-                    after
-                }
-            };
-            let kept = found.is_some();
-            *drop = found.unwrap_or_else(|| ItemStack::new("minecraft:air", 0));
-            kept || keep_empty
+            if self.search_map_piece(drop, origin, &mut searched) {
+                return true;
+            }
+            *drop = ItemStack::new("minecraft:air", 0);
+            keep_empty
         });
     }
     /// The unsearched exploration maps of a container being opened

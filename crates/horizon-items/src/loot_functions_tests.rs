@@ -37,6 +37,15 @@ fn rolled(name: &str, item: &str, modifier: Value) -> (Option<ItemStack>, Legacy
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, value.to_string()).unwrap();
     }
+    // Each names the one before it twice, so a walk of the last one visits the first 2^30 times.
+    for i in (1..=30).filter(|_| name == "map-chain") {
+        let before = format!("example:chain_{}", i - 1);
+        let chain = json!({"type": "minecraft:sequence", "functions": [before, before]});
+        let path = format!("data/example/item_modifier/chain_{i}.json");
+        fs::write(root.join(path), chain.to_string()).unwrap();
+        let first = root.join("data/example/item_modifier/chain_0.json");
+        fs::write(first, lore("a").to_string()).unwrap();
+    }
     let defaults = horizon_world::item_defaults::shared(&root).unwrap();
     let items = Items::catalog(&root, &PackOverlay::NONE, &defaults).unwrap();
     let loot = Arc::new(LootData::load(&root, &PackOverlay::NONE, &defaults).unwrap());
@@ -185,6 +194,26 @@ fn a_map_search_waits_for_the_game() {
     );
     let (filtered, _) = rolled("map-filtered", "map", json!([map, found]));
     assert!(take_pending_map(&mut filtered.unwrap()).unwrap().required);
+    let otherwise = |on_fail: Value| {
+        json!({"type": "minecraft:filtered",
+            "item_filter": {"predicates": {"minecraft:map_id": {}}}, "on_fail": on_fail})
+    };
+    let discard = json!({"type": "minecraft:discard"});
+    let both = json!({"type": "minecraft:filtered", "item_filter": {}, "on_pass": discard, "on_fail": discard});
+    for (name, on_fail, required) in [
+        ("map-both", both, true),
+        ("map-chain", json!("example:chain_30"), false),
+    ] {
+        let (kept, _) = rolled(name, "map", json!([map, otherwise(on_fail)]));
+        let pending = take_pending_map(&mut kept.unwrap()).unwrap();
+        assert_eq!(pending.required, required, "{name}");
+    }
+    // `ItemStack.applyComponentsAndValidate` takes back a patch that leaves two in a stack of one.
+    let refused = json!([{"type": "minecraft:set_count", "count": 2}, map, {"type": "minecraft:set_components",
+        "components": {"minecraft:map_id": 7, "minecraft:max_stack_size": 1}}]);
+    assert!(has_pending_map(
+        &rolled("map-refused", "map", refused).0.unwrap()
+    ));
     assert_eq!(rolled("no-map", "map", found).0, None);
     let stick = json!({"type": "minecraft:set_item", "item": "minecraft:stick"});
     let removed =

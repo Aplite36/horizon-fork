@@ -2094,7 +2094,8 @@ impl LootData {
         if let Some(search) = stack.exploration.take() {
             stack.map = false;
             let unfound = self.item_matches(&f["item_filter"], stack);
-            let required = search.required || unfound != pass && self.discards(branch(unfound));
+            let required = search.required
+                || unfound != pass && self.discards(branch(unfound), &mut HashMap::new());
             stack.map = true;
             stack.exploration = Some(Box::new(ExplorationMap {
                 required,
@@ -2103,20 +2104,30 @@ impl LootData {
         }
         branch(pass)
     }
-    /// Whether the `modifier` `m` discards every stack.
-    fn discards(&self, m: &Value) -> bool {
+    /// Whether the `modifier` `m` discards every stack. `known` holds the answers for the named
+    /// ones, which can name each other over and over.
+    fn discards(&self, m: &Value, known: &mut HashMap<String, bool>) -> bool {
         let Some(_level) = nesting::enter() else {
             return false;
         };
         match m {
-            Value::String(_) => self.named_modifiers(m).iter().any(|(id, f)| {
-                nesting::follow("modifier", id).is_some_and(|_active| self.discards(f))
+            Value::String(_) => self.named_modifiers(m).into_iter().any(|(id, f)| {
+                if let Some(answer) = known.get(&id) {
+                    return *answer;
+                }
+                let answer =
+                    nesting::follow("modifier", &id).is_some_and(|_active| self.discards(f, known));
+                known.insert(id, answer);
+                answer
             }),
-            Value::Array(list) => list.iter().any(|f| self.discards(f)),
+            Value::Array(list) => list.iter().any(|f| self.discards(f, known)),
             _ if !m["condition"].is_null() => false,
             _ => match m["type"].as_str() {
                 Some("minecraft:discard") => true,
-                Some("minecraft:sequence") => self.discards(&m["functions"]),
+                Some("minecraft:sequence") => self.discards(&m["functions"], known),
+                Some("minecraft:filtered") => {
+                    self.discards(&m["on_pass"], known) && self.discards(&m["on_fail"], known)
+                }
                 _ => false,
             },
         }

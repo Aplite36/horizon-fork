@@ -3933,15 +3933,16 @@ impl<R: RandomSource> LootContext<'_, R> {
                     }
                 }
                 "minecraft:set_components" => {
-                    apply_components(stack, &f["components"], self.items);
+                    let applied = apply_components(stack, &f["components"], self.items);
                     // The patch replaces or removes the `map_id` the search would set.
-                    if f["components"]
-                        .as_object()
-                        .into_iter()
-                        .flatten()
-                        .any(|(key, _)| {
-                            loot_namespaced(key.trim_start_matches('!')) == "minecraft:map_id"
-                        })
+                    if applied
+                        && f["components"]
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                            .any(|(key, _)| {
+                                loot_namespaced(key.trim_start_matches('!')) == "minecraft:map_id"
+                            })
                     {
                         *map = None;
                     }
@@ -3996,7 +3997,7 @@ fn loot_namespaced(id: &str) -> String {
 /// pre-patch stack whole, as vanilla's `restorePatch` does. The validating
 /// port is the one `/item modify` uses; modelled components (a potion's
 /// contents, a book's pages) land in their fields through it too.
-fn apply_components(stack: &mut ItemStack, patch: &Value, items: &Items) {
+fn apply_components(stack: &mut ItemStack, patch: &Value, items: &Items) -> bool {
     use horizon_core::nbt::Tag;
     let mut compound = horizon_core::nbt::Compound::new();
     for (key, value) in patch.as_object().into_iter().flatten() {
@@ -4016,7 +4017,7 @@ fn apply_components(stack: &mut ItemStack, patch: &Value, items: &Items) {
         };
         compound.insert(key.as_str().into(), value);
     }
-    crate::item_data::apply_components_and_validate(stack, &compound, items);
+    crate::item_data::apply_components_and_validate(stack, &compound, items)
 }
 
 /// The items engine's stack as the loot engine's (`LootStack`), for a mod's

@@ -1561,7 +1561,15 @@ impl Game<'_> {
         });
         let existing_dropped = before.as_ref().map(|_| self.provenance_dropped_snapshot());
         let actor = self.provenance_on().then(|| self.block_drop_actor());
+        let mut searched = None;
         for mut s in spill.spawns {
+            // A broken block's ORIGIN, while its drops are still together.
+            if let Some(pos) = s.mint_at {
+                let origin = Some(pos.map(|v| f64::from(v) + 0.5));
+                if !self.search_map_piece(&mut s.stack, origin, &mut searched) {
+                    continue;
+                }
+            }
             if let (Some(actor), Some(pos)) = (actor, s.mint_at) {
                 self.provenance_minted(
                     [&mut s.stack],
