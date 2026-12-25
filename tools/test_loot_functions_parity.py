@@ -347,7 +347,7 @@ CASES = [
      [fn('set_firework_explosion', shape='star'),
       when(components={'firework_explosion': {'shape': 'star', 'has_trail': False}}, **BRANCH)]),
     ('exact star in a rocket', 'firework_rocket',
-     [fn('set_fireworks', explosions=[{'shape': 'star', 'colors': [255]}]),
+     [fn('set_fireworks', explosions={'values': [{'shape': 'star', 'colors': [255]}], 'mode': 'replace_all'}),
       when(components={'fireworks': {'flight_duration': 1, 'explosions': [
           {'shape': 'star', 'colors': [255], 'fade_colors': [], 'has_twinkle': False}]}}, **BRANCH)]),
     # `PatchedDataComponentMap.fromPatch`: another item, or a saved one, drops redundant patches.

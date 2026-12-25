@@ -16,6 +16,7 @@ pub mod ingredient_components;
 use crate::items::{ItemInfo, ItemStack};
 use horizon_core::equipment_slot::EquipmentSlot;
 use horizon_core::nbt::{JavaString, Tag};
+use horizon_world::item_predicate::unsigned_byte_of;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One item attribute modifier, as `ItemAttributeModifiers.Entry` holds it.
@@ -3114,9 +3115,8 @@ fn decode_component_patch(
         fireworks: seen.fireworks.map(|f| {
             let flight = f
                 .get("flight_duration")
-                .and_then(int)
-                .unwrap_or(0)
-                .clamp(0, 255) as u8;
+                .and_then(unsigned_byte_of)
+                .unwrap_or(0);
             let explosions = match f.get("explosions") {
                 Some(Tag::List(list)) => list.iter().map(explosion_from).collect(),
                 _ => Vec::new(),
@@ -3657,6 +3657,18 @@ pub fn command_components(text: &str) -> Result<Tag, String> {
 mod tests {
     use super::*;
     use crate::banner_layer::BannerLayer;
+
+    /// `ExtraCodecs.UNSIGNED_BYTE`: a flight duration above 127 is saved as a negative byte.
+    #[test]
+    fn a_long_flight_survives_a_save() {
+        for saved in ["200", "-56b"] {
+            let tag = patch(&format!(
+                "{{\"minecraft:fireworks\":{{flight_duration:{saved}}}}}"
+            ));
+            let (_, data) = decode_components(Some(&Tag::Compound(tag)));
+            assert_eq!(data.unwrap().fireworks, Some((200, Vec::new())), "{saved}");
+        }
+    }
 
     #[test]
     fn set_components_applies_prototype_rules_before_accepting_the_patch() {
