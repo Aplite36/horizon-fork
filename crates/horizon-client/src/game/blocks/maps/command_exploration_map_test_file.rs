@@ -145,7 +145,7 @@ mod command_exploration_map_tests {
             Some(&Tag::compound([("a", Tag::Int(1))]))
         );
         // One roll that `LootTable.createStackSplitter` splits is one map.
-        let table = "{type:\"minecraft:chest\",pools:[{rolls:1,entries:[{type:\"minecraft:item\",name:\"minecraft:map\",modifier:[{type:\"minecraft:set_count\",count:2},{type:\"minecraft:set_components\",components:{\"minecraft:max_stack_size\":1}},{type:\"minecraft:exploration_map\",destination:\"#minecraft:on_ocean_monument_maps\",skip_existing_chunks:false}]}]}]}";
+        let table = "{type:\"minecraft:chest\",pools:[{rolls:1,entries:[{type:\"minecraft:item\",name:\"minecraft:map\",modifier:[{type:\"minecraft:set_components\",components:{\"minecraft:max_stack_size\":1}},{type:\"minecraft:set_count\",count:2},{type:\"minecraft:exploration_map\",destination:\"#minecraft:on_ocean_monument_maps\",skip_existing_chunks:false}]}]}]}";
         assert!(game.run_command(&format!(
             "execute positioned 0.0 64.0 0.0 run loot replace entity @s hotbar.4 2 loot {table}"
         )));
