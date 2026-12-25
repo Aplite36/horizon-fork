@@ -2384,7 +2384,7 @@ impl<'a> Plan<'a> {
             "creative-inventory.json" => self.creative_tabs(doc)?,
             "block-behaviours.json" => {
                 states(doc, "states", false, false)?;
-                block_rules::patch_behaviours_states(&self.blocks, doc);
+                block_rules::patch_behaviours_states(&self.blocks, doc)?;
                 if let Some(J::Arr(state_rows)) = doc.at("states") {
                     for b in &self.blocks {
                         let Some(instrument) = b.decl.properties.instrument else {
@@ -2841,7 +2841,7 @@ impl<'a> Plan<'a> {
     /// The creative inventory (`creative-inventory.json`): each mod tab after
     /// vanilla's, ten to a page (the top row's first
     /// five columns, then the bottom row's), with only the items the game has;
-    /// the mods' new items join the search tab under their English names.
+    /// keep the new items in registry order for the search fallback.
     fn creative_tabs(&self, doc: &mut J) -> Result<()> {
         let Some(J::Arr(tabs)) = doc.at("tabs") else {
             return Err("no tabs".into());
@@ -2856,9 +2856,6 @@ impl<'a> Plan<'a> {
         };
         // Blocks' items are among `items` already.
         let new: Vec<&str> = self.items.iter().map(|i| i.rename.to.as_str()).collect();
-        let search = tabs
-            .iter()
-            .position(|t| matches!(t.get("type"), Some(J::Str(k)) if k == "SEARCH"));
         let known = |id: &str| new.contains(&id) || self.vanilla_items.contains(id);
         for (i, tab) in self.tabs.iter().enumerate() {
             let slot = i % 10;
@@ -2883,7 +2880,7 @@ impl<'a> Plan<'a> {
             row.set("items", J::Arr(items));
             tabs.push(row);
         }
-        if let Some(search) = search {
+        if !new.is_empty() {
             let name = |id: &str| {
                 let (ns, path) = id.split_once(':').unwrap_or(("", id));
                 ["item", "block"]
@@ -2892,22 +2889,16 @@ impl<'a> Plan<'a> {
                     .cloned()
                     .unwrap_or_else(|| path.to_owned())
             };
-            let tab = &mut tabs[search];
-            for (key, add) in [
-                ("items", new.iter().map(|id| stack(id)).collect::<Vec<_>>()),
-                (
-                    "lines",
-                    new.iter()
-                        .map(|id| J::Arr(vec![J::Str(name(id))]))
+            // Keep these separate from vanilla's permission-indexed Search export.
+            // Only the built tabs tell us which items still need a bare stack.
+            doc.set(
+                "mod_items",
+                J::Arr(
+                    new.into_iter()
+                        .map(|id| J::Arr(vec![J::Str(id.to_owned()), J::Str(name(id))]))
                         .collect(),
                 ),
-                // shortcut: a mod item's tags aren't searched by (#tag) yet.
-                ("tags", new.iter().map(|_| J::Arr(Vec::new())).collect()),
-            ] {
-                if let Some(J::Arr(list)) = tab.get_mut(key) {
-                    list.extend(add);
-                }
-            }
+            );
         }
         Ok(())
     }
@@ -3955,7 +3946,12 @@ fn tables(base: &Path, plan: &Plan, overlay: &Overlay<'_>, jobs: &[(&str, u64)])
             let (mut named, _) = nbt::read_named(&fs::read(&path)?, Limits::tables())
                 .map_err(|e| format!("{name}: {e}"))?;
             plan.nbt(&mut named.tag);
-            if name == "cached-collision.nbt" || name == "worldgen/blocks/cached-collision.nbt" {
+            if matches!(
+                name,
+                "cached-collision.nbt"
+                    | "worldgen/blocks/cached-collision.nbt"
+                    | "worldgen/blocks/cached-support.nbt"
+            ) {
                 plan.declared_shapes(&mut named.tag, true)?;
             } else if name == "occlusion.nbt" {
                 plan.declared_shapes(&mut named.tag, false)?;

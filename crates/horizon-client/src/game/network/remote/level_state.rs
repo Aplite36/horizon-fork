@@ -2,7 +2,53 @@
 
 use super::*;
 
+fn synced_enchantment_tags(
+    registries: &Dynamic,
+) -> Option<std::collections::HashMap<String, Vec<Arc<str>>>> {
+    let entries = registries.registries.get("minecraft:enchantment")?;
+    let tags = registries.tags.get("minecraft:enchantment")?;
+    Some(
+        tags.iter()
+            .map(|(tag, ids)| {
+                let members = ids
+                    .iter()
+                    .filter_map(|&id| usize::try_from(id).ok())
+                    .filter_map(|id| entries.get(id))
+                    .map(|(name, _)| Arc::from(name.as_str()))
+                    .collect();
+                (tag.clone(), members)
+            })
+            .collect(),
+    )
+}
+
 impl Game<'_> {
+    /// Build the remote enchantment table from the same registry snapshot's
+    /// definitions and enchantment tags.
+    pub(in crate::game) fn synced_enchantments(
+        &self,
+        registries: &Dynamic,
+    ) -> Result<Option<Arc<horizon_client::enchant::Enchantments>>> {
+        let entries: Vec<(&str, serde_json::Value)> = registries
+            .registries
+            .get("minecraft:enchantment")
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, data)| {
+                Some((
+                    name.as_str(),
+                    horizon_client::scoreboard::tag_to_json(data.as_ref()?),
+                ))
+            })
+            .collect();
+        let tags = synced_enchantment_tags(registries);
+        Ok(self
+            .stations()
+            .enchantments
+            .with_entries_and_tags(entries.iter().map(|(n, v)| (*n, v)), tags)?
+            .map(Arc::new))
+    }
+
     pub(super) fn set_registries_body(&mut self, mut registries: Arc<Dynamic>) -> Result<()> {
         let older = self
             .remote
@@ -31,24 +77,9 @@ impl Game<'_> {
     }
     fn apply_registries(&mut self, registries: Arc<Dynamic>) -> Result<()> {
         registries.check_dimensions()?;
-        let entries: Vec<(&str, serde_json::Value)> = registries
-            .registries
-            .get("minecraft:enchantment")
-            .into_iter()
-            .flatten()
-            .filter_map(|(name, data)| {
-                Some((
-                    name.as_str(),
-                    horizon_client::scoreboard::tag_to_json(data.as_ref()?),
-                ))
-            })
-            .collect();
         let enchantments = self
-            .stations()
-            .enchantments
-            .with_entries(entries.iter().map(|(n, v)| (*n, v)))
-            .map_err(|why| format!("enchantment registry: {why}"))?
-            .map(Arc::new);
+            .synced_enchantments(&registries)
+            .map_err(|why| format!("enchantment registry: {why}"))?;
         let banners = self.stations().banners.synced(&registries).map(Arc::new);
         let items = self.server_items(&registries);
         let files = Arc::new(horizon_client::lan::data::world::Definitions::received(
@@ -146,6 +177,7 @@ impl Game<'_> {
             r.registries = registries;
             r.resolve_clocks();
         }
+        self.refresh_prediction_epoch();
         self.sync_enchantment_registries();
         self.invalidate_tagged_shader_ids();
         Ok(())
@@ -506,5 +538,41 @@ impl Game<'_> {
                 icon,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod synced_enchantment_tests {
+    use super::synced_enchantment_tags;
+    use horizon_protocol::packets::configuration::{RegistryTags, TagEntry, UpdateTags};
+    use horizon_protocol::registry::Dynamic;
+    use std::sync::Arc;
+
+    #[test]
+    fn synced_enchantment_tags_resolve_ids_from_same_snapshot() {
+        let mut registries = Dynamic::default();
+        assert!(synced_enchantment_tags(&registries).is_none());
+        registries.registries.insert(
+            "minecraft:enchantment".into(),
+            vec![
+                ("minecraft:sharpness".into(), None),
+                ("minecraft:smite".into(), None),
+            ],
+        );
+        assert!(synced_enchantment_tags(&registries).is_none());
+        registries.add_tags(&UpdateTags {
+            registries: vec![RegistryTags {
+                registry: "minecraft:enchantment".into(),
+                tags: vec![TagEntry {
+                    name: "horizon:enchantment/minecraft/sharpness/exclusive_set".into(),
+                    ids: vec![1, -1, 9],
+                }],
+            }],
+        });
+        let tags = synced_enchantment_tags(&registries).unwrap();
+        assert_eq!(
+            tags["horizon:enchantment/minecraft/sharpness/exclusive_set"],
+            vec![Arc::<str>::from("minecraft:smite")]
+        );
     }
 }

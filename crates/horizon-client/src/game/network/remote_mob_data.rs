@@ -413,7 +413,7 @@ pub(super) fn apply(
             // Mannequin.DATA_PROFILE (after Avatar's two): whose skin it
             // wears; update_remote_skins resolves it like a tab player's.
             (Species::Mannequin, 17, Value::Profile(profile)) => {
-                m.profile = Some(profile.clone());
+                m.profile = Some((**profile).clone());
             }
             // Mannequin.DATA_IMMOVABLE and DATA_DESCRIPTION (an empty one is hidden).
             (Species::Mannequin, 18, Value::Bool(immovable)) => m.extra.immovable = *immovable,
@@ -1870,7 +1870,7 @@ mod tests {
         };
         apply(
             &mut m,
-            &[(17, s::RESOLVABLE_PROFILE, Value::Profile(profile.clone()))],
+            &[(17, s::RESOLVABLE_PROFILE, Value::Profile(Box::new(profile.clone())))],
         );
         assert_eq!(m.profile, Some(profile));
     }

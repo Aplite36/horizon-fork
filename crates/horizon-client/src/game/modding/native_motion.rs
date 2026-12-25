@@ -202,6 +202,22 @@ impl Game<'_> {
         })
     }
 
+    /// `PlayerRef::hold_up`: the hub counts the player as standing on something
+    /// (`Hub::hold_up`), and what it has fallen so far is forgotten. False for a stale or
+    /// unavailable player, and on a client.
+    pub(super) fn player_hold_up(&mut self, player: PlayerRef) -> bool {
+        use super::commands::Target;
+        let conn = match self.native_entity_target(player.entity()) {
+            Some(Target::Player) => self.lan_acting,
+            Some(Target::Guest(conn)) => Some(conn),
+            _ => return false,
+        };
+        // False only for a guest whose body the server hasn't made yet, which hasn't fallen.
+        self.entity_reset_fall_distance(player.entity());
+        // The server's own player has no moves to judge.
+        conn.is_none_or(|conn| self.lan.as_mut().is_some_and(|host| host.hub.hold_up(conn)))
+    }
+
     /// The four collision flags `Entity.move` left on a player's body, copied without rescanning
     /// collisions. Covers the local player's client prediction and a server-owned body
     /// (integrated-server host or fake player) that ran the local move path; connected server

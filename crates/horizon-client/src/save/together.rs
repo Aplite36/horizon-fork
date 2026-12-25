@@ -35,7 +35,13 @@ pub struct EntityEdit {
 /// The edits of a folder's entity records that are not on the disk, by their place in the queue. Whoever reads a record
 /// makes them. Locked after the pending writes, before the set of chunks with a record.
 #[derive(Default)]
-pub struct Edits(HashMap<Key, BTreeMap<u64, Edit>>);
+pub struct Edits(HashMap<Key, BTreeMap<u64, Edit>>, HashMap<Key, Readers>);
+
+#[derive(Default)]
+struct Readers {
+    count: usize,
+    generation: u64,
+}
 
 struct Edit {
     edit: Arc<EntityEdit>,
@@ -52,6 +58,40 @@ enum State {
 }
 
 impl Edits {
+    /// An edit can appear and reach disk entirely within one read. Keep a
+    /// generation only for chunks being read, under the same lock as the edits.
+    pub(super) fn begin_read(&mut self, key: Key) -> (u64, Vec<Arc<EntityEdit>>) {
+        let readers = self.1.entry(key).or_default();
+        readers.count += 1;
+        (readers.generation, self.visible(key))
+    }
+
+    pub(super) fn visible(&self, key: Key) -> Vec<Arc<EntityEdit>> {
+        self.0
+            .get(&key)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+            .filter(|edit| edit.state != State::New)
+            .map(|edit| edit.edit.clone())
+            .collect()
+    }
+
+    fn changed(&mut self, key: Key) {
+        if let Some(readers) = self.1.get_mut(&key) {
+            readers.generation += 1;
+        }
+    }
+
+    pub(super) fn finish_read(&mut self, key: Key, generation: u64) -> bool {
+        let readers = self.1.get_mut(&key).unwrap();
+        let current = readers.generation == generation;
+        readers.count -= 1;
+        if readers.count == 0 {
+            self.1.remove(&key);
+        }
+        current
+    }
+
     pub(super) fn on_their_way(&self, key: &Key) -> bool {
         self.0.contains_key(key)
     }
@@ -60,10 +100,12 @@ impl Edits {
     }
     /// The whole record of `key` is queued: it has what edits before it change.
     pub(super) fn replaced(&mut self, key: &Key) {
+        self.changed(*key);
         self.0.remove(key);
     }
     /// The edits before `sequence` that failed have no say in what becomes of `entities`.
     fn settle(&mut self, key: Key, sequence: u64, entities: &HashSet<Uuid>) {
+        self.changed(key);
         let Some(edits) = self.0.get_mut(&key) else {
             return;
         };
@@ -148,6 +190,7 @@ impl Registered {
         for key in self.chunks.keys() {
             if let Some(edit) = (edits.0.get_mut(key)).and_then(|e| e.get_mut(&self.sequence)) {
                 edit.state = State::Queued;
+                edits.changed(*key);
             }
         }
     }
@@ -303,7 +346,7 @@ impl Running {
                 }
             }
         }
-        let mut failed = write_entity_records(target, &losses);
+        let mut failed = write_entity_records(target, self.registered.sequence, &losses);
         for key in failed.keys() {
             held.extend(&removals[key]);
         }
@@ -385,15 +428,10 @@ impl Running {
         if let Some((sequence, record)) = older {
             // It is still there although its turn is over: its write failed.
             self.older.insert(key, sequence);
-            return Ok(
-                match record
-                    .as_ref()
-                    .and_then(|record| record.tag.get("Entities"))
-                {
-                    Some(Tag::List(list)) => list.clone(),
-                    _ => Vec::new(),
-                },
-            );
+            return Ok(record
+                .as_ref()
+                .and_then(|record| record_entities(&record.tag))
+                .unwrap_or_default());
         }
         stored_entities(target, key)
     }
@@ -413,7 +451,7 @@ impl Running {
             if whole.len() < gains.len() {
                 self.wait();
             }
-            let failed = write_entity_records(target, &gains);
+            let failed = write_entity_records(target, self.registered.sequence, &gains);
             self.on_disk(target, whole, &failed);
             self.go_on(failed.into_values().next().map_or(Ok(()), Err))
         });
@@ -555,27 +593,28 @@ fn stored_entities(target: &Target<'_>, (x, z): (i32, i32)) -> Result<Vec<Tag>> 
         let record = read_region_record(target.root, target.cache, None, "entities", x, z)?;
         let Some(mut record) = record else {
             // None, or one that is cut off: that one is marked, to be copied before it is written over.
-            damaged_entities::is_damaged(target.root, target.cache, target.damaged, (x, z))?;
+            damaged_entities::mark_damage(target.root, target.cache, target.damaged, (x, z))?;
             return Ok(Vec::new());
         };
         upgrade_record(Folder::Entities, &mut record, || None)?;
-        if let Tag::Compound(mut fields) = record.tag
-            && let Some(Tag::List(list)) = fields.remove(&"Entities".into())
-        {
-            return Ok(list);
-        }
-        Err(format!("the entities of chunk {x},{z} cannot be read").into())
+        // The record written from these says that they have their effects' modifiers.
+        record_entities(&record.tag)
+            .ok_or_else(|| format!("the entities of chunk {x},{z} cannot be read").into())
     };
     list().or_else(|error| {
         // As a load of it: a damaged record has no entities, and any other that does not read stays as it is.
         let damaged =
-            damaged_entities::is_damaged(target.root, target.cache, target.damaged, (x, z));
+            damaged_entities::mark_damage(target.root, target.cache, target.damaged, (x, z));
         damaged?.then(Vec::new).ok_or(error)
     })
 }
 
 /// Gives back the chunks whose record is not on the disk, with why.
-fn write_entity_records(target: &Target<'_>, records: &[(Key, Record)]) -> HashMap<Key, String> {
+fn write_entity_records(
+    target: &Target<'_>,
+    sequence: u64,
+    records: &[(Key, Record)],
+) -> HashMap<Key, String> {
     if records.is_empty() {
         return HashMap::new();
     }
@@ -615,13 +654,21 @@ fn write_entity_records(target: &Target<'_>, records: &[(Key, Record)]) -> HashM
     if let Some(error) = failures.batch.take() {
         failures.fail(records.iter().map(|(key, _)| *key), error);
     }
+    // A newer whole record marks itself present at registration. Keep its
+    // mark even if this earlier edit has just erased the record on disk.
+    let pending = target.queue.lock().unwrap_or_else(|e| e.into_inner());
     let mut present = target.records.lock().unwrap_or_else(|e| e.into_inner());
     for (key, record) in records {
         if failures.records.contains_key(key) {
             continue;
         }
         if matches!(record, Record::Delete) {
-            present.remove(key);
+            if pending
+                .get(&(Folder::Entities, key.0, key.1))
+                .is_none_or(|(at, _)| *at < sequence)
+            {
+                present.remove(key);
+            }
         } else {
             present.insert(*key);
         }
@@ -636,6 +683,8 @@ impl SaveDir {
     }
 
     /// Queues `job` as one write. Nothing is queued once `fence` is set, and `job` is forgotten then.
+    /// A removal can overlap another region's whole save of the source chunk.
+    /// Additions go only to chunks the submitting region holds.
     pub fn save_together(&self, mut job: Together, fence: Option<&AtomicBool>) -> Result<()> {
         let _turn = self.together.lock().unwrap_or_else(|e| e.into_inner());
         let mut registered = self.register_edits(&job.entities);
@@ -701,6 +750,7 @@ impl SaveDir {
         if wait {
             self.wait_for_saves_together(Duration::from_secs(60));
         }
+        let _turn = self.together.lock().unwrap_or_else(|e| e.into_inner());
         let mut entities: HashMap<Key, EntityEdit> = HashMap::new();
         let edits = self.entity_edits.lock().unwrap_or_else(|e| e.into_inner());
         if (edits.0.values().flat_map(BTreeMap::values)).any(|edit| edit.state != State::Failed) {
@@ -732,27 +782,11 @@ impl SaveDir {
         self.submit(write)
     }
 
-    /// What is on its way to the entity record of the chunk, or failed.
-    pub(super) fn edits_of(&self, x: i32, z: i32) -> Vec<Arc<EntityEdit>> {
-        let edits = self.entity_edits.lock().unwrap_or_else(|e| e.into_inner());
-        let of = edits.0.get(&(x, z)).into_iter().flat_map(BTreeMap::values);
-        (of.filter(|edit| edit.state != State::New))
-            .map(|edit| edit.edit.clone())
-            .collect()
-    }
-
-    /// Whether [`Self::edits_of`] still gives these.
-    pub(super) fn edits_are(&self, (x, z): Key, edits: &[Arc<EntityEdit>]) -> bool {
-        let now = self.edits_of(x, z);
-        now.len() == edits.len() && now.iter().zip(edits).all(|(a, b)| Arc::ptr_eq(a, b))
-    }
-
     /// Once a region's fence is set: waits for what it queued before, up to `limit`. Its entities can be read
     /// again after that.
     pub fn wait_for_saves_together(&self, limit: Duration) -> bool {
         // Whatever is being queued right now is in the queue after this.
         let turn = self.together.lock();
-        drop(turn);
         let (tell, done) = mpsc::channel();
         let job = Together {
             entities: HashMap::new(),
@@ -762,12 +796,15 @@ impl SaveDir {
             })),
         };
         let write = writes::Submission {
+            receipt: None,
             batch: (Folder::Entities, Vec::new()),
             poi: Vec::new(),
             reply: None,
             together: Some(Running::new(job, self.register_edits(&HashMap::new()))),
         };
-        self.submit(write).is_ok() && done.recv_timeout(limit).is_ok()
+        let submitted = self.submit(write).is_ok();
+        drop(turn);
+        submitted && done.recv_timeout(limit).is_ok()
     }
 }
 

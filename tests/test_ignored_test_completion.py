@@ -262,7 +262,7 @@ class IgnoredTests(unittest.TestCase):
         self.assertEqual(execute.call_args.args, ("horizon-client-lib", [], 2, 3))
 
     def daily_main(self, shards, rows, run):
-        report = Path(tempfile.mkdtemp()) / "report.json"
+        report = Path(self.enterContext(tempfile.TemporaryDirectory())) / "report.json"
         with patch.object(ignored_tests, "known_failures", return_value={}), \
                 patch.object(ignored_tests, "harness_inputs", return_value={}), \
                 patch.object(ignored_tests, "listed_entries", return_value=rows), \

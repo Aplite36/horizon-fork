@@ -13,3 +13,4 @@ horizon-client game::nether_portal::arrival_list_tests::an_item_that_lands_befor
 horizon-client game::nether_portal::arrival_list_tests::an_unreadable_entity_record_keeps_no_arrival_from_another_chunk lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::arrivals_of_a_region_the_watchdog_lets_go_land_once_though_it_wakes_up lib daily resources
 horizon-client game::nether_portal::arrival_list_tests::the_arrivals_file_is_never_replaced_by_one_with_less lib daily resources
+horizon-client game::nether_portal::arrival_list_tests::a_failed_region_flush_keeps_arrivals_and_does_not_announce_success lib daily resources

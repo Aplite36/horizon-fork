@@ -1131,6 +1131,77 @@ fn creative_tabs_keep_vanilla_items_missing_from_search() {
             "{count:1,id:\"minecraft:knowledge_book\"}",
         ])
     );
+    // Permissions gate the operator tab, not these stacks in an ordinary category.
+    let creative = crate::creative::Creative::from_json(&doc).unwrap();
+    assert_eq!(&creative.search_items()[1..], creative.tabs[1].items);
+}
+
+#[test]
+fn creative_search_lists_tab_variants_once_then_unlisted_items() {
+    let scratch = std::env::temp_dir().join(format!("horizon-search-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    fs::create_dir_all(&scratch).unwrap();
+    fs::write(
+        scratch.join("facts.json"),
+        r#"{"states":[["minecraft:stone"]],"defaults":{"minecraft:stone":0}}"#,
+    )
+    .unwrap();
+    fs::write(
+        scratch.join("gameplay-facts.json"),
+        r#"{"states":[{"item":"minecraft:stone"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        scratch.join("items.json"),
+        r#"{"minecraft:stone":{},"minecraft:stick":{}}"#,
+    )
+    .unwrap();
+    let first = r#"{"title":"Gems","icon":"gems:ruby","items":[
+        {"id":"gems:ruby","components":{"minecraft:custom_name":{"text":"Polished"}}},
+        "gems:opal","minecraft:stone","gems:missing"]}"#;
+    let second = r#"{"title":"More","icon":"gems:opal","items":["gems:opal",
+        {"id":"gems:ruby","components":{"minecraft:custom_name":{"text":"Raw"}}}]}"#;
+    let item = r#"{"template":"minecraft:stick"}"#;
+    let mods = [folder_mod(
+        &scratch.join("gems"),
+        &[
+            ("horizon-mod.toml", &manifest("gems", "")),
+            ("data/gems/horizon/item/amber.json", item),
+            ("data/gems/horizon/item/opal.json", item),
+            ("data/gems/horizon/item/ruby.json", item),
+            ("data/gems/horizon/creative_tab/a.json", first),
+            ("data/gems/horizon/creative_tab/b.json", second),
+        ],
+    )];
+    let plan = Plan::new(&scratch, &mods).unwrap();
+    let mut doc: J = serde_json::from_str(
+        r#"{"tabs":[{
+        "type":"SEARCH","items":["{count:1,id:\"minecraft:stone\"}"],"lines":[["Stone"]],"tags":[[]]
+    }]}"#,
+    )
+    .unwrap();
+    plan.creative_tabs(&mut doc).unwrap();
+    let creative =
+        crate::creative::Creative::from_json(&serde_json::to_value(doc).unwrap()).unwrap();
+    let names = crate::creative::Names::default();
+    assert_eq!(creative.search_results("Polished", &names), [1]);
+    assert_eq!(creative.search_results("Raw", &names), [3]);
+    assert_eq!(creative.search_results("amber", &names), [4]);
+    assert_eq!(
+        creative
+            .search_items()
+            .iter()
+            .map(|s| &*s.item)
+            .collect::<Vec<_>>(),
+        [
+            "minecraft:stone",
+            "gems:ruby",
+            "gems:opal",
+            "gems:ruby",
+            "gems:amber"
+        ]
+    );
+    fs::remove_dir_all(scratch).unwrap();
 }
 
 #[test]

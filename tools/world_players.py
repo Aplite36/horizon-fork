@@ -156,11 +156,35 @@ def clone(world, source, name):
     # Read before anything is written: a damaged file leaves no half-made bot behind.
     described = describe(root)
     new = offline_uuid(name)
-    (data / f'{new}.dat').write_bytes(write_nbt(root_name, with_uuid(root, new)))
-    for sub in ('advancements', 'stats'):
-        saved = world / 'players' / sub / f'{source}.json'
-        if saved.exists():
-            shutil.copyfile(saved, world / 'players' / sub / f'{new}.json')
+    encoded = write_nbt(root_name, with_uuid(root, new))
+    sidecars = []
+    # The world copy can contain nested symlinks (copy_world preserves them).
+    # Resolve both leaf paths and their directory before modifying any clone.
+    # A missing source may be a dangling link outside the copy too.
+    try:
+        resolved_world = world.resolve()
+        for sub in ('advancements', 'stats'):
+            folder = world / 'players' / sub
+            saved = folder / f'{source}.json'
+            destination = folder / f'{new}.json'
+            if not all(path.resolve().is_relative_to(resolved_world)
+                       for path in (folder, saved, destination)):
+                raise RuntimeError(f'could not prepare {name}: {sub} sidecar outside the world copy')
+            if any(path.exists() and not path.is_file() for path in (saved, destination)):
+                raise RuntimeError(f'could not prepare {name}: {sub} sidecar is not a file')
+            sidecars.append((saved, destination, saved.exists()))
+        # Remove stale sidecars before replacing the bot's NBT or copying its
+        # new records. A failed write is a preparation error, not a bad source
+        # to silently skip: the benchmark must not launch a partially updated bot.
+        for saved, destination, present in sidecars:
+            if not present:
+                destination.unlink(missing_ok=True)
+        for saved, destination, present in sidecars:
+            if present:
+                shutil.copyfile(saved, destination)
+        (data / f'{new}.dat').write_bytes(encoded)
+    except OSError as e:
+        raise RuntimeError(f'could not prepare {name}: {type(e).__name__}') from None
     return new, described
 
 
@@ -258,7 +282,10 @@ def main():
         if not name or not dim:
             raise SystemExit(f'--extra {item}: use NAME=DIMENSION')
         extras.append((name, dim))
-    result = assign(world, args.count, args.prefix, extras)
+    try:
+        result = assign(world, args.count, args.prefix, extras)
+    except RuntimeError as e:
+        raise SystemExit(str(e)) from None
     target.write_text(json.dumps(result, indent=1) + '\n')
     os.chmod(target, 0o600)
     per_dimension = {}

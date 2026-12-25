@@ -514,6 +514,14 @@ class ServerBenchWorldTests(unittest.TestCase):
         # Bots on another machine need the server to listen beyond this one.
         self.assertEqual(tomllib.loads(harden_toml(text, bots_via=True))['server']['bind'], '')
 
+    def test_cloning_players_requires_a_source_world(self):
+        with self.assertRaises(SystemExit) as error:
+            parse_args(['--clone-players'])
+        self.assertEqual(error.exception.code, 2)
+        args = parse_args(['--clone-players', '--world', 'source'])
+        self.assertTrue(args.clone_players)
+        self.assertEqual(args.world, Path('source'))
+
     def test_a_world_is_copied_whole_and_without_its_lock(self):
         from tools.server_bench import copy_world
         with tempfile.TemporaryDirectory() as tmp:
@@ -544,6 +552,53 @@ class ServerBenchWorldTests(unittest.TestCase):
             (target / 'level.dat').write_bytes(b'changed by the run')
             self.assertEqual({f.name: f.read_bytes() for f in world.iterdir()},
                              {'level.dat': b'original', 'session.lock': b'original'})
+
+    def test_a_world_copy_rejects_escaping_or_unresolvable_nested_links(self):
+        from tools.server_bench import copy_world
+        for case in ("external directory", "absolute internal directory", "external file", "dangling", "cycle"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                source = folder / 'source'
+                source.mkdir()
+                (source / 'level.dat').write_bytes(b'level')
+                (source / 'session.lock').write_bytes(b'lock')
+                external = folder / 'external'
+                external.mkdir()
+                (external / 'record.dat').write_bytes(b'original')
+                internal = source / 'data'
+                internal.mkdir()
+                (internal / 'record.dat').write_bytes(b'local')
+                link = source / 'players'
+                if case == "external directory":
+                    symlink_or_skip(link, external, target_is_directory=True)
+                elif case == "absolute internal directory":
+                    symlink_or_skip(link, internal, target_is_directory=True)
+                elif case == "external file":
+                    symlink_or_skip(link, external / 'record.dat')
+                elif case == "dangling":
+                    symlink_or_skip(link, Path('missing'))
+                else:
+                    symlink_or_skip(link, Path('players'))
+                with self.assertRaisesRegex(RuntimeError, r'world copy.*players'):
+                    copy_world(source, folder / 'copy')
+                self.assertEqual((external / 'record.dat').read_bytes(), b'original')
+                self.assertEqual((internal / 'record.dat').read_bytes(), b'local')
+                self.assertEqual((source / 'session.lock').read_bytes(), b'lock')
+                self.assertTrue(link.is_symlink())
+
+    def test_a_relative_internal_link_stays_inside_the_world_copy(self):
+        from tools.server_bench import copy_world
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp) / 'source', Path(tmp) / 'copy'
+            (source / 'data').mkdir(parents=True)
+            (source / 'level.dat').write_bytes(b'level')
+            (source / 'data' / 'record.dat').write_bytes(b'original')
+            symlink_or_skip(source / 'players', Path('data'), target_is_directory=True)
+            copy_world(source, target)
+            self.assertEqual((target / 'players').resolve(), (target / 'data').resolve())
+            (target / 'players' / 'record.dat').write_bytes(b'changed')
+            self.assertEqual((source / 'data' / 'record.dat').read_bytes(), b'original')
+            self.assertEqual((target / 'data' / 'record.dat').read_bytes(), b'changed')
 
     def test_regions_alternate_in_the_opposite_order_every_second_round(self):
         from tools.server_bench import sides

@@ -84,7 +84,9 @@ def parse_snbt(text):
         if token == '{':
             out = {}
             while tokens[pos] != '}':
-                key = tokens[pos].strip('"\'')
+                key = tokens[pos]
+                if key[0] in ('"', "'") and key[-1] == key[0]:
+                    key = key[1:-1]  # remove the delimiter, not the key's own quote characters
                 assert tokens[pos + 1] == ':', text
                 pos += 2
                 out[key] = value()

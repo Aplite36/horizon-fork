@@ -486,8 +486,11 @@ fn read_record(
         // data only warns; and a stub whose file is gone is a chunk that is
         // not there (`null`), not a damaged one.
         let path = external_path(directory, chunk);
-        if !path.is_file() {
-            return Ok(None);
+        match fs::metadata(&path) {
+            Ok(meta) if !meta.is_file() => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+            Ok(_) => {}
         }
         let file = File::open(path)?;
         let mut data = Vec::new();

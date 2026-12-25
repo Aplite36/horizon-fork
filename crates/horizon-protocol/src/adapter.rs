@@ -200,6 +200,7 @@ impl ServerVersion {
             pot_decorations_are_items: true,
             trim_material_asset_group: true,
             simple_water_particles: true,
+            potions_end_at_infested: true,
             ..ids::Quirks::NONE
         };
         // Before 26.1 registry entries in components were EitherHolders, damage resistance a tag,
@@ -218,6 +219,7 @@ impl ServerVersion {
         static V26_3: ids::Ids = ids::Ids {
             quirks: ids::Quirks {
                 simple_water_particles: true,
+                potions_end_at_infested: true,
                 ..ids::Quirks::NONE
             },
             ..v26_3_ids::IDS

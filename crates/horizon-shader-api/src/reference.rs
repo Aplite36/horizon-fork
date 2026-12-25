@@ -180,6 +180,26 @@ a pixel. Rebuild points from `scene_depth` with `vec4<f32>(ndc.xy - frame.jitter
 stay unjittered. Under a pack the renderer resolves (no `[[post]]`, gamma light) the key changes nothing: the player's
 TAA jitters the world already.
 
+## `[frame] antialiasing`
+
+`antialiasing = \"engine\"`, only beside `[[post]]` (the check refuses it otherwise): the player's TAA resolves the
+picture the last `[[post]]` pass draws, as it resolves the world of a pack without a chain. With `taa` on, the world
+and the whole chain draw at the `upscaling` ratio's share of the scaled window, jittered by TAA's offset
+(`frame.jitter`), which `view_position` leaves in; the last pass draws at that size too, and TAA, or an upscaler a
+native mod hooked, rebuilds its picture at the scaled window's size before the `[tonemap]` reads it as `previous`. Its
+input is the chain's linear light, blended by a tone-mapped weight. Upscaled, the picture is not sharpened. With
+`taa` off the last pass draws the picture at the window's size, as without the key. So neither that pass nor a
+`[tonemap]` that reads `previous` may assume its size: work in `input.uv` or `input.color`.
+
+A pack with the key must not move the picture in a `[[post]]` pass (lens distortion, a wobble, a screen shake, a zoom):
+TAA and a mod's upscaler find each pixel's last place from the world's depth and motion, which stay where the world
+drew them. Such an effect goes in the `[tonemap]`, which runs after the resolve. Negative and NaN colours reach TAA as
+black.
+
+Without the key the engine anti-aliases nothing under a chain, for a pack that does it itself. That is the default in
+0.2; the next API version's is `\"engine\"`. The design's `\"spatial\"` and `\"temporal\"`
+(docs/design/shader-api-frame.md) are not read yet.
+
 ";
 
 /// `[ray_tracing]`, at the end of the post stage.
@@ -811,7 +831,8 @@ pub fn markdown() -> String {
             While a pack's `[[post]]` chain draws the frame, the player's anti-aliasing settings do not run: `taa`, `fxaa`\n\
             and `upscaling` in `horizon-graphics.txt` have no effect, and the frame's projection is not jittered unless the\n\
             pack asks (`[frame] jitter`), because the last post pass draws the picture itself and Horizon's own resolve, which\n\
-            does TAA, FXAA and TAA upscaling, is the step it replaces. The world is still rendered at `resolutionScale` before the pack reads it.\n\n\
+            does TAA, FXAA and TAA upscaling, is the step it replaces. The world is still rendered at `resolutionScale` before the pack reads it.\n\
+            A pack that asks for it with `[frame] antialiasing = \"engine\"` gets the player's TAA and upscaling back, after its chain.\n\n\
             A pack that wants smooth edges draws them itself, in a post pass: a spatial filter (FXAA, SMAA and the like) works on\n\
             `previous` as it is. A temporal pass cannot do what TAA does here, even though a kept resource and\n\
             `frame.previous_view_projection` give it the last frame: nothing moves the camera by a fraction of a texel from one\n\

@@ -997,7 +997,7 @@ class VerifyGateTests(unittest.TestCase):
               "RUST_ANSWER": "true", "LAUNCHER_ANSWER": "true", "MODAPI_ANSWER": "true",
               "EXTENSION_PAIR": "success", "EXTENSION_PAIR_ANSWER": "true",
               "WINDOWS_WASM_CACHE": "success", "WINDOWS_WASM_CACHE_ANSWER": "true", "ARM64": "success",
-              "ANDROID": "success", "ANDROID_ANSWER": "true"}
+              "ANDROID": "success", "ANDROID_ANSWER": "true", "WGPU_HAL": "success", "WGPU_HAL_ANSWER": "true"}
     # Each part verify-scope can leave out: its result's variable, its job, the answer that decides it, that answer's
     # output, and whether the merge queue leaves the part out too.
     GATED = [("LINT", "verify-lint", "RUST_ANSWER", "rust", False),
@@ -1067,13 +1067,14 @@ class VerifyGateTests(unittest.TestCase):
             "mod_api": "${{ steps.answers.outputs.mod_api }}",
             "extension_pair": "${{ steps.answers.outputs.extension_pair }}",
             "windows_wasm_cache": "${{ steps.answers.outputs.windows_wasm_cache }}",
-            "android": "${{ steps.answers.outputs.android }}"})
+            "android": "${{ steps.answers.outputs.android }}", "wgpu_hal": "${{ steps.answers.outputs.wgpu_hal }}"})
         self.assertEqual(self.answers["env"], {"RUST": "${{ steps.rust.outputs.required }}",
                                                "LAUNCHER": "${{ steps.launcher.outputs.required }}",
                                                "MOD_API": "${{ steps.rust.outputs.mod_api }}",
                                                "EXTENSION_PAIR": "${{ steps.rust.outputs.extension_pair }}",
                                                "WINDOWS_WASM_CACHE": "${{ steps.rust.outputs.windows_wasm_cache }}",
-                                               "ANDROID": "${{ steps.rust.outputs.android }}"})
+                                               "ANDROID": "${{ steps.rust.outputs.android }}",
+                                               "WGPU_HAL": "${{ steps.rust.outputs.wgpu_hal }}"})
 
     def test_windows_cache_and_store_tests_run_as_parallel_legs_on_selected_pull_requests_and_pushes(self):
         job = self.jobs[WINDOWS_WASM_JOB]
@@ -1149,28 +1150,29 @@ class VerifyGateTests(unittest.TestCase):
         self.assertEqual(rust["env"], {"BASE_SHA": "${{ github.event.pull_request.base.sha }}",
                                        "HEAD_SHA": "${{ github.event.pull_request.head.sha }}"})
 
-    def answer(self, rust, launcher, mod_api, windows_wasm_cache="true", android="true", extension_pair="true"):
+    def answer(self, rust, launcher, mod_api, windows_wasm_cache="true", android="true", extension_pair="true",
+               wgpu_hal="true"):
         """(exit code, GITHUB_OUTPUT) of verify-scope's answers step."""
         with tempfile.TemporaryDirectory() as scratch:
             output = Path(scratch) / "output"
             output.write_text("")
             result = self.bash(self.answers["run"], {"RUST": rust, "LAUNCHER": launcher, "MOD_API": mod_api,
                                                      "WINDOWS_WASM_CACHE": windows_wasm_cache,
-                                                     "ANDROID": android, "EXTENSION_PAIR": extension_pair,
+                                                     "WGPU_HAL": wgpu_hal, "ANDROID": android, "EXTENSION_PAIR": extension_pair,
                                                      "GITHUB_OUTPUT": str(output)})
             return result.returncode, output.read_text()
 
     def test_the_answers_are_exactly_true_or_false(self):
-        self.assertEqual(self.answer("true", "false", "false", "false", "false", "false"),
+        self.assertEqual(self.answer("true", "false", "false", "false", "false", "false", "false"),
                          (0, "rust=true\nlauncher=false\nmod_api=false\nextension_pair=false\nwindows_wasm_cache=false\n"
-                             "android=false\n"))
+                             "android=false\nwgpu_hal=false\n"))
         self.assertEqual(self.answer("false", "true", "true", "true"),
                          (0, "rust=false\nlauncher=true\nmod_api=true\nextension_pair=true\nwindows_wasm_cache=true\n"
-                             "android=true\n"))
+                             "android=true\nwgpu_hal=true\n"))
         # A step that didn't run (a push, a manual run, no earlier commit): the part runs.
         self.assertEqual(self.answer("", "", "", "", "", ""),
                          (0, "rust=true\nlauncher=true\nmod_api=true\nextension_pair=true\nwindows_wasm_cache=true\n"
-                             "android=true\n"))
+                             "android=true\nwgpu_hal=true\n"))
         # `if` compares without case: FALSE would skip a part as false does. Refused, as anything else.
         for answers in [("FALSE", "false", "false"), ("false", "False", "false"), ("true", "yes", "true"),
                         ("0", "true", "true"), ("true", "false\nrust=false", "true"), ("true", "true", "FALSE"),
@@ -1179,6 +1181,21 @@ class VerifyGateTests(unittest.TestCase):
                         ("true", "true", "true", "true", "true", "FALSE")]:
             with self.subTest(answers=answers):
                 self.assertNotEqual(self.answer(*answers)[0], 0)
+
+    def test_vendored_tests_run_after_even_a_failed_workspace_suite(self):
+        steps = self.jobs["verify-test"]["steps"]
+        workspace = next(i for i, step in enumerate(steps) if "--workspace --lib --bins --tests" in step.get("run", ""))
+        vendored = next(i for i, step in enumerate(steps) if step.get("id") == "wgpu_hal")
+        self.assertLess(workspace, vendored)
+        self.assertEqual(steps[vendored]["if"],
+                         "!cancelled() && github.event_name == 'pull_request' && needs.verify-scope.outputs.wgpu_hal != 'false'")
+
+    def test_selected_vendored_tests_must_finish_on_pull_requests(self):
+        for result in ("skipped", "failure", "cancelled", ""):
+            self.assertFalse(self.passes(WGPU_HAL=result))
+        self.assertTrue(self.passes(WGPU_HAL="skipped", WGPU_HAL_ANSWER="false"))
+        self.assertTrue(self.passes(WGPU_HAL="", WGPU_HAL_ANSWER="false", RUST_ANSWER="false", TEST="skipped"))
+        self.assertTrue(self.passes(WGPU_HAL="skipped", EVENT="merge_group"))
 
     def test_a_part_left_out_passes(self):
         for name, _, answer, _, _ in self.GATED:
@@ -1558,7 +1575,8 @@ class NativeClippyTests(unittest.TestCase):
                 "EVENT": "pull_request", "RUST_ANSWER": "true", "LAUNCHER_ANSWER": "true",
                 "MODAPI_ANSWER": "true", "EXTENSION_PAIR": "success", "EXTENSION_PAIR_ANSWER": "true",
                 "WINDOWS_WASM_CACHE": "success", "WINDOWS_WASM_CACHE_ANSWER": "true",
-                "ARM64": "success", "ANDROID": "success", "ANDROID_ANSWER": "true"}
+                "ARM64": "success", "ANDROID": "success", "ANDROID_ANSWER": "true",
+                "WGPU_HAL": "success", "WGPU_HAL_ANSWER": "true"}
         if not BASH:
             self.skipTest("no bash")
 

@@ -196,6 +196,10 @@ impl ExternalPipeline for NativePack {
         NativePack::run_post(self, post);
     }
 
+    fn taa_source(&self) -> Option<(wgpu::TextureView, wgpu::TextureView)> {
+        NativePack::taa_source(self)
+    }
+
     fn run_output(&mut self, output: WorldOutput<'_>) {
         NativePack::run_output(self, output);
     }

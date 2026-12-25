@@ -102,7 +102,9 @@ pub(in crate::game) struct OrbGrid {
     tick: u64,
     valid: bool,
     max_half_extent: f64,
-    cells: FxHashMap<(i32, i32), Vec<crate::join_seq::JoinSeq>>,
+    /// Each orb's join number and the index it was filed at, which is still its index
+    /// until an orb before it leaves the list.
+    cells: FxHashMap<(i32, i32), Vec<(crate::join_seq::JoinSeq, usize)>>,
 }
 
 impl OrbGrid {
@@ -130,19 +132,19 @@ impl OrbGrid {
                 bucket.clear();
             }
         }
-        for orb in orbs.iter() {
+        for (index, orb) in orbs.iter().enumerate() {
             use horizon_core::geometry::Axis;
             let b = orb.bounds();
             let hx = (b.max(Axis::X) - orb.position.x).max(orb.position.x - b.min(Axis::X));
             let hz = (b.max(Axis::Z) - orb.position.z).max(orb.position.z - b.min(Axis::Z));
             self.max_half_extent = self.max_half_extent.max(hx).max(hz);
             let key = Self::cell_key(orb.position.x, orb.position.z);
-            self.cells.entry(key).or_default().push(orb.join);
+            self.cells.entry(key).or_default().push((orb.join, index));
         }
     }
 
     #[inline]
-    fn insert(&mut self, orb: &ExperienceOrb) {
+    fn insert(&mut self, orb: &ExperienceOrb, index: usize) {
         use horizon_core::geometry::Axis;
         let b = orb.bounds();
         let hx = (b.max(Axis::X) - orb.position.x).max(orb.position.x - b.min(Axis::X));
@@ -151,13 +153,15 @@ impl OrbGrid {
         self.cells
             .entry(Self::cell_key(orb.position.x, orb.position.z))
             .or_default()
-            .push(orb.join);
+            .push((orb.join, index));
     }
 
+    /// The orbs filed round `area` that `keep` takes, in list order.
     fn collect_near_ordered(
         &self,
         area: Aabb,
         orbs: &horizon_client::join_seq::JoinList<ExperienceOrb>,
+        keep: impl Fn(&ExperienceOrb) -> bool,
         out: &mut Vec<(usize, crate::join_seq::JoinSeq)>,
     ) {
         use horizon_core::geometry::Axis;
@@ -168,9 +172,17 @@ impl OrbGrid {
         for cx in cx0..=cx1 {
             for cz in cz0..=cz1 {
                 if let Some(bucket) = self.cells.get(&(cx, cz)) {
-                    for &join in bucket {
-                        if let Some(idx) = orbs.locate(join) {
-                            out.push((idx, join));
+                    for &(join, at) in bucket {
+                        // A search only for an orb that has moved in the list: a crowded
+                        // cell is read many times a tick.
+                        let at = match orbs.get(at) {
+                            Some(orb) if orb.join == join => Some(at),
+                            _ => orbs.locate(join),
+                        };
+                        if let Some(at) = at
+                            && keep(&orbs[at])
+                        {
+                            out.push((at, join));
                         }
                     }
                 }
@@ -864,22 +876,27 @@ impl Game<'_> {
         let area = Aabb::new(centre.subtract(half), centre.add_vector(half));
         // A server's orbs are its own; a LAN or server guest only shows them.
         if self.remote.is_none() {
-            let candidates: Option<Vec<crate::join_seq::JoinSeq>> = if self.orbs.len() >= 16 {
+            let candidates = if self.orbs.len() >= 16 {
                 let tick = self.ticks;
                 let orbs = &self.orbs;
                 self.orb_grid.ensure(tick, orbs);
                 let mut near = Vec::new();
-                self.orb_grid.collect_near_ordered(area, orbs, &mut near);
-                Some(near.into_iter().map(|(_, join)| join).collect())
+                self.orb_grid
+                    .collect_near_ordered(area, orbs, |_| true, &mut near);
+                Some(near)
             } else {
                 None
             };
             let count = candidates.as_ref().map_or(self.orbs.len(), Vec::len);
             for slot in 0..count {
-                let Some(i) = candidates
-                    .as_ref()
-                    .map_or(Some(slot), |list| self.orbs.locate(list[slot]))
-                else {
+                // Where the grid found it, unless a merge hook has moved it in the list.
+                let Some(i) = candidates.as_ref().map_or(Some(slot), |list| {
+                    let (at, join) = list[slot];
+                    match self.orbs.get(at) {
+                        Some(o) if o.join == join => Some(at),
+                        _ => self.orbs.locate(join),
+                    }
+                }) else {
                     continue;
                 };
                 let o = &self.orbs[i];
@@ -969,17 +986,13 @@ impl Game<'_> {
             let orbs = &self.orbs;
             self.orb_grid.ensure(tick, orbs);
             let mut near = Vec::new();
-            self.orb_grid.collect_near_ordered(area, orbs, &mut near);
-            near.into_iter()
-                .map(|(_, join)| join)
-                .filter(|&join| {
-                    join != into_join
-                        && self
-                            .orbs
-                            .locate(join)
-                            .is_some_and(|j| self.orbs[j].bounds().intersects(area))
-                })
-                .collect()
+            self.orb_grid.collect_near_ordered(
+                area,
+                orbs,
+                |o| o.join != into_join && o.bounds().intersects(area),
+                &mut near,
+            );
+            near.into_iter().map(|(_, join)| join).collect()
         } else {
             self.orbs
                 .iter()
@@ -1106,7 +1119,7 @@ impl Game<'_> {
             && self.orb_grid.tick == self.ticks
             && let Some(orb) = self.orbs.last()
         {
-            self.orb_grid.insert(orb);
+            self.orb_grid.insert(orb, self.orbs.len() - 1);
         }
         // ServerLevel.addFreshEntity.
         self.native_joins_flush(false, 0);

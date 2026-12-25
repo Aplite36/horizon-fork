@@ -105,7 +105,13 @@ impl Game<'_> {
         if self
             .focus_lost
             .is_some_and(|t| t.elapsed() > Duration::from_millis(500))
-            && self.control.is_none()
+        {
+            self.open_focus_pause();
+        }
+    }
+
+    fn open_focus_pause(&mut self) {
+        if self.control.is_none()
             && self.screen == Screen::Playing
             && !self.remote_screen_up()
             // A replay plays on whatever the window's focus.
@@ -123,6 +129,35 @@ impl Game<'_> {
             self.set_screen(Screen::Paused);
         }
     }
+    /// Apply the screen's pause policy and let native hooks observe the change.
+    pub(super) fn update_pause_state(&mut self) {
+        let paused = self.pauses_game();
+        if paused != self.pause {
+            let mut cancel = false;
+            self.native_client_pause_change_pre(paused, &mut cancel);
+            if !cancel {
+                self.pause = paused;
+                self.native_client_pause_change_post(paused);
+            }
+        }
+    }
+
+    /// The app may stop receiving events immediately after suspension.
+    #[cfg(any(target_os = "android", test))]
+    pub(super) fn pause_for_android_suspend(&mut self) {
+        if self.title.is_none()
+            && self.has_singleplayer_server()
+            && !self.is_published()
+            && !self.has_split_players()
+        {
+            self.open_focus_pause();
+        }
+        self.update_pause_state();
+        if let Some(server) = &self.integrated {
+            server.set_paused(self.pause);
+        }
+    }
+
     /// `KeyMapping.setAll`: every key physically held is held again, as the
     /// mapping it is bound to, so a key pressed or kept down behind a screen
     /// counts once the game has the keyboard back. A sneak or sprint that
@@ -722,6 +757,30 @@ mod tests {
         Grab, confined_grab_motion_scale, grab_hook_fires, grab_refused, grab_sets_miss_time,
         top_screen_pauses,
     };
+
+    #[test]
+    #[ignore = "daily"]
+    fn android_suspend_pauses_an_eligible_world_without_waiting_for_a_frame() {
+        use super::{PlayerMotion, Screen, Vec3};
+        use std::time::Instant;
+
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            game.title = None;
+            game.screen = Screen::Playing;
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+            game.focus_lost = Some(Instant::now());
+
+            game.options.no_pause = true;
+            game.pause_for_android_suspend();
+            assert_eq!(game.screen, Screen::Playing);
+            assert!(!game.pause);
+
+            game.options.no_pause = false;
+            game.pause_for_android_suspend();
+            assert_eq!(game.screen, Screen::Paused);
+            assert!(game.pause);
+        });
+    }
 
     fn grab(
         capture: bool,

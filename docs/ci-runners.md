@@ -202,6 +202,9 @@ otherwise rewrite, and so date now, every file whose restored date the index did
 A session ends after its idle timeout or at the job's 120-minute limit, whichever comes first. The idle timeout
 (`--idle-timeout`) counts minutes with neither a `testbox run` nor an open SSH connection to the runner: a command
 still running, a copy over SSH or a forgotten interactive session keeps the session alive, and billed, until the limit.
+`testbox.yml` caps it at 10 minutes, whatever the command asked for: a session left idle for longer costs more than
+warming up a new one, which starts from main's build again.
+A job left in the background (`nohup`) does not count as activity: keep its `testbox run` open.
 Billing stops with the session, so the limit costs nothing in normal use and only caps a session that keeps running.
 It is 120 rather than 60 because a release build starts cold (verify-test's disk holds only the test build): a cold
 release build of the game, the server and the bots took 9 minutes on 2026-11-22, and comparing a branch with its base

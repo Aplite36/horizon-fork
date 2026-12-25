@@ -326,6 +326,16 @@ pub trait ConfigClientHost {
     #[access(WorldOnly)]
     fn setting_color(&self, key: &str) -> Option<u32>;
     /// Side: client.
+    /// The calling mod's text `key`: the player's text, else its default. None when the mod
+    /// registered no text by that key.
+    #[access(WorldOnly)]
+    fn setting_text(&self, key: &str) -> Option<String>;
+    /// Side: client.
+    /// The calling mod's text list `key`: the player's entries in the order the page shows
+    /// them, else its default. None when the mod registered no text list by that key.
+    #[access(WorldOnly)]
+    fn setting_text_list(&self, key: &str) -> Option<Vec<String>>;
+    /// Side: client.
     /// The calling mod's old settings from `horizon-extras.txt`, when it is the official mod
     /// that took over a built-in extra (`fps_overlay`, `keystrokes`, `minimap`, `zoom`): each
     /// of that extra's keys the file has a line for, with the value the extra used, as it wrote

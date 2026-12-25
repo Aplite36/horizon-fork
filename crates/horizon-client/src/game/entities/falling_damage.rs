@@ -398,9 +398,19 @@ impl Game<'_> {
             // LevelChunk.setBlockState creates the new block entity even when
             // the falling entity has no supplied data.
             let key = (pos[0], pos[1], pos[2]);
+            // `new_block_entity_for_state` builds a level view first; most falling blocks
+            // have no block entity to make in one.
             if !self.world.block_entities.stateful_entity(state.0)
-                && let Some(entity) = self.new_block_entity_for_state(state)
+                && let Some(mut entity) = self.new_block_entity(&name)
             {
+                entity.apply_state_mode(
+                    self.pack
+                        .assets
+                        .registry
+                        .state(state)
+                        .and_then(|s| s.properties.get("mode"))
+                        .map(String::as_str),
+                );
                 self.world.block_entities.insert(key, entity);
             }
             if let Some(entity) = self.world.block_entities.get(&key) {

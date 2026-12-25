@@ -178,6 +178,33 @@ impl EntityState {
     }
 }
 
+/// Lists and tables with room for this many entities or fewer keep it.
+pub(super) const KEPT_ROOM: usize = 4096;
+/// The ticks a crowd must have been gone before its room is given back.
+pub(super) const ROOM_WAIT: u32 = 200;
+
+/// How long the room kept for entities has been far more than they need: a
+/// crowd that has gone leaves its peak behind, which ordinary comings and
+/// goings never do.
+#[derive(Default)]
+struct Slack(u32);
+
+impl Slack {
+    /// One tick with `used` entities in room for `room`: whether to give it back now.
+    fn due(&mut self, used: usize, room: usize) -> bool {
+        if room <= KEPT_ROOM || used > room / 4 {
+            self.0 = 0;
+            return false;
+        }
+        self.0 += 1;
+        if self.0 < ROOM_WAIT {
+            return false;
+        }
+        self.0 = 0;
+        true
+    }
+}
+
 /// The states a level describes its entities with, kept from tick to tick:
 /// each tick's are written over the last tick's in place, so the strings and
 /// vectors in them are reused instead of being made and freed again for every
@@ -192,11 +219,15 @@ pub struct States {
     /// None until the slot resolves; every `i32` (including `i32::MIN`) is a
     /// valid entity id.
     resolved: Vec<Option<(i32, u128)>>,
+    slack: Slack,
 }
 
 impl States {
     /// Start a new tick's states.
     pub fn clear(&mut self) {
+        if self.slack.due(self.len, self.list.len()) {
+            self.shrink_to_fit();
+        }
         self.len = 0;
     }
     /// The next entity's state, reset (`EntityState::reset`).
@@ -1391,6 +1422,7 @@ pub struct Entities {
     /// them reads these states instead of this tick's own.
     pub deferred_first: std::collections::HashMap<i32, EntityState>,
     states: slab::ServerEntities,
+    slack: Slack,
     /// The states a region's tracker gave back, until the server's pass takes them in ([`Entities::unpark`]).
     parked: Vec<(i32, ServerEntity)>,
     /// The level tick, stamped on every entity still in the level.
@@ -2241,6 +2273,41 @@ impl Entities {
         if self.states.len() > stamped {
             self.states.retain(|s| s.seen == now);
         }
+        self.trim();
+    }
+
+    /// One pass toward giving back a crowd's room. [`Self::tick`] makes its own;
+    /// the hub makes one for a level nobody is sent, which runs no tick.
+    pub fn trim(&mut self) {
+        if self.slack.due(self.states.len(), self.states.room()) {
+            self.give_back_room();
+        }
+    }
+
+    /// How many entities the tracker has slots for.
+    #[cfg(test)]
+    pub(super) fn room(&self) -> usize {
+        self.states.room()
+    }
+
+    /// Frees what the lists and tables sized by the number of entities hold past
+    /// the ones here now. The next tick grows them to what it needs.
+    fn give_back_room(&mut self) {
+        self.states.compact();
+        self.probes = Vec::new();
+        self.chunks = Vec::new();
+        self.chunk_index = Default::default();
+        self.chunk_members = Vec::new();
+        self.moved = Vec::new();
+        self.is_moved = Vec::new();
+        self.quiet = Vec::new();
+        self.pairs = Vec::new();
+        self.flags = Vec::new();
+        self.starts_scratch = Vec::new();
+        self.active_scratch = Vec::new();
+        self.wanted_scratch = Vec::new();
+        self.needs_scratch = Vec::new();
+        self.made_scratch = Vec::new();
     }
 
     /// Whether this tick's send pass runs on several threads: with many clients and many
@@ -2588,6 +2655,80 @@ mod tests {
         assert_eq!(states.as_slice(), std::slice::from_ref(&fresh));
         states.extend([state(5.0), state(6.0)]);
         assert_eq!(states.as_slice(), [fresh, state(5.0), state(6.0)]);
+    }
+
+    /// The room a crowd took is given back once it has been gone a while, and the entities
+    /// that stayed are sent what they would have been sent had there been no crowd worth
+    /// giving back.
+    #[test]
+    fn a_crowds_room_goes_without_changing_what_the_rest_are_sent() {
+        let chunks: crate::fast_hash::FxHashSet<(i32, i32)> = [(0, 0)].into_iter().collect();
+        // One crowd past the room kept, one within it, so only the first is given back.
+        let run = |crowd: i32| {
+            let mut level = Entities::default();
+            let mut states = States::default();
+            let mut tracker = Tracker::default();
+            let mut sent = Vec::new();
+            for tick in 0..ROOM_WAIT as i32 + 20 {
+                states.clear();
+                let ids = (1..=3).chain(10..10 + if tick == 0 { crowd } else { 0 });
+                states.extend(ids.map(|id| {
+                    let x = if id < 10 {
+                        f64::from(tick % 7) + 0.5
+                    } else {
+                        8.0
+                    };
+                    let mut e = state(x);
+                    (e.id, e.uuid) = (id, id as u128);
+                    e
+                }));
+                let refs: Vec<&EntityState> = states.as_slice().iter().collect();
+                let mut out = Vec::new();
+                let mut viewers = [Viewer {
+                    entity_id: 1_000_000,
+                    horizon: true,
+                    head_sync: false,
+                    general_entity: false,
+                    sources: None,
+                    spectator: false,
+                    permission: 0,
+                    moved: tick == 0,
+                    position: [0.0, 64.0, 0.0],
+                    view_distance: 4,
+                    chunks: &chunks,
+                    tracker: &mut tracker,
+                    out: &mut out,
+                    gone: None,
+                }];
+                level.tick(&refs, &Riding::default(), &mut viewers, |_| Some(5));
+                // The first two ticks hold the crowd's own spawns and removals.
+                if tick > 1 {
+                    sent.push(out);
+                }
+            }
+            (sent, level.states.room(), states.list.len())
+        };
+        let (after_crowd, room, listed) = run(KEPT_ROOM as i32 + 100);
+        let (after_few, few_room, _) = run(100);
+        assert_eq!(after_crowd, after_few);
+        assert!(after_crowd.iter().any(|out| !out.is_empty()));
+        assert_eq!((room, listed), (3, 3));
+        assert_eq!(few_room, 103);
+    }
+
+    #[test]
+    fn room_goes_only_after_an_unbroken_quiet_wait() {
+        let mut slack = Slack::default();
+        let room = KEPT_ROOM * 4;
+        for _ in 1..ROOM_WAIT {
+            assert!(!slack.due(3, room));
+        }
+        // One busy pass in place of the last quiet one starts the wait again.
+        assert!(!slack.due(room / 2, room));
+        for _ in 1..ROOM_WAIT {
+            assert!(!slack.due(3, room));
+        }
+        assert!(slack.due(3, room));
     }
 
     #[test]

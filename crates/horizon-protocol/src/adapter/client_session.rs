@@ -1903,6 +1903,7 @@ fn down(
         | cb::ADD_ENTITY
         | cb::BLOCK_ENTITY_DATA
         | cb::BLOCK_UPDATE
+        | cb::ADD_TRANSIENT_BLOCK
         | cb::SECTION_BLOCKS_UPDATE
         | cb::LEVEL_EVENT
         | cb::BLOCK_EVENT
@@ -1959,6 +1960,10 @@ fn renumber(ids: &Ids, p: &mut play::Clientbound) -> Option<()> {
             Some(())
         }
         play::Clientbound::BlockUpdate(b) => {
+            b.state = state_down(ids, b.state);
+            Some(())
+        }
+        play::Clientbound::AddTransientBlock(b) => {
             b.state = state_down(ids, b.state);
             Some(())
         }
@@ -4342,6 +4347,20 @@ mod tests {
         assert_eq!(sent, want.data, "swing");
     }
 
+    /// A falling block that landed (`FallingBlockEntity.tick`) is shown in the state `block_update` names:
+    /// an anvil is 13375 in 26.4.1 and 12962 in 26.3, deepslate 35891 and 33774. 26.3 has no icicle (35650, a
+    /// hanging tip) and shows pointed dripstone.
+    #[test]
+    fn a_26_3_client_gets_a_transient_block_in_its_own_states() {
+        let pos = [1, -60, 3];
+        for (state, own) in [(13375, 12962), (35891, 33774), (35650, 33573)] {
+            let block = play::AddTransientBlock { pos, state };
+            let sent = read_as_26_3(&play::Clientbound::AddTransientBlock(block));
+            let shown = play::AddTransientBlock::read(&mut Reader::new(&sent)).unwrap();
+            assert_eq!((shown.pos, shown.state), (pos, own), "state {state}");
+        }
+    }
+
     #[test]
     fn a_1_21_11_client_gets_pinned_game_event_reasons() {
         let s = ClientSession::new(ServerVersion::V1_21_11);
@@ -6593,6 +6612,71 @@ mod tests {
             assert_eq!(r.i16().unwrap(), 40, "{version:?}");
             assert_eq!(r.varint().unwrap(), 2, "{version:?}");
             assert_eq!(r.varint().unwrap(), old_item, "{version:?}");
+        }
+    }
+
+    /// A freezing splash potion (46) in an inventory slot reaches both clients with no base potion, and with its
+    /// colour and custom effect. 26.3 also gets the custom name, which 1.21.1 has no field for.
+    #[test]
+    fn a_freezing_potion_in_a_slot_keeps_its_colour_effect_and_name() {
+        use crate::item::{Component, Slot, Stack, component::POTION_CONTENTS};
+        const SPLASH_POTION: i32 = 1467;
+        let contents = |potion: Option<i32>, name: Option<&str>| {
+            let mut rest = Writer::new();
+            // One effect (5), level 1 for 100 ticks: not ambient, with particles and an icon, hiding none.
+            for v in [1, 5, 0, 100] {
+                rest.varint(v);
+            }
+            for v in [false, true, true, false] {
+                rest.bool(v);
+            }
+            rest.bool(name.is_some());
+            if let Some(name) = name {
+                rest.string(name);
+            }
+            Component::Potion {
+                potion,
+                color: Some(0x0011_2233),
+                rest: rest.data,
+            }
+        };
+        for (version, name) in [
+            (ServerVersion::V26_3, Some("Frost")),
+            (ServerVersion::V1_21_1, None),
+        ] {
+            let mut potion = Stack::new(SPLASH_POTION, 1);
+            potion
+                .added
+                .push((POTION_CONTENTS, contents(Some(46), Some("Frost"))));
+            let packet = play::Clientbound::SetPlayerInventory(play::SetPlayerInventory {
+                slot: 0,
+                item: Some(potion),
+            });
+            let sent = old_in_play(version)
+                .clientbound(&packet.encode())
+                .unwrap()
+                .unwrap();
+            let mut r = Reader::new(&sent);
+            r.varint().unwrap();
+            if version == ServerVersion::V1_21_1 {
+                // container_set_slot: the window, the state and the slot.
+                r.i8().unwrap();
+                r.varint().unwrap();
+                r.i16().unwrap();
+            } else {
+                r.varint().unwrap();
+            }
+            let stack = {
+                let _up = ids::renumbering(version.ids().unwrap(), Way::Up);
+                Slot::read(&mut r).unwrap().unwrap()
+            };
+            assert_eq!((stack.item, stack.count), (SPLASH_POTION, 1), "{version:?}");
+            assert_eq!(
+                stack.component(POTION_CONTENTS),
+                Some(&contents(None, name)),
+                "{version:?}"
+            );
+            assert_eq!(r.remaining(), 0, "{version:?}");
         }
     }
 

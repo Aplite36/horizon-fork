@@ -246,6 +246,37 @@ fn body_and_saddle_survive_a_save_in_vanillas_equipment_compound() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn login_replaces_the_whole_stack_in_a_repeated_player_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut player = guest();
+    let tag = horizon_core::nbt::parse_snbt(
+        r#"{DataVersion:5141,Inventory:[
+            {Slot:0b,id:"minecraft:stick",components:{"minecraft:custom_name":"First"}},
+            {Slot:0b,id:"minecraft:stone",count:2},
+            {Slot:-106b,id:"minecraft:stick",components:{"minecraft:custom_name":"Old offhand"}},
+            {Slot:1b,id:"minecraft:stick",components:{"minecraft:custom_name":"Kept"}}
+        ],equipment:{offhand:{id:"minecraft:torch",count:3}}}"#,
+    )
+    .unwrap()
+    .0;
+    write_dat(&path(dir.path(), player.uuid), tag).unwrap();
+    assert!(load(&mut player, dir.path(), &Default::default()));
+    assert_eq!(
+        player.inventory[0],
+        Some(ItemStack::new("minecraft:stone", 2))
+    );
+    assert_eq!(player.offhand, Some(ItemStack::new("minecraft:torch", 3)));
+    assert_eq!(
+        player.inventory[1]
+            .as_ref()
+            .unwrap()
+            .custom_name()
+            .as_deref(),
+        Some("Kept")
+    );
+}
+
 fn holding(uuid: u128, item: &str, count: u32) -> Guest {
     let mut g = guest();
     g.uuid = uuid;

@@ -344,11 +344,12 @@ impl Game<'_> {
                 }
                 (players, _) => players?,
             };
+            let mut region_flush = Ok(());
             if let Some(round) = region_round {
                 startup::quiet_time("save.region_wait", || self.wait_for_region_saves(round));
                 for save in self.level_saves() {
-                    // What fails shows in `finish_arrivals_save` and in the checks below.
-                    let _ = save.flush();
+                    // Drain every level even after an error, keeping the first failure.
+                    region_flush = region_flush.and(save.flush());
                 }
                 // An entity may have landed in a region between that region's save and the file above.
                 self.finish_arrivals_save();
@@ -357,6 +358,12 @@ impl Game<'_> {
             if players_finished {
                 let pending = std::mem::take(&mut self.pending_provenance_saves);
                 self.publish_provenance_census(horizon_core::provenance::Pass::Save, &pending);
+            }
+            if let Err(error) = region_flush {
+                if let Some(partial) = limbo_error {
+                    log::error!("the save also failed in part: {partial}");
+                }
+                return Err(error);
             }
             self.save.check_storage()?;
             self.check_player_saves()?;

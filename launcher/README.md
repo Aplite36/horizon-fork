@@ -21,6 +21,10 @@ The opening, then Play ([clip](docs/opening.webm)):
   game. Nothing signed that program, so the launcher asks first and imports it only if you trust it
   (so does dropping one on the window). Imported builds are listed apart as unsigned, and no update
   replaces them.
+
+  **Joining a 26.3 server?** The **Outdated · Unsupported** label in **Installation** refers to the
+  old client build. Launch 26.4.1 and join from **Multiplayer**. Horizon has
+  [built-in support for older servers](../docs/native-client.md#older-servers).
 - **Move data to another drive**: Settings → About → Data folder → Move… copies the launcher's
   installations, downloads and account files, the game's worlds and instances, and managed native
   build data to an empty folder. Close games and servers and wait for active jobs first. The launcher

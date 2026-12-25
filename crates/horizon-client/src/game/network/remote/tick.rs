@@ -473,16 +473,7 @@ impl Game<'_> {
         self.previous_eye = self.eye;
         self.eye += (player.dimensions.eye_height - self.eye) * 0.5;
         self.play_remote_motion_events(events);
-        // A stand riding the player follows this move (tickPassenger).
-        self.seat_own_stands();
-        // Other players on this player (possibly through a plugin seat) follow this tick too;
-        // the full pass only when something rides this player.
-        if self.remote.as_ref().is_some_and(|r| {
-            let me = r.entity_id as u32;
-            r.passenger_vehicles.values().any(|seat| seat.vehicle == me)
-        }) {
-            self.position_riders();
-        }
+        self.seat_own_passengers();
         // The server owns health and hunger.
         self.apply_remote_health();
         self.tick_avatar(before, false);
@@ -525,11 +516,28 @@ impl Game<'_> {
                 self.play_remote_motion_events(events);
             }
         }
+        self.observe_local_player_moved();
         self.remote_send_state(input | u8::from(auto_jumped) << 4);
         Ok(())
     }
 
-    fn play_remote_motion_events(&mut self, events: Vec<horizon_client::motion::MotionEvent>) {
+    /// What rides the local player follows its move (`tickPassenger`).
+    pub(in crate::game) fn seat_own_passengers(&mut self) {
+        self.seat_own_stands();
+        // Other players on this player (possibly through a plugin seat) follow this tick too;
+        // the full pass only when something rides this player.
+        if self.remote.as_ref().is_some_and(|r| {
+            let me = r.entity_id as u32;
+            r.passenger_vehicles.values().any(|seat| seat.vehicle == me)
+        }) {
+            self.position_riders();
+        }
+    }
+
+    pub(in crate::game) fn play_remote_motion_events(
+        &mut self,
+        events: Vec<horizon_client::motion::MotionEvent>,
+    ) {
         let (sneaking, swimming) = self.player.as_ref().map_or((false, false), |player| {
             (
                 player.pose == horizon_client::pose::Pose::Crouching,

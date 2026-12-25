@@ -494,6 +494,14 @@ pub(crate) fn install_client_hooks() {
             let context = reader.context();
             mod_api::dispatch_player_stays_on_ground_surface(&context, entity, staying);
         },
+        powder_snow_walkable: |context, entity, pos, can_walk| {
+            if !mod_api::__private::listened(mod_api::HookId::PowderSnowWalkable) {
+                return;
+            }
+            let reader = horizon_client_render::api_context::LoopReader(context);
+            let context = reader.context();
+            mod_api::dispatch_powder_snow_walkable(&context, entity, pos, can_walk);
+        },
         ender_entity_teleport: |context, entity, kind, from, target, cancel| {
             if !mod_api::__private::listened(mod_api::HookId::EnderEntityTeleport) {
                 return;

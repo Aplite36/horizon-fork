@@ -1345,8 +1345,14 @@ macro_rules! define_entity_handles {
                     let (next, hint, remaining) = &mut cursor.$field;
                     if *remaining > 0 {
                         if let Some((id, join)) = *next {
-                            let index = if self$(.$list)+.get(*hint).is_some_and(|e| e.id() == id && e.join_seq() == join) {
+                            // The next one is where it was, or one place down once the
+                            // caller has removed the one just visited (an item a blast
+                            // destroys): asked before the list is searched.
+                            let at = |i: usize| self$(.$list)+.get(i).is_some_and(|e| e.id() == id && e.join_seq() == join);
+                            let index = if at(*hint) {
                                 Some(*hint)
+                            } else if *hint > 0 && at(*hint - 1) {
+                                Some(*hint - 1)
                             } else {
                                 self$(.$list)+.iter().position(|e| e.id() == id && e.join_seq() == join).or_else(|| {
                                     self$(.$list)+.iter().position(|e| e.join_seq() > join && e.join_seq() < cursor.before)

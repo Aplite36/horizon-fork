@@ -394,6 +394,8 @@ impl Renderer {
                         core_models: None,
                         vertices: &self.entity_buffer,
                         indices: &self.indices,
+                        blocks: self.block_draws.as_ref(),
+                        clipped: view.clip_plane.is_some(),
                     },
                     self.prepared_models.as_ref(),
                     &self.prepared_instance_buffer,

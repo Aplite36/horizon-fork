@@ -436,7 +436,7 @@ fn use_item(&self, host: HostSide<'_>, event: &mut UseItemEvent<'_>) -> Option<I
     let table = host
         .menu_keys()
         .into_iter()
-        .find(|key| host.menu_key_id(*key) == "minecraft:crafting")?;
+        .find(|key| key.id(host) == "minecraft:crafting")?;
     let grid = stored_grid(event.stack); // what this item kept from its last use
     player.open_station(host, table, grid, vec![self.stick]).ok()?;
     Some(InteractionResult::SuccessServer)

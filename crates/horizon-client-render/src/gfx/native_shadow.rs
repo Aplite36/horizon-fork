@@ -340,6 +340,8 @@ impl ShadowMap {
     /// map may not hold what `cached` says): the next frame draws it again.
     pub fn forget(&mut self) {
         self.cached = None;
+        // The 1×1 map's one clear may have been among them.
+        self.blank_uncleared = self.depth.width() == 1;
     }
 
     /// Copies the map from `from` into `to`, both of its size.
@@ -1257,6 +1259,54 @@ mod tests {
         // Already that fine: no distortion.
         assert_eq!(distortion(32.0, 2048), 0.0);
         assert_eq!(distortion(10_000.0, 1024), 0.95);
+    }
+
+    /// The 1×1 map's one clear goes with a frame given up: the next frame clears it, so the
+    /// map reads "far" and not the zeroes it was made with.
+    #[test]
+    fn a_blank_map_is_cleared_again_after_a_frame_given_up() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let instance = crate::gfx::test_gpu::instance();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            return;
+        };
+        let copies = wgpu::DownlevelFlags::DEPTH_TEXTURE_AND_BUFFER_COPIES;
+        if !adapter.get_downlevel_capabilities().flags.contains(copies) {
+            eprintln!("no depth texture copies on this adapter: skipped");
+            return;
+        }
+        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default()))
+        else {
+            return;
+        };
+        let mut map = ShadowMap::new(&device, None);
+        let mut lost = device.create_command_encoder(&Default::default());
+        map.clear_blank(&mut lost);
+        drop(lost);
+        map.forget();
+
+        let mut encoder = device.create_command_encoder(&Default::default());
+        map.clear_blank(&mut encoder);
+        let read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 4,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            map.depth.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &read,
+                layout: Default::default(),
+            },
+            map.depth.size(),
+        );
+        queue.submit([encoder.finish()]);
+        read.slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = read.slice(..).get_mapped_range().unwrap();
+        assert_eq!(*data, *1.0f32.to_ne_bytes().as_slice());
     }
 
     /// With the Shadow Cache holding solid terrain in `ShadowMap::terrain`, a cache hit restores

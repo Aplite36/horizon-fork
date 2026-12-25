@@ -115,7 +115,6 @@ KNOWN = {
     'push:pig+pig:b-first': R_order_other,
 }
 
-CELL = 10  # blocks between cell origins, 20 for the blasts' reach (see cell_origin)
 PER_ROW = 10
 STILL = 'NoGravity:1b'
 EXTRA = {

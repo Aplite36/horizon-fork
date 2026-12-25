@@ -30,8 +30,11 @@ def main():
         if b is None or c is None:
             print(f"{name:<28} {b if b is not None else '-':>14} {c if c is not None else '-':>14} {'-':>9}")
             continue
-        delta = (c - b) / b * 100.0 if b else 0.0
-        print(f"{name:<28} {b:>14,.0f} {c:>14,.0f} {delta:>+8.2f}%")
+        if b == 0:
+            delta = "new" if c else "+0.00%"
+        else:
+            delta = f"{(c - b) / b * 100.0:+.2f}%"
+        print(f"{name:<28} {b:>14,.0f} {c:>14,.0f} {delta:>9}")
     return 0
 
 

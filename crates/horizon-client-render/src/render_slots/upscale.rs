@@ -2,7 +2,7 @@
 //! Keeps `horizon-client-render` free of `unsafe` code and vendor SDK dependencies.
 //!
 //! Dispatched only when Horizon's TAA pass is active (not on the title screen, under `shaders/`
-//! packs, or under native packs with `engine_resolve = false`). Listeners must only record GPU
+//! packs, or under native packs with neither `engine_resolve` nor `chain_resolve`). Listeners must only record GPU
 //! work onto [`NativeUpscale::encoder`], or hand over buffers of their own with
 //! [`NativeUpscale::insert`], and must not call `queue.submit` mid-frame.
 
@@ -10,6 +10,10 @@ use std::sync::OnceLock;
 
 /// Per-frame inputs and output target handed to an external upscaler mod (`native_upscale`).
 ///
+/// Under a pack with `[frame] antialiasing = "engine"`, `color` is the picture its last post pass
+/// drew: linear light (`linear_light == true`, `Rgba16Float`), as `output` must be. It is what the
+/// pack wrote, so a pixel may be negative, NaN or infinite; and it lines up with `depth` and the
+/// motion, since such a pack's post passes must not move the picture. Otherwise
 /// Horizon's TAA world target is gamma 2.2-encoded (`linear_light == false`), with `1.0` at
 /// paper white and HDR highlights above `1.0` preserved when `color_format == Rgba16Float`
 /// (`docs/hdr-passes.md` Rules 3 & 4). Pre-exposure is `exposure` (`1.0` baseline).
@@ -35,8 +39,8 @@ pub struct NativeUpscale<'a> {
     pub output_view: &'a wgpu::TextureView,
     /// Format of `color`.
     pub color_format: wgpu::TextureFormat,
-    /// Whether `color` and `output` are linear-light HDR (`false` for Horizon's 2.2-encoded
-    /// TAA world target; see `docs/hdr-passes.md` Rules 3 & 4).
+    /// Whether `color` and `output` are linear-light HDR (a pack's picture; `false` for Horizon's
+    /// 2.2-encoded TAA world target; see `docs/hdr-passes.md` Rules 3 & 4).
     pub linear_light: bool,
     pub render_size: [u32; 2],
     pub output_size: [u32; 2],

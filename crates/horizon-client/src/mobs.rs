@@ -415,7 +415,9 @@ impl MobTypes {
         Self::load_with_models(root, true, Some(document), Some(defaults), attributes)
     }
 
-    fn root_catalog(root: &Path) -> crate::Result<horizon_world::attributes::entity::Catalog> {
+    pub(crate) fn root_catalog(
+        root: &Path,
+    ) -> crate::Result<horizon_world::attributes::entity::Catalog> {
         let json = horizon_world::json_file::read(&root.join("attributes.json"))?;
         Ok(horizon_world::attributes::entity::Catalog::from_json(
             &json,
@@ -5401,7 +5403,7 @@ impl Mob {
             + (p.z - self.position.z).powi(2)
     }
     /// Movement speed attribute bonus (baby zombies, sprinting modifiers).
-    /// MOVEMENT_SPEED including effects (speed +20%/level, slowness -15%/level).
+    /// MOVEMENT_SPEED including the modifiers Speed and Slowness stored.
     pub fn movement_speed(&self) -> f64 {
         // Soul Speed's `add_value` modifier adds to the base before the multipliers.
         let soul = self
@@ -5415,15 +5417,11 @@ impl Mob {
         if self.extra.sprinting {
             v *= 1.0 + f64::from(0.3f32);
         }
-        for effect in &self.extra.effects {
-            let amp = effect.amplifier;
-            match effect.id {
-                "minecraft:speed" => v *= 1.0 + 0.2 * f64::from(amp + 1),
-                "minecraft:slowness" => v *= (1.0 - 0.15 * f64::from(amp + 1)).max(0.0),
-                _ => {}
-            }
-        }
-        v
+        // `AttributeInstance.calculateValue` ends with `RangedAttribute.sanitizeValue`.
+        self.kind.attribute_bounds.sanitize(
+            finalize::Attr::MovementSpeed,
+            v * finalize::effect_speed_factor(self),
+        )
     }
     pub fn has_effect(&self, effect: &str) -> bool {
         self.extra.effects.iter().any(|e| e.id == effect)
@@ -5440,17 +5438,25 @@ impl Mob {
     pub(crate) fn bump_effects_revision(&mut self) {
         self.effects_revision = self.effects_revision.wrapping_add(1);
     }
-    /// Removes effects and schedules the effect-status update when needed.
+    /// Removes effects with their attribute modifiers (`LivingEntity.onEffectsRemoved`) and
+    /// schedules the effect-status update when needed.
     pub fn retain_effects(&mut self, mut keep: impl FnMut(&StoredEffect) -> bool) -> bool {
         let before = self.extra.effects.len();
         let mut boost_removed = false;
         let mut absorption_removed = false;
+        let mut removed = Vec::new();
         self.extra.effects.retain(|e| {
             let keep = keep(e);
+            if !keep {
+                removed.push(e.id);
+            }
             boost_removed |= !keep && e.id == "minecraft:health_boost";
             absorption_removed |= !keep && e.id == "minecraft:absorption";
             keep
         });
+        for effect in removed {
+            finalize::remove_effect_modifiers(self, effect);
+        }
         if absorption_removed {
             // LivingEntity.onAttributeUpdated clamps to the remaining maximum;
             // removing Absorption does not subtract the hearts it granted.
@@ -5476,7 +5482,8 @@ impl Mob {
         self.effects_dirty |= changed;
         changed
     }
-    /// Loads an effect without applying its attribute modifiers a second time.
+    /// Loads an effect without its attribute modifiers: `LivingEntity.readAdditionalSaveData`
+    /// fills `activeEffects` alone, and the saved `attributes` hold the modifiers.
     pub fn load_effect(&mut self, effect: StoredEffect) {
         self.extra.effects.retain(|e| e.id != effect.id);
         self.extra.effects.push(effect);
@@ -5561,6 +5568,10 @@ impl Mob {
                 .absorption
                 .max(4.0 * (incoming.amplifier + 1) as f32)
                 .clamp(0.0, armor::max_absorption(self));
+        }
+        if changed {
+            // LivingEntity.onEffectAdded, onEffectUpdated.
+            finalize::add_effect_modifiers(self, effect, active.amplifier);
         }
         if changed && effect == "minecraft:health_boost" {
             finalize::health_boost_changed(self);
@@ -5697,11 +5708,13 @@ impl Mob {
             ConsumeEffect::ClearAllEffects => {
                 let had_absorption = self.has_effect("minecraft:absorption");
                 let had_boost = self.has_effect("minecraft:health_boost");
-                let had_effects = !self.extra.effects.is_empty();
                 self.extra.effect_chains.clear();
-                self.extra.effects.clear();
-                if had_effects {
+                let removed = std::mem::take(&mut self.extra.effects);
+                if !removed.is_empty() {
                     self.bump_effects_revision();
+                }
+                for effect in removed {
+                    finalize::remove_effect_modifiers(self, effect.id);
                 }
                 if had_absorption {
                     self.absorption = self.absorption.min(armor::max_absorption(self));
@@ -5713,14 +5726,22 @@ impl Mob {
             ConsumeEffect::RemoveEffects(ids) => {
                 let had_absorption = self.has_effect("minecraft:absorption");
                 let had_boost = self.has_effect("minecraft:health_boost");
-                let before = self.extra.effects.len();
+                let mut removed = Vec::new();
                 self.extra.effects.retain(|e| {
                     let held = e.id.trim_start_matches("minecraft:");
-                    !ids.iter()
-                        .any(|id| id.trim_start_matches("minecraft:") == held)
+                    let named = ids
+                        .iter()
+                        .any(|id| id.trim_start_matches("minecraft:") == held);
+                    if named {
+                        removed.push(e.id);
+                    }
+                    !named
                 });
-                if self.extra.effects.len() != before {
+                if !removed.is_empty() {
                     self.bump_effects_revision();
+                }
+                for effect in removed {
+                    finalize::remove_effect_modifiers(self, effect);
                 }
                 self.extra
                     .effect_chains

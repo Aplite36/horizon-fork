@@ -336,12 +336,14 @@ pub fn piglin_pickups<L: PiglinLevel + ?Sized>(l: &mut L) {
         } else {
             let e = &mut l.parts().dropped[j];
             e.stack.count -= 1;
-            let one = ItemStack {
+            let mut one = ItemStack {
                 count: 1,
                 ..e.stack.clone()
             };
             if e.stack.count == 0 {
                 l.discard_item(j);
+            } else {
+                l.rekey_copied_stack(&mut one);
             }
             one
         };

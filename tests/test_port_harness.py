@@ -1,6 +1,10 @@
+import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools import port_harness as harness
 
@@ -48,6 +52,100 @@ class ClassifyTests(unittest.TestCase):
     def test_logs_of_one_harness(self):
         (self.logs / "food#2.log").write_text("")
         self.assertEqual([p.name for p in harness.harness_logs(self.logs, "food")], ["food#2.log", "food.log"])
+
+
+
+class RunTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.runner = self.root / ".local/parity-runner"
+        self.runner.mkdir(parents=True)
+        self.state = self.runner / "state.json"
+        self.marker = self.runner / "last-run.json"
+        self.log = self.root / ".local/port-regen/parity.log"
+        self.state.write_text(json.dumps(state(alpha="pass", beta="pass")))
+        self.marker.write_text(json.dumps({"run": "old-run", "failed": []}))
+        (self.root / "tools").mkdir()
+        (self.root / "tools/parity.py").write_text("""
+import json
+import os
+from pathlib import Path
+import sys
+
+runner = Path(".local/parity-runner")
+mode = Path("mode").read_text()
+print("fixture mode: " + mode)
+if mode == "early":
+    sys.exit(2)
+status = "fail" if mode in ("partial", "failure", "known") else "pass"
+data = json.loads((runner / "state.json").read_text())
+data["harnesses"]["alpha"]["status"] = status
+(runner / "state.json").write_text(json.dumps(data))
+if mode == "partial":
+    sys.exit(2)
+marker = runner / "last-run.json"
+finished = {"run": os.environ.get("PARITY_RUN_ID"),
+            "failed": ["alpha"] if status == "fail" else []}
+if mode == "absent":
+    marker.unlink()
+elif mode == "malformed":
+    marker.write_text("{bad")
+elif mode == "shape":
+    marker.write_text("[]")
+elif mode == "bad-failed":
+    marker.write_text(json.dumps(dict(finished, failed="alpha")))
+elif mode == "missing-failed":
+    marker.write_text(json.dumps({"run": finished["run"]}))
+elif mode == "stale":
+    pass
+else:
+    marker.write_text(json.dumps(finished))
+sys.exit({"failure": 1, "contradictory": 1, "runner-error": 2}.get(mode, 0))
+""")
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Fixture",
+                        "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty",
+                        "-m", "fixture"], check=True)
+        (self.root / "research-lock.json").write_text(json.dumps({"minecraft": {"version": "test"}}))
+
+    def run_candidate(self, mode, **kwargs):
+        (self.root / "mode").write_text(mode)
+        with patch.object(harness, "prepare_resources", return_value={"status": "ok"}):
+            return harness.harnesses("test", self.root, self.root, **kwargs)
+
+    def test_incomplete_or_invalid_runner_never_classifies_stale_state(self):
+        for mode in ("early", "partial", "absent", "malformed", "shape", "bad-failed",
+                     "missing-failed", "stale", "contradictory", "runner-error"):
+            with self.subTest(mode=mode):
+                self.marker.write_text(json.dumps({"run": "old-run", "failed": []}))
+                with patch.dict(os.environ, {"PARITY_RUN_ID": "old-run"}):
+                    with self.assertRaisesRegex(SystemExit, "parity.log"):
+                        self.run_candidate(mode)
+                self.assertIn("fixture mode: " + mode, self.log.read_text())
+
+    def test_completed_runner_pass_failure_and_known_failure(self):
+        previous_id = "old-run"
+        for mode, status in (("pass", "pass"), ("failure", "fail"), ("known", "fail")):
+            with self.subTest(mode=mode):
+                with patch.dict(os.environ, {"PARITY_RUN_ID": previous_id}):
+                    result = self.run_candidate(mode, names=["alpha"])
+                self.assertEqual(list(result["harnesses"]), ["alpha"])
+                self.assertEqual(result["harnesses"]["alpha"]["status"], status)
+                run_id = json.loads(self.marker.read_text())["run"]
+                self.assertTrue(run_id)
+                self.assertNotEqual(run_id, previous_id)
+                previous_id = run_id
+
+    def test_no_run_can_explicitly_reclassify_old_state(self):
+        with patch.object(harness, "run_harnesses") as run, patch.object(harness, "prepare_resources") as prepare:
+            result = harness.harnesses("test", self.root, self.root, previous={
+                "prepare": {"status": "ok"}, "harnesses": {"beta": {"status": "pass"}}})
+        run.assert_not_called()
+        prepare.assert_not_called()
+        self.assertEqual(list(result["harnesses"]), ["beta"])
+        self.assertEqual(result["harnesses"]["beta"]["status"], "pass")
 
 
 class AssetTests(unittest.TestCase):

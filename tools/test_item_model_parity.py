@@ -10,7 +10,6 @@ transformations, special-renderer configurations and baked quads."""
 import json
 import os
 import platform
-import random
 import subprocess
 import sys
 import zipfile
@@ -22,8 +21,6 @@ except ImportError:
 
 CONTEXTS = ['gui', 'ground', 'fixed', 'head', 'thirdperson_righthand', 'thirdperson_lefthand',
             'firstperson_righthand', 'firstperson_lefthand', 'on_shelf', 'none']
-DYES = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan',
-        'purple', 'blue', 'brown', 'green', 'red', 'black']
 TRIM_MATERIALS = ['quartz', 'iron', 'netherite', 'redstone', 'copper', 'gold', 'emerald', 'diamond', 'lapis',
                   'amethyst', 'resin']
 NEEDED = ('assets/minecraft/items/', 'assets/minecraft/models/', 'assets/minecraft/textures/item/',
@@ -53,7 +50,6 @@ def owner(using, remaining, arm='right', entity='minecraft:player'):
 
 def corpus(prototypes):
     """Representative stacks for every registered item."""
-    rng = random.Random(0x4954454d)
     cases = []
     def add(item, context='gui', count=1, components=None, **extra):
         case = {'id': str(len(cases)), 'item': item, 'count': count, 'context': context}

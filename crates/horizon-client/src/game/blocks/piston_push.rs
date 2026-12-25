@@ -1335,7 +1335,7 @@ impl Game<'_> {
                 Some((
                     i,
                     t.position,
-                    t.powder_snow_subject(),
+                    t.powder_snow_subject(&self.loop_context),
                     t.collision_context(),
                 ))
             }
@@ -1362,6 +1362,7 @@ impl Game<'_> {
             .unwrap_or(Vec3::ZERO)
         });
 
+        let tnt_from = tnt.map(|(i, from, ..)| (i, from));
         // shortcut: unoccupied server mobs only, expand when controller/passenger authority is bound.
         let mob = if let MoveWho::Entity(EntityHandle::Mob(i)) = target
             && self.is_unoccupied_server_mob(i)
@@ -1400,7 +1401,7 @@ impl Game<'_> {
         } else if after_move {
             self.restitute_piston(target, limited, resolved);
         }
-        if let Some((i, from, ..)) = tnt {
+        if let Some((i, from)) = tnt_from {
             self.finish_tnt_piston_move(i, from, resolved);
         }
         if let MoveWho::Entity(EntityHandle::Falling(i)) = target {
@@ -1644,7 +1645,9 @@ impl Game<'_> {
                     world: &self.world,
                     binding: self.collision,
                     subject: match handle {
-                        EntityHandle::Tnt(i) => Some(self.tnts[i].powder_snow_subject()),
+                        EntityHandle::Tnt(i) => {
+                            Some(self.tnts[i].powder_snow_subject(&self.loop_context))
+                        }
                         _ => None,
                     },
                 };

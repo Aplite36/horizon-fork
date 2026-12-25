@@ -91,10 +91,17 @@ impl ItemEntity {
             let scene = || SceneCollisions {
                 world,
                 binding: collision,
-                subject: Some(crate::collisions::PowderSnowSubject {
-                    fall_distance: self.fall_distance,
-                    ..Default::default()
-                }),
+                subject: Some(
+                    crate::collisions::PowderSnowSubject {
+                        fall_distance: self.fall_distance,
+                        ..Default::default()
+                    }
+                    .with_walkable(
+                        context,
+                        self.id,
+                        crate::motion::powder_snow_walkable,
+                    ),
+                ),
             };
             let from = self.position;
             let wanted = self.velocity;

@@ -114,10 +114,12 @@ def first_difference(left, right, *, plain_text=True):
 
         def order(key):
             dimension, tick = key
-            # Ticks sort numerically where they are numbers; a dump mixing int and str ticks
-            # must not raise comparing them (the keys are simply different ticks then).
-            return (0, tick, "", str(dimension)) if isinstance(tick, (int, float)) and not isinstance(tick, bool) \
-                else (1, 0, str(tick), str(dimension))
+            # Ticks sort numerically where they are ordered numbers. The decoder tolerates
+            # the nonstandard NaN constant, but it is unordered (and comparing it to Decimal
+            # can raise). Sort it with nonnumeric ticks without changing how it compares.
+            if isinstance(tick, (int, float, Decimal)) and not isinstance(tick, bool) and tick == tick:
+                return (0, tick, "", str(dimension))
+            return (1, 0, str(tick), str(dimension))
 
         def present(rows):
             return rows[0] if len(rows) == 1 else rows
@@ -159,24 +161,46 @@ def load_artifact(path):
     """(value, is_json) for a JSON document, a tick-dump JSONL file, or plain text."""
     text = Path(path).read_text(encoding="utf-8")
     stripped = text.strip()
+    unsupported_number = False
+
+    def parse_float(token):
+        nonlocal unsupported_number
+        try:
+            # Compare decimals at every depth without binary float rounding or overflow.
+            return Decimal(token)
+        except InvalidOperation:
+            # Let JSON syntax validation finish before rejecting an unsupported number:
+            # a malformed log can start with the same token and still be plain text.
+            unsupported_number = True
+            return None
+
+    def checked(value):
+        if unsupported_number:
+            raise ValueError(f"{path}: JSON number outside supported decimal range")
+        return value, True
+
     # Python also accepts bare non-finite floats, which are outside JSON.
     if stripped not in ("NaN", "Infinity", "-Infinity"):
         try:
-            # Compare scalar decimals without binary float rounding or overflow.
-            parse_float = float if stripped.startswith(("{", "[")) else Decimal
-            return json.loads(text, parse_float=parse_float), True
-        except (json.JSONDecodeError, InvalidOperation):
+            value = json.loads(text, parse_float=parse_float)
+        except json.JSONDecodeError:
             pass
+        else:
+            return checked(value)
     if stripped.startswith(("{", "[")):
+        unsupported_number = False
         rows = []
         try:
-            for line in text.splitlines():
+            # JSONL records are physical lines; Unicode line/paragraph separators
+            # (and NEL) are valid literal characters inside a JSON string.
+            # read_text() already normalizes CRLF to LF.
+            for line in text.split("\n"):
                 if line.strip():
-                    rows.append(json.loads(line))
+                    rows.append(json.loads(line, parse_float=parse_float))
         except json.JSONDecodeError:
             return text, False
         if _is_tick_dump(rows):
-            return rows, True
+            return checked(rows)
     return text, False
 
 

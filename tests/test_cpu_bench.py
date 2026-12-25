@@ -82,6 +82,137 @@ class CompareAnalyzeTests(unittest.TestCase):
         self.assertEqual(summary["pairs"][0]["base"], [105, 100])
         self.assertEqual(summary["pairs"][0]["branch"], [90, 90])
 
+    def test_analyze_cli_reads_pretty_json_after_a_mob_tick_table(self):
+        # mob_tick_bench --json prints its normal text table before a pretty report.
+        cfg = compare_cfg(metric_json_key="phases.total.median_ns_per_tick",
+                          checksum_json_key="repeat_hash", metric_regex=None, checksum_regex=None)
+        cases = ("pretty", "whole document", "compact", "trailing log", "last report",
+                 "last compact", "brace diagnostic", "prior before mismatched report", "sidecar")
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = write_compare_results(Path(tmp))
+                (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+                for output in (root / "runs").glob("*.out"):
+                    ns = 100000 if "-base-" in output.stem else 90000
+                    report = {"benchmark": "mob_tick_bench", "seed": 1234, "repeat_hash": "same",
+                              "repeats_detail": [{"repeat": 0, "hash": "same", "total_ns_per_tick": ns}],
+                              "phases": {"total": {"median_ns_per_tick": ns}},
+                              "note": 'braces in a string: } [ " \\'}
+                    table = ("mob_tick_bench seed=1234 mobs=1500 ticks/repeat=80 repeats=1 spawning=true idle=0%\n"
+                             f'repeat 0: entities=1500 hash="same" total={ns} ns/tick\n'
+                             "phase median_ns/tick min_ns/tick p90_ns/tick\n"
+                             f"total {ns} {ns} {ns}\ndeterministic: yes\n")
+                    pretty = json.dumps(report, indent=2) + "\n"
+                    stale = {**report, "phases": {"total": {"median_ns_per_tick": 500000}}}
+                    if case == "whole document":
+                        text = pretty
+                    elif case == "compact":
+                        text = table + "  " + json.dumps(report) + "\n"
+                    elif case == "trailing log":
+                        text = table + pretty + "finished normally\n"
+                    elif case == "last report":
+                        text = json.dumps(stale) + "\n" + table + pretty + "finished normally\n"
+                    elif case == "last compact":
+                        text = table + json.dumps(stale, indent=2) + "\n" + json.dumps(report) + "\n"
+                    elif case == "brace diagnostic":
+                        text = "{not JSON, this is a log line\n[unclosed diagnostic\n" + table + pretty
+                    elif case == "prior before mismatched report":
+                        text = table + pretty + '{\n "broken": ],\n "nested": [\n' + json.dumps(stale) + '\n ]\n}\n'
+                    elif case == "sidecar":
+                        text = table + json.dumps(stale) + "\n"
+                        output.with_suffix(".json").write_text(pretty, encoding="utf-8")
+                    else:
+                        text = table + pretty
+                    output.write_text(text, encoding="utf-8")
+                result = subprocess.run([sys.executable, compare.__file__, "--analyze-only", root],
+                                        cwd=root, capture_output=True, encoding="utf-8", timeout=20)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(summary["verdict"], "WIN", result.stdout)
+                self.assertEqual(summary["valid_runs"], 16)
+                self.assertTrue(summary["oracle_checksum_identical"])
+                self.assertEqual(summary["checksum_present"], 16)
+                self.assertEqual(summary["base_median"], 100000)
+                self.assertEqual(summary["branch_median"], 90000)
+                self.assertEqual([row["delta_pct"] for row in summary["pairs"]], [-10] * 4)
+
+    def test_analyze_cli_ignores_non_json_scalar_diagnostics_between_reports(self):
+        cfg = compare_cfg(metric_json_key="median", checksum_json_key="checksum",
+                          metric_regex=None, checksum_regex=None)
+        diagnostics = ("[false alarm", "[true story", "[null warning", "[falsealarm",
+                       "[2026-12-25 unclosed timestamp", "[12:34:56 unclosed timestamp",
+                       '["warn" unfinished diagnostic', '{"warning" unclosed diagnostic')
+        for diagnostic in diagnostics:
+            with self.subTest(diagnostic=diagnostic), tempfile.TemporaryDirectory() as tmp:
+                root = write_compare_results(Path(tmp))
+                (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+                for output in (root / "runs").glob("*.out"):
+                    base = "-base-" in output.stem
+                    prior = json.dumps({"median": 100 if base else 90, "checksum": "same"})
+                    final = json.dumps({"median": 100 if base else 110, "checksum": "same"})
+                    output.write_text(prior + "\n" + diagnostic + "\n" + final + "\n", encoding="utf-8")
+                result = subprocess.run([sys.executable, compare.__file__, "--analyze-only", root],
+                                        cwd=root, capture_output=True, encoding="utf-8", timeout=20)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(summary["verdict"], "NO WIN", result.stdout)
+                self.assertEqual(summary["valid_runs"], 16)
+                self.assertEqual(summary["base_median"], 100)
+                self.assertEqual(summary["branch_median"], 110)
+                self.assertTrue(summary["oracle_checksum_identical"])
+
+    def test_analyze_cli_does_not_promote_nested_or_partial_reports(self):
+        cfg = compare_cfg(metric_json_key="median", checksum_json_key="checksum",
+                          metric_regex=None, checksum_regex=None)
+        cases = ("nested object", "nested array", "truncated object", "truncated array", "malformed object",
+                 "mismatched object", "mismatched array", "mismatched nested container", "suffix on closing line",
+                 "truncated false", "truncated false comma", "truncated true", "truncated null comma",
+                 "truncated number", "truncated exponent", "truncated minus", "truncated decimal",
+                 "truncated literal prefix", "truncated quoted array value", "truncated quoted array end",
+                 "truncated quoted array comma", "truncated quoted object key", "truncated quoted object end",
+                 "truncated quoted object colon")
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = write_compare_results(Path(tmp))
+                (root / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+                for output in (root / "runs").glob("*.out"):
+                    ns = 100 if "-base-" in output.stem else 90
+                    nested = json.dumps({"median": ns, "checksum": "same"})
+                    # A compact inner record on its own line is not a top-level report.
+                    objects = {
+                        "nested object": '{\n  "nested": [\n' + nested + '\n  ]\n}\n',
+                        "nested array": '[\n' + nested + '\n]\n',
+                        "truncated object": '{\n  "nested": [\n' + nested + '\n',
+                        "truncated array": '[\n' + nested + '\n',
+                        "malformed object": '{\n  not-json\n' + nested + '\n}\n',
+                        "mismatched object": '{\n "broken": ],\n "nested": [\n' + nested + '\n ]\n}\n',
+                        "mismatched array": '[\n },\n [\n' + nested + '\n ]\n]\n',
+                        "mismatched nested container": '{\n "nest": [\n }\n ],\n "other": [\n' + nested + '\n ]\n}\n',
+                        "suffix on closing line": nested + ' extra text\n',
+                        "truncated false": '[false\n' + nested + '\n',
+                        "truncated false comma": '[false,\n' + nested + '\n',
+                        "truncated true": '[true\n' + nested + '\n',
+                        "truncated null comma": '[null,\n' + nested + '\n',
+                        "truncated number": '[123\n' + nested + '\n',
+                        "truncated exponent": '[1e\n' + nested + '\n',
+                        "truncated minus": '[-\n' + nested + '\n',
+                        "truncated decimal": '[1.\n' + nested + '\n',
+                        "truncated literal prefix": '[fals\n' + nested + '\n',
+                        "truncated quoted array value": '["unterminated\n' + nested + '\n',
+                        "truncated quoted array end": '["value"\n' + nested + '\n',
+                        "truncated quoted array comma": '["value",\n' + nested + '\n',
+                        "truncated quoted object key": '{"unterminated\n' + nested + '\n',
+                        "truncated quoted object end": '{"key"\n' + nested + '\n',
+                        "truncated quoted object colon": '{"key":\n' + nested + '\n',
+                    }
+                    output.write_text("diagnostic\n" + objects[case], encoding="utf-8")
+                result = subprocess.run([sys.executable, compare.__file__, "--analyze-only", root],
+                                        cwd=root, capture_output=True, encoding="utf-8", timeout=20)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(summary["verdict"], "INCONCLUSIVE (incomplete evidence)", result.stdout)
+                self.assertEqual(summary["valid_runs"], 0)
+
     def test_a_null_checksum_is_missing_not_the_text_none(self):
         cfg = compare_cfg(metric_json_key="median", checksum_json_key="checksum")
         with tempfile.TemporaryDirectory() as tmp:
@@ -130,6 +261,109 @@ class CompareAnalyzeTests(unittest.TestCase):
             summary = compare.analyze(
                 write_compare_results(Path(tmp), branch_by_pair={4: 110}), compare_cfg())
         self.assertEqual(summary["verdict"], "NO WIN")
+
+    def test_analyze_cli_keeps_partial_summary_with_invalid_exit_status(self):
+        for contents in (b"", b"not an exit code\n", b"\xff", None):
+            with self.subTest(contents=contents), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                runs = root / "runs"
+                write_compare_run(runs, 1, "base", 1, 100)
+                stem = write_compare_run(runs, 1, "branch", 1, 90, checksum="different")
+                status = runs / f"{stem}.exit"
+                if contents is None:
+                    status.unlink()
+                    status.mkdir()
+                else:
+                    status.write_bytes(contents)
+                (root / "config.json").write_text(json.dumps(compare_cfg(pairs=1)), encoding="utf-8")
+
+                result = subprocess.run([sys.executable, compare.__file__, "--analyze-only", root], cwd=root,
+                                        capture_output=True, encoding="utf-8", timeout=20)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(status.name, result.stderr)
+                summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(summary["verdict"], "INCONCLUSIVE (incomplete evidence)")
+                self.assertEqual(summary["failed_runs"], [stem])
+                self.assertEqual(summary["valid_runs"], 1)
+                self.assertEqual(summary["pairs"][0]["base"], [100])
+                self.assertEqual(summary["pairs"][0]["branch"], [])
+                self.assertEqual(summary["checksums"], ["abc"])
+
+    def test_analyze_cli_requires_four_contiguous_pairs_for_win(self):
+        cases = (
+            ('one-pair smoke', (1,), 1, 'INCONCLUSIVE (incomplete evidence)'),
+            ('two-pair smoke', (1, 2), 2, 'INCONCLUSIVE (incomplete evidence)'),
+            ('three-pair smoke', (1, 2, 3), 3, 'INCONCLUSIVE (incomplete evidence)'),
+            ('incomplete download', (1, 2, 3), 4, 'INCONCLUSIVE (incomplete evidence)'),
+            ('only ABBA', (1, 3, 5, 7), 4, 'INCONCLUSIVE (incomplete evidence)'),
+            ('shifted window', (2, 3, 4, 5), 4, 'INCONCLUSIVE (incomplete evidence)'),
+            ('complete four', (1, 2, 3, 4), 4, 'WIN'),
+            ('inferred small count', (1, 2, 3), None, 'INCONCLUSIVE (incomplete evidence)'),
+            ('inferred complete count', (1, 2, 3, 4), None, 'WIN'),
+        )
+        for name, pair_ids, expected_pairs, verdict in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cfg = compare_cfg(pairs=expected_pairs)
+                if expected_pairs is None:
+                    del cfg['pairs']
+                (root / 'config.json').write_text(json.dumps(cfg), encoding='utf-8')
+                (root / 'sha256.txt').write_text('a' * 64 + ' base\n' + 'b' * 64 + ' branch\n',
+                                                encoding='utf-8')
+                for pair in pair_ids:
+                    for n in (1, 2):
+                        write_compare_run(root / 'runs', pair, 'base', n, 100)
+                        write_compare_run(root / 'runs', pair, 'branch', n, 90)
+                result = subprocess.run([sys.executable, compare.__file__, '--analyze-only', root],
+                                        cwd=root, capture_output=True, encoding='utf-8', timeout=20)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                summary = json.loads((root / 'summary.json').read_text(encoding='utf-8'))
+                self.assertEqual(summary['verdict'], verdict, result.stdout)
+                self.assertEqual(summary['complete_evidence'], verdict == 'WIN')
+                self.assertEqual(summary['n_pairs'], len(pair_ids))
+                self.assertEqual(summary['expected_pairs'], expected_pairs or len(pair_ids))
+                self.assertEqual([row['pair'] for row in summary['pairs']], list(pair_ids))
+                self.assertEqual(summary['valid_runs'], 4 * len(pair_ids))
+                self.assertEqual(summary['base_median'], 100)
+                self.assertEqual(summary['branch_median'], 90)
+                self.assertTrue(summary['oracle_checksum_identical'])
+                self.assertTrue(summary['binaries_differ'])
+
+    def test_analyze_cli_requires_repetitions_one_and_two_on_both_sides(self):
+        cases = (
+            ("complete", "branch", (1, 2), (), "WIN", 16),
+            ("wrong branch repeat", "branch", (1, 3), (), "INCONCLUSIVE (incomplete evidence)", 16),
+            ("wrong base repeat", "base", (0, 2), (), "INCONCLUSIVE (incomplete evidence)", 16),
+            ("missing repeat", "branch", (1,), (), "INCONCLUSIVE (incomplete evidence)", 15),
+            ("failed repeat replaced", "branch", (1, 2, 3), (2,), "INCONCLUSIVE (incomplete evidence)", 16),
+            ("duplicate repeat", "base", (1, "01"), (), "INCONCLUSIVE (incomplete evidence)", 16),
+            ("extra valid repeat", "branch", (1, 2, 3), (), "INCONCLUSIVE (incomplete evidence)", 17),
+        )
+        for name, changed_side, repeat_ids, failed, verdict, valid_runs in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "config.json").write_text(json.dumps(compare_cfg()), encoding="utf-8")
+                for pair in range(1, 5):
+                    for side, metric in (("base", 100), ("branch", 90)):
+                        changed = pair == 2 and side == changed_side
+                        for n in repeat_ids if changed else (1, 2):
+                            write_compare_run(root / "runs", pair, side, n, metric,
+                                              exit_code=int(changed and n in failed))
+                result = subprocess.run([sys.executable, compare.__file__, "--analyze-only", root],
+                                        cwd=root, capture_output=True, encoding="utf-8", timeout=20)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+                self.assertEqual(summary["verdict"], verdict, result.stdout)
+                self.assertEqual(summary["complete_evidence"], verdict == "WIN")
+                self.assertEqual(summary["valid_runs"], valid_runs)
+                self.assertEqual(summary["failed_runs"], [f"pair2-{changed_side}-{n}" for n in failed])
+                self.assertTrue(summary["oracle_checksum_identical"])
+                changed = summary["pairs"][1]
+                self.assertEqual(changed[f"{changed_side}_valid_repeats"],
+                                 sorted(int(n) for n in repeat_ids if n not in failed))
+                self.assertEqual(changed[f"{changed_side}_valid"], len(repeat_ids) - len(failed))
+                other = "base" if changed_side == "branch" else "branch"
+                self.assertEqual(changed[f"{other}_valid_repeats"], [1, 2])
 
     def test_analyze_cli_reports_a_zero_baseline_without_a_percent_delta(self):
         with tempfile.TemporaryDirectory() as tmp:

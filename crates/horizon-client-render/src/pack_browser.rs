@@ -93,6 +93,20 @@ pub fn search_url(query: &str, chosen: &std::collections::BTreeSet<usize>) -> St
     )
 }
 
+/// The project `query` names by its slug or id: `#pvc-plus`, `#oKsOeGEg`, as in the launcher's
+/// browser (`SourceId::named`). It finds unlisted packs, which a search leaves out.
+fn named(query: &str) -> Option<&str> {
+    query
+        .trim()
+        .strip_prefix('#')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
+fn project_url(name: &str) -> String {
+    format!("{API}/project/{}", urlencode(name))
+}
+
 /// The versions of `project` that name this game version, newest first as
 /// Modrinth returns them.
 pub fn versions_url(project: &str, game_version: &str) -> String {
@@ -133,29 +147,51 @@ pub fn parse_search(body: &str) -> Result<Vec<Hit>, String> {
         .ok_or("the reply has no hits")?;
     Ok(hits
         .iter()
-        .filter_map(|hit| {
-            Some(Hit {
-                id: hit.get("project_id")?.as_str()?.to_owned(),
-                title: hit.get("title")?.as_str()?.to_owned(),
-                author: hit
-                    .get("author")
-                    .and_then(|a| a.as_str())
-                    .unwrap_or_default()
-                    .to_owned(),
-                description: hit
-                    .get("description")
-                    .and_then(|d| d.as_str())
-                    .unwrap_or_default()
-                    .to_owned(),
-                downloads: hit.get("downloads").and_then(|d| d.as_u64()).unwrap_or(0),
-                icon_url: hit
-                    .get("icon_url")
-                    .and_then(|u| u.as_str())
-                    .unwrap_or_default()
-                    .to_owned(),
-            })
-        })
+        .filter_map(|hit| parse_hit(hit, "project_id"))
         .collect())
+}
+
+/// What the list draws of a search hit or a project: the two differ in the field of their id,
+/// and a project names no author.
+fn parse_hit(hit: &serde_json::Value, id: &str) -> Option<Hit> {
+    let text = |field: &str| hit.get(field).and_then(|v| v.as_str());
+    Some(Hit {
+        id: text(id)?.to_owned(),
+        title: text("title")?.to_owned(),
+        author: text("author").unwrap_or_default().to_owned(),
+        description: text("description").unwrap_or_default().to_owned(),
+        downloads: hit.get("downloads").and_then(|d| d.as_u64()).unwrap_or(0),
+        icon_url: text("icon_url").unwrap_or_default().to_owned(),
+    })
+}
+
+/// The project of a `/project/{id}` reply, when it is a resource pack.
+fn parse_project(body: &str) -> Result<Vec<Hit>, String> {
+    let project: serde_json::Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let pack = project.get("project_type").and_then(|t| t.as_str()) == Some("resourcepack");
+    Ok(pack
+        .then(|| parse_hit(&project, "id"))
+        .flatten()
+        .into_iter()
+        .collect())
+}
+
+/// The hits for `query`: the one project it names ([`named`]), none when Modrinth has no such
+/// project, or a search's.
+fn find(
+    query: &str,
+    chosen: &std::collections::BTreeSet<usize>,
+    fetch: impl FnOnce(&str) -> Result<Option<String>, String>,
+) -> Result<Vec<Hit>, String> {
+    match named(query) {
+        Some(name) => {
+            fetch(&project_url(name))?.map_or(Ok(Vec::new()), |body| parse_project(&body))
+        }
+        None => {
+            let body = fetch(&search_url(query, chosen))?.ok_or("Modrinth has no search")?;
+            parse_search(&body)
+        }
+    }
 }
 
 fn extract_version_file(version: &serde_json::Value) -> Option<(String, String, Option<String>)> {
@@ -206,16 +242,23 @@ fn parse_version_file_preferring(
 ) -> Result<(String, String, Option<String>), String> {
     let value: serde_json::Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
     let versions = value.as_array().ok_or("the reply is not a version list")?;
+    // Modrinth lists archived versions too; its author withdrew them, so they aren't installed.
+    let versions = || {
+        versions.iter().filter(|v| {
+            v.get("status")
+                .and_then(|s| s.as_str())
+                .is_none_or(|s| s == "listed")
+        })
+    };
     for preferred in preferred_versions {
-        if let Some(found) = versions
-            .iter()
+        if let Some(found) = versions()
             .filter(|v| version_targets(v, preferred))
             .find_map(extract_version_file)
         {
             return Ok(found);
         }
     }
-    if let Some(found) = versions.iter().find_map(extract_version_file) {
+    if let Some(found) = versions().find_map(extract_version_file) {
         return Ok(found);
     }
     Err("no version of this pack names this game version".into())
@@ -381,14 +424,11 @@ impl Browser {
         }
         self.busy = true;
         self.status = None;
-        let url = search_url(&self.query, &self.filters);
+        let (query, filters) = (self.query.clone(), self.filters.clone());
         let sender = self.sender.clone();
         spawn("pack-browser-search", move || {
-            let message = match get_text(&url) {
-                Ok(body) => match parse_search(&body) {
-                    Ok(hits) => Message::Results(hits),
-                    Err(reason) => Message::Failed(reason),
-                },
+            let message = match find(&query, &filters, get_found) {
+                Ok(hits) => Message::Results(hits),
                 Err(reason) => Message::Failed(reason),
             };
             let _ = sender.send(message);
@@ -533,12 +573,16 @@ fn https_only(url: &str) -> Result<(), String> {
 }
 
 fn get_text(url: &str) -> Result<String, String> {
-    ureq::get(url)
-        .set("User-Agent", AGENT)
-        .call()
-        .map_err(|e| e.to_string())?
-        .into_string()
-        .map_err(|e| e.to_string())
+    get_found(url)?.ok_or_else(|| format!("{url}: status code 404"))
+}
+
+/// The text at `url`, `None` when there is nothing there (404).
+fn get_found(url: &str) -> Result<Option<String>, String> {
+    match ureq::get(url).set("User-Agent", AGENT).call() {
+        Ok(response) => response.into_string().map(Some).map_err(|e| e.to_string()),
+        Err(ureq::Error::Status(404, _)) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn get_bytes(url: &str, max: usize) -> Result<Vec<u8>, String> {
@@ -630,6 +674,38 @@ mod tests {
     }
 
     #[test]
+    fn a_hash_asks_for_one_project() {
+        let none = std::collections::BTreeSet::new();
+        let pack = r#"{"id":"oKsOeGEg","slug":"pvc-plus","project_type":"resourcepack",
+            "status":"unlisted","title":"PVC+","description":"d","downloads":123}"#;
+        for (query, name) in [("#pvc-plus", "pvc-plus"), (" # oKsOeGEg ", "oKsOeGEg")] {
+            let hits = find(query, &none, |url| {
+                assert_eq!(url, format!("https://api.modrinth.com/v2/project/{name}"));
+                Ok(Some(pack.into()))
+            });
+            assert_eq!(hits.unwrap()[0].id, "oKsOeGEg");
+        }
+        // The name can't leave its place in the path.
+        let _ = find("#../search?a", &none, |url| {
+            assert!(url.ends_with("/project/..%2Fsearch%3Fa"), "{url}");
+            Ok(None)
+        });
+        // Not a resource pack, or nothing there: no hits. Any other failure is one.
+        let a_mod = pack.replace("resourcepack", "mod");
+        assert_eq!(find("#x", &none, |_| Ok(Some(a_mod))), Ok(Vec::new()));
+        assert_eq!(find("#x", &none, |_| Ok(None)), Ok(Vec::new()));
+        assert!(find("#x", &none, |_| Err("status code 429".into())).is_err());
+        // `#` alone is a search.
+        for query in ["#", " # ", "pvc-plus"] {
+            let hits = find(query, &none, |url| {
+                assert!(url.contains("/search?"), "{url}");
+                Ok(Some(r#"{"hits":[]}"#.into()))
+            });
+            assert_eq!(hits, Ok(Vec::new()));
+        }
+    }
+
+    #[test]
     fn search_hits_are_read_and_incomplete_ones_left_out() {
         let body = r#"{"hits":[
             {"project_id":"aa","title":"Blue","author":"someone","description":"d","downloads":12},
@@ -698,6 +774,22 @@ mod tests {
         std::fs::write(dir.join("p (2).zip"), b"x").unwrap();
         assert_eq!(free_path(&dir, "p.zip"), Some(dir.join("p (3).zip")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_archived_version_is_passed_over() {
+        let version = |name: &str, status: &str| {
+            serde_json::json!({"status": status, "game_versions": ["26.3"],
+                "files": [{"url": format!("https://cdn.modrinth.com/{name}"), "filename": name}]})
+        };
+        let old = version("old.zip", "listed");
+        let body = serde_json::json!([version("new.zip", "archived"), old]).to_string();
+        for preferred in [&[][..], &["26.3"][..]] {
+            let found = parse_version_file_preferring(&body, preferred).unwrap();
+            assert_eq!(found.1, "old.zip", "{preferred:?}");
+        }
+        let body = serde_json::json!([version("new.zip", "archived")]).to_string();
+        assert!(parse_version_file(&body).is_err());
     }
 
     #[test]

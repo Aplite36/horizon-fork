@@ -40,7 +40,11 @@ fn item(stack: &mod_api::ItemStack) -> String {
 #[mod_api::__subscriptions]
 impl Hooks for Probe {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
-        for item in ["minecraft:iron_sword", "minecraft:stick"] {
+        for item in [
+            "minecraft:iron_sword",
+            "minecraft:stick",
+            "minecraft:iron_spear",
+        ] {
             let key = r.item_key(item);
             r.item_part(key, self.clone());
         }
@@ -246,6 +250,28 @@ fn a_part_keeps_the_swing_from_starting() {
             game.swing_hand(Hand::Off, SwingAnimation::DEFAULT);
             assert_eq!(game.swings_started, 1);
             assert_eq!(probe.0.lock().unwrap().swings.len(), 2);
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn spear_stab_delivers_hurt_enemy_to_the_equipped_part() {
+    let probe = Probe::default();
+    with_probe(&probe, || {
+        with_game(|game| {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+            game.inventory[game.selected] = Some(ItemStack::new("minecraft:iron_spear", 1));
+            game.attack_ticks = 100;
+            let id = game
+                .spawn_mob("minecraft:zombie", [0.5, 64.0, 3.5], true, SpawnSite::Raw)
+                .unwrap();
+            let index = game.mobs.iter().position(|m| m.id == id).unwrap();
+            assert!(game.stab_mob(index, 3.0, true, true, false, Hand::Main));
+            assert_eq!(
+                probe.0.lock().unwrap().hits,
+                [(id, "minecraft:zombie".to_owned())]
+            );
         });
     });
 }

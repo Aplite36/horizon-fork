@@ -370,10 +370,12 @@ impl Columns {
             self.previous = Default::default();
             self.entries = Some(entries);
         }
-        // Misc goes last.
-        if let Some(i) = displayer.groups.iter().position(|c| c.group == Group::Misc) {
-            let misc = displayer.groups.remove(i);
-            displayer.groups.push(misc);
+        // Misc follows the ordinary groups, with Help after it.
+        for group in [Group::Misc, Group::Help] {
+            if let Some(i) = displayer.groups.iter().position(|c| c.group == group) {
+                let contents = displayer.groups.remove(i);
+                displayer.groups.push(contents);
+            }
         }
         let mut out = Vec::new();
         let mut columns = [Side::Left, Side::Right].map(|side| Column {
@@ -505,6 +507,51 @@ mod tests {
         // Another set of entries lays out from scratch: Misc is placed last.
         let reset = extract(report(true), 1);
         assert!(side(&reset, "misc"));
+    }
+
+    #[test]
+    fn integrated_server_information_precedes_help_in_the_left_column() {
+        let report = || {
+            let mut d = Displayer::default();
+            d.priority("fps");
+            d.fact(Group::Position, "XYZ", Fact::default().value("1 / 2 / 3"));
+            // The server entry reports its facts before the overlay adds Help.
+            d.fact(Group::Misc, "Server", Fact::default().value("Integrated"));
+            d.fact(
+                Group::Misc,
+                "Packets",
+                Fact::default().value("24 tx, 25 rx"),
+            );
+            d.lines(Group::Help, ["Debug charts".into(), "To edit".into()]);
+            // A taller right column leaves room for both groups on the left.
+            d.lines(Group::SystemSpecs, (0..12).map(|n| format!("system {n}")));
+            d
+        };
+        let mut columns = Columns::default();
+        for entries in [(0, true, false), (0, true, false), (1, true, false)] {
+            let draws = columns.extract(report(), entries, &measure, 400, 200);
+            let left: Vec<String> = texts(&draws)
+                .into_iter()
+                .filter(|(_, x, _)| *x < 200)
+                .map(|(line, _, _)| line)
+                .collect();
+            assert_eq!(
+                left,
+                [
+                    "fps",
+                    "Position",
+                    "XYZ:",
+                    "1 / 2 / 3",
+                    "Server:",
+                    "Integrated",
+                    "Packets:",
+                    "24 tx, 25 rx",
+                    "Help",
+                    "Debug charts",
+                    "To edit",
+                ]
+            );
+        }
     }
 
     #[test]

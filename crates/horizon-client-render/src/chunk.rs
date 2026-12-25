@@ -1029,6 +1029,13 @@ impl ColumnCensus {
             + self.column_bytes
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EntityRead {
+    Ready,
+    Unreadable,
+    Damaged,
+}
+
 #[derive(Clone)]
 pub struct Chunk {
     pub x: i32,
@@ -1069,6 +1076,9 @@ pub struct Chunk {
     pub saved: Option<Arc<ChunkExtras>>,
     /// Validated container limits, rebuilt on chunk admission and extras writes.
     pub container_stack_limits: std::collections::HashMap<(i32, i32, i32), u32>,
+    /// The entity record read with this column. A speculative read belongs
+    /// only to its result until the streamer accepts it.
+    pub entity_read: EntityRead,
     /// Entities read from a save (vanilla entity NBT), spawned on arrival.
     pub entities: Vec<horizon_core::nbt::Tag>,
     /// Structure starts reaching into this chunk (`structures.References`):
@@ -1199,6 +1209,7 @@ impl Chunk {
             fresh: false,
             generated: false,
             generated_entities: 0,
+            entity_read: EntityRead::Ready,
             block_entities: Vec::new(),
             block_entity_revisions: Vec::new(),
             block_names: Vec::new(),

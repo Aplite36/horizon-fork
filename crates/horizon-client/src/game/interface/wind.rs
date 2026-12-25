@@ -383,7 +383,10 @@ impl Game<'_> {
         };
         // The charge owner is the indirect source of the explosion.
         let owner = match p.owner {
-            Some(Who::Player) => Some(self.own_entity_id() as u32),
+            Some(Who::Player) => self.combat.enchantment_projectile_attacker.or_else(|| {
+                self.player_entity_id_by_connection(p.guest)
+                    .map(|id| id as u32)
+            }),
             Some(Who::Mob(id)) => self.mobs.iter().any(|m| m.id == id).then_some(id),
             None => None,
         };
@@ -884,7 +887,7 @@ impl Game<'_> {
         );
         let power = (1.0 - dist) * f64::from(exposure) * f64::from(multiplier) * (1.0 - resistance);
         let l = (eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]).sqrt();
-        let mut push = if l < 1.0e-5 {
+        let mut push = if flying || l < 1.0e-5 {
             [0.0; 3]
         } else {
             eye.map(|d| d / l * power)

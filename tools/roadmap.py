@@ -268,15 +268,18 @@ def weeks(directory=JOURNAL):
     entries, problems = [], []
     for path in sorted(directory.glob("*.md"), reverse=True) if directory.exists() else []:
         name = WEEK.match(path.name)
-        text = path.read_text(encoding="utf-8")
-        parts = re.match(r"# (.+)\n\n(.+?)\n\n## Technical\n\n(.+)", text.strip() + "\n", re.S)
-        if not name or not 1 <= int(name[2]) <= 53:
+        try:
+            monday = datetime.date.fromisocalendar(int(name[1]), int(name[2]), 1) if name else None
+        except ValueError:
+            monday = None
+        if monday is None:
             problems.append(f"journal/{path.name}: name it by its ISO week, like 2026-43.md")
             continue
+        text = path.read_text(encoding="utf-8")
+        parts = re.match(r"# (.+)\n\n(.+?)\n\n## Technical\n\n(.+)", text.strip() + "\n", re.S)
         if not parts:
             problems.append(f"journal/{path.name}: needs '# Title', the plain text, then '## Technical' and its text")
             continue
-        monday = datetime.date.fromisocalendar(int(name[1]), int(name[2]), 1)
         entries.append({"week": path.stem, "date": monday.isoformat(), "title": parts[1].strip(),
                         "plain": " ".join(parts[2].split()), "dev": " ".join(parts[3].split())})
     return entries, problems

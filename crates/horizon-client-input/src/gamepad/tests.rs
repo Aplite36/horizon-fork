@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn extra_buttons_survive_rebinding_and_report_independent_edges() {
+    use Button::{C, GL, GR, L4, L5, R4, R5};
+    let mut settings = PadSettings::default();
+    let mut state = PadState::default();
+    let mut edges = Edges::default();
+    for (i, button) in [C, GL, GR, L4, L5, R4, R5].into_iter().enumerate() {
+        settings.bind(&format!("key.hotbar.{}", i + 1), Some(button));
+        state.set(button, true);
+        assert_eq!(edges.update(&state.by_letter(), 0.5), [(button, true)]);
+    }
+    let restored = PadSettings::parse(&settings.serialize());
+    for (i, button) in [C, GL, GR, L4, L5, R4, R5].into_iter().enumerate() {
+        let action = format!("key.hotbar.{}", i + 1);
+        assert_eq!(restored.binding(&action), Some(button));
+        state.set(button, false);
+        assert_eq!(edges.update(&state, 0.5), [(button, false)]);
+    }
+}
+
+#[test]
 fn every_bindable_action_reaches_the_game() {
     for (action, _) in ACTIONS {
         assert!(route(action).is_some(), "{action} has nowhere to go");

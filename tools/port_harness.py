@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import uuid
 
 try:
     from . import lab, port_regen
@@ -109,12 +110,27 @@ def run_harnesses(root, names=None, timeout=None):
     command = [port_regen.python(), "tools/parity.py", *(names or ["--all"])]
     if timeout:
         command += ["--timeout", str(timeout)]
-    env = dict(os.environ, PARITY_HOSTS="")
+    run_id = uuid.uuid4().hex
+    env = dict(os.environ, PARITY_HOSTS="", PARITY_RUN_ID=run_id)
     log = root / ".local" / "port-regen" / "parity.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("w") as stream:
-        subprocess.run(command, cwd=root, stdout=stream, stderr=subprocess.STDOUT, env=env)
-    return root / ".local" / "parity-runner" / "state.json"
+        runner = subprocess.run(command, cwd=root, stdout=stream, stderr=subprocess.STDOUT, env=env)
+    state_dir = root / ".local" / "parity-runner"
+    # The runner writes this marker only after saving the results of a completed run.
+    # An interrupted run may leave all or part of an older state.json behind.
+    try:
+        finished = json.loads((state_dir / "last-run.json").read_text())
+    except (OSError, ValueError):
+        finished = {}
+    if (not isinstance(finished, dict) or finished.get("run") != run_id
+            or not isinstance(finished.get("failed"), list)
+            or not all(isinstance(name, str) for name in finished["failed"])):
+        raise SystemExit(f"tools/parity.py stopped before finishing its run (status {runner.returncode}); see {log}")
+    # As in gate.py, status 1 may be a completed run with failures; known failures can also exit 0.
+    if runner.returncode not in (0, 1) or (runner.returncode == 1 and not finished["failed"]):
+        raise SystemExit(f"tools/parity.py runner exited with status {runner.returncode}; see {log}")
+    return state_dir / "state.json"
 
 
 def harness_logs(logs, harness):

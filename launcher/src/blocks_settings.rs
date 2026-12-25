@@ -927,16 +927,13 @@ impl Launcher {
                     };
                     let (tx, uuid) = (this.tx.clone(), uuid.clone());
                     std::thread::spawn(move || {
-                        let mut accounts = Accounts::load();
                         let _ = tx.send(Msg::AccountProgress(
                             uuid.clone(),
                             generation,
                             account::session::Phase::SigningOut,
                         ));
-                        let result = accounts
-                            .remove(account::store(), &uuid)
-                            .and_then(|()| accounts.save())
-                            .map(|()| accounts.has_owner(account::store()));
+                        let result = Accounts::sign_out(account::store(), &uuid)
+                            .map(|accounts| accounts.has_owner(account::store()));
                         let _ = tx.send(Msg::AccountRemoved(uuid, generation, result));
                     });
                     cx.notify();

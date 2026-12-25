@@ -29,3 +29,17 @@ class MobTickCompareTests(unittest.TestCase):
                         self.assertEqual(result.stdout, "")
                         self.assertIn(str(reports[invalid]), result.stderr)
                         self.assertIn("repeats diverged", result.stderr)
+
+    def test_zero_baseline_distinguishes_new_cost_from_unchanged(self):
+        script = Path(__file__).resolve().parents[1] / "tools" / "mob_tick_compare.py"
+        with tempfile.TemporaryDirectory() as directory:
+            reports = [Path(directory) / "base.json", Path(directory) / "branch.json"]
+            for path, median in zip(reports, (0, 75)):
+                report = {"phases": {"idle": {"median_ns_per_tick": 0},
+                                     "active": {"median_ns_per_tick": median}}}
+                path.write_text(json.dumps(report), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(script), *reports],
+                                    capture_output=True, encoding="utf-8", timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rows = [line.split() for line in result.stdout.splitlines()[1:]]
+            self.assertEqual(rows, [["active", "0", "75", "new"], ["idle", "0", "0", "+0.00%"]])

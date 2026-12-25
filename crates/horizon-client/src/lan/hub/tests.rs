@@ -725,6 +725,45 @@ fn self_pose_wire_lifecycle_preserves_existing_publishers() {
     assert!(drain(&rx).0.is_empty());
 }
 
+#[test]
+fn refused_creative_edit_sends_the_authoritative_inventory() {
+    use horizon_protocol::{
+        buf::Reader,
+        item::{Component, Stack, component},
+        registry::Ids,
+    };
+    let mut sync = SyncData::empty();
+    sync.builtin.registries.insert(
+        "minecraft:item".into(),
+        Ids::from_names(vec!["minecraft:air".into(), "minecraft:stone".into()]),
+    );
+    sync.builtin.registries.insert(
+        "minecraft:data_component_type".into(),
+        Ids::from_names(component::NAMES.iter().map(|n| n.to_string()).collect()),
+    );
+    let (mut hub, rx) = hub_with_sync(sync);
+    hub.guests.update(0, |g| {
+        g.game_mode = crate::lan::guest::CREATIVE;
+        g.set_menu_slot(36, Some(crate::items::ItemStack::new("minecraft:stone", 4)));
+    });
+    let mut edit = Stack::new(1, 1);
+    edit.added
+        .push((component::ENCHANTABLE, Component::Raw(vec![0])));
+    assert!(hub.stack_from_network(0, &edit).is_none());
+    let crate::lan::Out::Packet(body) = rx.try_recv().unwrap() else {
+        panic!("expected inventory correction")
+    };
+    let mut r = Reader::new(&body);
+    let play::Clientbound::ContainerSetContent(packet) =
+        play::Clientbound::decode(r.varint().unwrap(), r.rest()).unwrap()
+    else {
+        panic!("expected server slots")
+    };
+    assert_eq!(packet.container, 0);
+    assert_eq!(packet.items[36], Some(Stack::new(1, 4)));
+    assert_eq!(hub.guests[0].menu_slot(36).unwrap().count, 4);
+}
+
 /// A hub with one placed guest, the speed effect registered, and what the
 /// guest is sent.
 pub(in crate::lan) fn hub_with_a_guest() -> (Hub, std::sync::mpsc::Receiver<crate::lan::Out>) {
@@ -1642,6 +1681,43 @@ fn a_level_nobody_watches_keeps_no_fresh_entity_backlog() {
         assert!(held <= 1, "tick {tick}: {held} copies of the arrow kept");
         let _ = hub.tick_level(&mut ctx);
     }
+}
+
+/// A crowd goes and its viewer leaves before the tracker's wait for its room is over: the
+/// level runs no tracker tick from then on, and the room still goes.
+#[test]
+fn a_level_nobody_watches_gives_back_a_crowds_room() {
+    use crate::lan::entity::{KEPT_ROOM, ROOM_WAIT};
+
+    let (mut hub, _rx) = hub_with_a_guest();
+    let crowd: Vec<EntityState> = (0..KEPT_ROOM as i32 + 100)
+        .map(|n| EntityState {
+            id: 50 + n,
+            uuid: 50 + n as u128,
+            kind: "minecraft:arrow".into(),
+            position: [0.5, 64.0, 0.5],
+            ..EntityState::default()
+        })
+        .collect();
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    let border = crate::worldborder::WorldBorder::default();
+    let mut next_entity = 50 + crowd.len() as u32;
+    let mut ctx = make_ctx(&mut world, &mut next_entity, &border);
+    ctx.entities = &crowd;
+    let _ = hub.tick_level(&mut ctx);
+    ctx.entities = &crowd[..1];
+    let _ = hub.tick_level(&mut ctx);
+    let room = |hub: &Hub| hub.entities["minecraft:overworld"].room();
+    assert!(room(&hub) > KEPT_ROOM);
+
+    hub.guests
+        .update(0, |g| g.dimension = "minecraft:the_nether".into());
+    ctx.entities = &[];
+    for _ in 0..ROOM_WAIT {
+        let _ = hub.tick_level(&mut ctx);
+    }
+    assert!(room(&hub) < 10, "{} slots kept", room(&hub));
+    assert!(hub.tracks(50), "the entity still there stays tracked");
 }
 
 /// The blocks the guest was sent as `ClientboundBlockUpdatePacket`s, in order, with the

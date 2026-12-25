@@ -1065,6 +1065,11 @@ impl Hub {
                 .update(i, |g| g.anticheat.ground = Some((self.ticks, to[1])));
             return None;
         }
+        // What a mod holds the player up on is ground too, though nothing here can see it. Not
+        // kept as ground seen: that would excuse claims after the mod lets go.
+        if self.held_up(&self.guests[i]) {
+            return None;
+        }
         let g = &self.guests[i];
         if g.creative() || g.spectator() || g.fall_flying {
             return None;
@@ -1199,9 +1204,11 @@ impl Hub {
         };
         let down = Vec3::new(0.0, -0.1, 0.0);
         #[allow(clippy::disallowed_methods)]
-        let held = scene
-            .resolve(feet, down, 0.0, false)
-            .is_ok_and(|done| done.y > down.y);
+        let held = g.with_client_collisions(|| {
+            scene
+                .resolve(feet, down, 0.0, false)
+                .is_ok_and(|done| done.y > down.y)
+        });
         Some(held)
     }
 

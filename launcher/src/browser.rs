@@ -88,6 +88,20 @@ impl SourceId {
         }
     }
 
+    /// The one project search `text` names, by its slug or id, on a source that looks one up:
+    /// `#pvc-plus`, `#oKsOeGEg`. It finds unlisted projects, which a search leaves out. A `#`
+    /// alone names nothing.
+    pub fn named(self, text: &str) -> Option<&str> {
+        match self {
+            SourceId::Modrinth => text
+                .trim()
+                .strip_prefix('#')
+                .map(str::trim)
+                .filter(|name| !name.is_empty()),
+            SourceId::CurseForge | SourceId::Horizon => None,
+        }
+    }
+
     /// The source a list names after the author ("from {source}") for project `id`: Modrinth and
     /// CurseForge always, Horizon's registry only for Horizon's own projects
     /// ([`horizon::official`]), so a contributor's project reads "by <author>" alone.

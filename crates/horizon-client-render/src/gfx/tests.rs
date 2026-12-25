@@ -4,6 +4,33 @@ use crate::gfx::static_entity_shader;
 mod device_setup;
 mod frame_state;
 
+#[test]
+fn android_suspend_drops_active_and_spare_surfaces_after_finishing_gpu_work() {
+    for (mut active, mut spare) in [
+        (Some(Arc::new(())), None),
+        (None, Some(Arc::new(()))),
+        (Some(Arc::new(())), Some(Arc::new(()))),
+    ] {
+        let old = [active.as_ref(), spare.as_ref()].map(|surface| surface.map(Arc::downgrade));
+        let mut finished = false;
+        drop_android_surfaces(&mut active, &mut spare, || {
+            assert!(
+                old.iter()
+                    .flatten()
+                    .all(|surface| surface.upgrade().is_some())
+            );
+            finished = true;
+        });
+        assert!(finished);
+        assert!(
+            old.iter()
+                .flatten()
+                .all(|surface| surface.upgrade().is_none())
+        );
+        drop_android_surfaces(&mut active, &mut spare, || panic!("already suspended"));
+    }
+}
+
 /// Every WGSL shader file translates to HLSL as wgpu's DirectX 12 backend
 /// writes it for FXC (shader model 5.1), entry point by entry point, and
 /// every shader the OpenGL backend runs also translates to GLSL.
@@ -77,6 +104,8 @@ fn shaders_translate_to_hlsl_for_directx_12_and_glsl_for_opengl() {
                 path,
                 super::entity_shader() + include_str!("../prepared_model.wgsl"),
             ));
+        } else if name == "block_instance.wgsl" {
+            sources.push((path, super::entity_shader() + &text));
         } else if name == "visbuffer.wgsl" || name == "quad_cull.wgsl" {
             // Appended to terrain.wgsl (gfx/visbuffer.rs, gfx/quad_cull.rs).
             sources.push((path, super::terrain_shader() + &text));

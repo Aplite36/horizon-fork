@@ -28,6 +28,7 @@ fn replace_regenerated_in_world(world: &mut World, mut chunk: Chunk) {
     // The entities of the old column are alive in the world; the new column's own (a structure's mobs) would
     // be a second set.
     chunk.entities.clear();
+    chunk.entity_read = world.chunks[&key].entity_read;
     world.chunks.insert(key, Arc::new(chunk));
     world.mark_dirty(key);
     for dz in -1..=1 {

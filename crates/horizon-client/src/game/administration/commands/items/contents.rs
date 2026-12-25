@@ -173,6 +173,42 @@ impl Game<'_> {
         horizon_client::bundle::Contents::from_items(self.res.items(), rest)
             .is_some_and(|contents| contents.room_for(self.res.items(), item) >= item.count)
     }
+    /// `SlotCollection.FlatMapped` gives the component collection the live
+    /// parent stack. Editing it never calls the parent container's setItem
+    /// or setChanged, even when the saved stack exceeds its current limit.
+    pub(super) fn store_contents_parent(&mut self, parent: &Slot, stack: ItemStack) -> bool {
+        match parent {
+            Slot::Block(pos, index) => {
+                let key = (pos[0], pos[1], pos[2]);
+                if *index == 0
+                    && let Some(mut tag) = self.pot_tag(*pos)
+                {
+                    self.pot_store(key, &mut tag, Some(stack));
+                    return true;
+                }
+                let Some(live) = self
+                    .world
+                    .block_entities
+                    .get_mut(&key)
+                    .and_then(|entity| entity.slots_mut().get_mut(*index))
+                    .and_then(Option::as_mut)
+                else {
+                    return false;
+                };
+                live.extra = stack.extra;
+                self.world.mark_dirty((pos[0] >> 4, pos[2] >> 4));
+                true
+            }
+            Slot::Ender(i) => self.store_ender_slot(*i, Some(stack)),
+            Slot::Guest(conn, slot) => self
+                .for_player(super::Target::Guest(*conn), |g| {
+                    g.store_contents_parent(slot, stack)
+                })
+                .unwrap_or(false),
+            _ => self.slot_set(parent, Some(stack)),
+        }
+    }
+
     /// ComponentSlotCollection.modifySlots: SimpleMutableContainer visits
     /// every slot in the list (empty placeholders included) and the 26.4
     /// TrackingSlotSelector accepts them all, so an empty slot the modifier
@@ -212,8 +248,13 @@ impl Game<'_> {
                 changed += 1;
             }
         }
+        if changed == 0 {
+            return 0;
+        }
         component.store(&mut stack, slots);
-        if self.with_command_mints(parent, mints, |game| game.slot_set(parent, Some(stack))) {
+        if self.with_command_mints(parent, mints, |game| {
+            game.store_contents_parent(parent, stack)
+        }) {
             changed
         } else {
             0
@@ -282,8 +323,13 @@ impl Game<'_> {
         if original.is_none() {
             return changed;
         }
+        if changed == 0 {
+            return 0;
+        }
         component.store(&mut stack, slots);
-        if self.with_command_mints(parent, mints, |game| game.slot_set(parent, Some(stack))) {
+        if self.with_command_mints(parent, mints, |game| {
+            game.store_contents_parent(parent, stack)
+        }) {
             changed
         } else {
             0

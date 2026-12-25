@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
@@ -927,7 +928,7 @@ class PrReadyTests(unittest.TestCase):
         cargo_started = threading.Event()
         runs = []
 
-        def run_script(group, host, verbose):
+        def run_script(group, host, verbose, python_processes=None):
             names = [step.name for step in group]
             if "Python tests" in names:
                 # Waits for cargo: running them first, alone, would time out here.
@@ -1018,6 +1019,116 @@ class PrReadyTests(unittest.TestCase):
             self.assertIn("=== tests/test_alpha.py ===", verbose_stderr.getvalue())
             self.assertIn("Failed files: tests/test_gamma.py", verbose_stderr.getvalue())
 
+    def test_parallel_python_tests_interrupt_stops_the_tree_and_skips_queued_files(self):
+        for verbose in (False, True):
+            with self.subTest(verbose=verbose):
+                self.check_parallel_python_interrupt(verbose)
+
+    def test_interrupt_during_python_check_thread_start_stops_the_tests(self):
+        self.check_parallel_python_interrupt(verbose=False, interrupt_at="thread start")
+
+    def test_interrupt_during_python_process_registration_stops_the_tree(self):
+        self.check_parallel_python_interrupt(verbose=False, interrupt_at="process startup")
+
+    def test_interrupt_during_a_leading_local_check_stops_its_tree(self):
+        self.check_parallel_python_interrupt(verbose=False, interrupt_at="leading check")
+
+    def check_parallel_python_interrupt(self, verbose, interrupt_at="running test"):
+        with tempfile.TemporaryDirectory() as directory, socket.socket() as listener, contextlib.ExitStack() as cleanup:
+            root = Path(directory)
+            tests_dir = root / "tests"
+            tests_dir.mkdir()
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            listener.settimeout(10)
+            finished = tests_dir / "child-finished"
+            queued = tests_dir / "queued-started"
+            # The descendant inherits stdout. Its connection synchronizes the interrupt, and the timeout
+            # lets the fixture finish and record a failure if the runner leaves the descendant alive.
+            child = (
+                "from pathlib import Path\n"
+                "import socket\n"
+                f"with socket.create_connection({listener.getsockname()!r}, timeout=10) as channel:\n"
+                "    try:\n"
+                "        channel.recv(1)\n"
+                "    finally:\n"
+                f"        Path({str(finished)!r}).touch()\n"
+            )
+            (tests_dir / "test_active.py").write_text(
+                "import subprocess, sys\n"
+                f"subprocess.run([sys.executable, '-c', {child!r}], check=True)\n", encoding="utf-8",
+            )
+            (tests_dir / "test_queued.py").write_text(
+                f"from pathlib import Path\nPath({str(queued)!r}).touch()\n", encoding="utf-8",
+            )
+
+            def interrupt():
+                connection, _ = listener.accept()
+                cleanup.enter_context(connection)
+                raise KeyboardInterrupt
+
+            checks = pr_ready.run_script
+            python_step = pr_ready.Step("Python tests", "python3 -m unittest discover -s tests", where="here")
+            host_step = pr_ready.Step("host check")
+            steps = [python_step, host_step]
+            leading = root / "leading-started"
+            if interrupt_at in {"thread start", "leading check"}:
+                command = root / "leading.py"
+                command.write_text(
+                    "from pathlib import Path\nimport runpy\n"
+                    f"Path({str(leading)!r}).touch()\n"
+                    f"runpy.run_path({str(tests_dir / 'test_active.py')!r})\n", encoding="utf-8",
+                )
+                steps.insert(0, pr_ready.Step("leading check", shlex.join([sys.executable, str(command)]), where="here"))
+
+            def interrupt_host(steps, *args):
+                if steps == [host_step]:
+                    interrupt()
+                return checks(steps, *args)
+
+            background_threads = []
+            registrations_during_stop = []
+            if interrupt_at == "thread start":
+                start = threading.Thread.start
+
+                def interrupt_thread_start(thread):
+                    start(thread)
+                    if threading.current_thread() is threading.main_thread():
+                        background_threads.append(thread)
+                        raise KeyboardInterrupt
+
+                cleanup.enter_context(mock.patch.object(threading.Thread, "start", interrupt_thread_start))
+            elif verbose:
+                cleanup.enter_context(mock.patch.object(pr_ready.concurrent.futures, "as_completed",
+                                                        side_effect=lambda _: interrupt()))
+            else:
+                cleanup.enter_context(mock.patch.object(pr_ready, "run_script", side_effect=interrupt_host))
+
+            if interrupt_at == "process startup":
+                processes = pr_ready.CheckProcesses()
+                popen = pr_ready.process_tree.popen
+
+                def wait_to_register(command, **options):
+                    process = popen(command, **options)
+                    if command[-1] == "test_active.py":
+                        registrations_during_stop.append(processes.stopping.wait(10))
+                    return process
+
+                cleanup.enter_context(mock.patch.object(pr_ready, "CheckProcesses", return_value=processes))
+                cleanup.enter_context(mock.patch.object(pr_ready.process_tree, "popen", side_effect=wait_to_register))
+
+            with mock.patch.object(pr_ready, "ROOT", root), mock.patch.object(pr_ready, "PYTHON_TEST_MAX_WORKERS", 1), \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+                pr_ready.run_checks(steps, "local", verbose)
+
+            for thread in background_threads:
+                thread.join(12)
+                self.assertFalse(thread.is_alive())
+            if interrupt_at == "process startup":
+                self.assertEqual(registrations_during_stop, [True])
+            self.assertEqual(leading.exists(), interrupt_at == "leading check")
+            self.assertEqual([path.name for path in (finished, queued) if path.exists()], [])
+
     def test_serial_python_tests_flag_uses_single_process_discovery(self):
         with mock.patch.object(pr_ready, "affected_here", return_value=[]):
             parallel_steps = pr_ready.plan(args(), "origin/main", {"README.md"}, PACKAGES, LIBRARIES, DEPENDENCIES)
@@ -1030,7 +1141,7 @@ class PrReadyTests(unittest.TestCase):
 
         parallel_calls = []
         with mock.patch.object(pr_ready, "run_python_tests",
-                               side_effect=lambda step, verbose, env=None: parallel_calls.append(step.name)):
+                               side_effect=lambda step, *args, **kwargs: parallel_calls.append(step.name)):
             pr_ready.run_script([parallel_step], "local", verbose=False)
         self.assertEqual(parallel_calls, ["Python tests"])
 

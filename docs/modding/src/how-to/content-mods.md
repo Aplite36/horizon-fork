@@ -773,8 +773,17 @@ optional and ignored if the named tab isn't loaded. Cycles are errors.
 The title is a lang key or English text: `"title": "itemGroup.ruby"` uses that
 key from the mod's lang files. A lang file's `itemGroup.<mod id>.<file name>`
 (`creative_tab/gems.json` →
-`itemGroup.ruby.gems`) translates any title. A mod's items join the search tab
-under their names.
+`itemGroup.ruby.gems`) translates any title.
+
+Put each item you want players to find in a creative tab. Search starts with
+vanilla's entries in vanilla order, followed by stacks that mods append to
+vanilla tabs. It then lists the mod tabs in tab order, keeping the first copy
+of each item and component combination. If you list only named variants,
+Search shows only those variants.
+
+Unlike vanilla, Horizon adds one plain stack at the end for each new mod item
+that no tab lists. Many published mods rely on this fallback. Removing a
+declared variant with a resource pack or hook does not create a plain stack.
 
 A declaration only makes a new tab. To edit any tab, including vanilla tabs
 such as `minecraft:ingredients` or a tab declared by another mod, native and
@@ -784,10 +793,18 @@ after an anchor stack, or remove a stack. Matching uses the item and components,
 not stack count. Search, Hotbar, and Inventory can be edited too; this changes
 their catalog contents, not a player's inventory or saved toolbars.
 Insertions with no matching anchor or with a stack already in the tab do
-nothing. Category inserts also reach Search near the same anchor if it is
-there. A category removal drops the matching stack from Search only when no
-other category still shows it. Search-specific edits run after the category
-edits and can change Search without changing those tabs. Hotbar edits also
+nothing.
+
+For vanilla categories, inserts also reach Search near the same anchor if it
+is there. A removal drops the matching stack from Search only when no other
+category still shows it.
+
+A mod's own tab contributes its finished stacks to Search. Inserts follow the
+tab's final order. Removing a stack from that tab removes only its contribution.
+If vanilla already lists the stack in Search, edit Search directly to remove it.
+
+Search-specific edits run after the category edits and can change Search
+without changing those tabs. Hotbar edits also
 apply to the saved toolbar grid while it is open; they do not change the
 saved toolbar file. Inventory catalog entries do not modify the survival
 inventory grid.

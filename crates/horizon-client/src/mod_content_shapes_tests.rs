@@ -1014,3 +1014,121 @@ fn a_block_on_a_template_with_a_changing_shape_collides_as_its_template() {
     assert!(compared > templates.len());
     fs::remove_dir_all(&scratch).unwrap();
 }
+
+/// The faces of a mod's block that hold others up come from its declared collision shape, as
+/// vanilla's `getBlockSupportShape` does, whichever template it has.
+#[test]
+#[ignore = "daily"]
+fn declared_shapes_decide_which_faces_are_sturdy() {
+    use horizon_core::geometry::Direction::{Down, East, Up};
+    use horizon_world::level::Behaviours;
+
+    let Some(base) = prepared() else {
+        return;
+    };
+    let scratch = std::env::temp_dir().join(format!("horizon-mod-sturdy-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    let dir = scratch.join("shelf");
+    for (name, text) in [
+        (
+            "horizon-mod.toml",
+            "id = \"shelf\"\nname = \"Shelf\"\nversion = \"0.1.0\"\napi = \"0.2\"\nside = \"both\"\ncapabilities = [\"registries\"]\n",
+        ),
+        (
+            "data/shelf/horizon/block/tray.json",
+            r#"{"template": "minecraft:iron_block", "shapes": {"default": [[0, 0, 0, 1, 0.25, 1]]}}"#,
+        ),
+        (
+            "data/shelf/horizon/block/post.json",
+            r#"{"template": "minecraft:iron_block", "shapes": {"default": [[0.375, 0, 0.375, 0.625, 1, 0.625]]}}"#,
+        ),
+        (
+            "data/shelf/horizon/block/crate.json",
+            r#"{"template": "minecraft:end_rod", "shapes": {"default": [[0, 0, 0, 1, 1, 1]]}}"#,
+        ),
+        (
+            "data/shelf/horizon/block/plain.json",
+            r#"{"template": "minecraft:iron_block"}"#,
+        ),
+        // A full outline, and a collision shape that differs by state.
+        (
+            "data/shelf/horizon/block/lid.json",
+            r#"{"template": "minecraft:iron_block", "state_properties": {"low": {"type": "boolean"}},
+                "shapes": {"default": [[0, 0, 0, 1, 1, 1]]},
+                "collision_shapes": {"property": "low", "values":
+                    {"false": [[0, 0, 0, 1, 1, 1]], "true": [[0, 0, 0, 1, 0.25, 1]]}}}"#,
+        ),
+    ] {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let package = horizon_mod_package::Package::read(&dir).unwrap();
+    let m = ContentMod {
+        id: "shelf".into(),
+        content: Content::read(&dir, &package.manifest).unwrap(),
+        jars: Vec::new(),
+    };
+    let relative = relative_base(&base);
+    let root = resource_root_fixture(
+        &relative,
+        Path::new(""),
+        std::slice::from_ref(&m),
+        &scratch.join("cache"),
+    )
+    .unwrap();
+    let assets = Assets::load(&root).unwrap();
+    let registry = assets.registry;
+    let b = Behaviours::load(registry, &root).unwrap();
+    // Full, centre and rigid support, on the top, bottom and east faces.
+    let faces = |id: &str| {
+        let state = registry.default_state(id).unwrap();
+        [Up, Down, East].map(|d| {
+            [
+                b.is_face_sturdy(state, d),
+                b.is_face_sturdy_center(state, d),
+                b.is_face_sturdy_rigid(state, d),
+            ]
+        })
+    };
+    let (all, none) = ([true; 3], [false; 3]);
+    assert_eq!(faces("shelf:tray"), [none, all, none]);
+    let middle = [false, true, false];
+    assert_eq!(faces("shelf:post"), [middle, middle, none]);
+    assert_eq!(faces("shelf:crate"), [all; 3]);
+    assert_eq!(faces("shelf:plain"), [all; 3]);
+    // World generation reads the same faces from its own table.
+    let file = horizon_world::registry::BlockTableFile::open(
+        &root.join("worldgen/blocks/cached-support.nbt"),
+        registry,
+    )
+    .unwrap();
+    let support = horizon_world::block_support::CachedBlockSupportRegistry::from_table(
+        file.table("support").unwrap(),
+    )
+    .unwrap();
+    let tray = registry.default_state("shelf:tray").unwrap();
+    for (direction, sturdy) in [(Up, false), (Down, true)] {
+        let full = horizon_world::block_support::SupportType::Full;
+        assert_eq!(
+            support.is_face_sturdy(tray, direction, full).unwrap(),
+            Some(sturdy)
+        );
+    }
+    for (low, sturdy) in [("false", true), ("true", false)] {
+        let mut lid = registry
+            .state(registry.default_state("shelf:lid").unwrap())
+            .unwrap()
+            .clone();
+        lid.properties.insert("low".into(), low.into());
+        let lid = registry.id(&lid).unwrap();
+        assert_eq!(b.is_face_sturdy(lid, Up), sturdy, "low={low}");
+        let full = horizon_world::block_support::SupportType::Full;
+        assert_eq!(
+            support.is_face_sturdy(lid, Up, full).unwrap(),
+            Some(sturdy),
+            "low={low}"
+        );
+    }
+    fs::remove_dir_all(scratch).unwrap();
+}

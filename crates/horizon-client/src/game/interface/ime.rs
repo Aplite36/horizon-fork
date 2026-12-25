@@ -181,7 +181,7 @@ impl Game<'_> {
                 Screen::CommandBlock => self.command_block_type(text),
                 Screen::Social => self.social_type(text),
                 Screen::DebugOptions => self.debug_options_type(text),
-                Screen::Options => self.ui.options.type_text(&self.gui.atlas, text),
+                Screen::Options => self.options_type_text(text),
                 Screen::WorldOptions => self.world_options_text(Some(text)),
                 Screen::BlockEditor => self.block_editor_type(text),
                 Screen::Inventory | Screen::Creative if self.mod_browser_typing() => {

@@ -910,7 +910,11 @@ impl Mob {
         let scene = SceneCollisions {
             world: w.world,
             binding: w.collision,
-            subject: Some(self.collision_subject()),
+            subject: Some(self.collision_subject().with_walkable(
+                w.loop_context,
+                self.id,
+                crate::motion::powder_snow_walkable,
+            )),
         };
         // Entity.collide: the world border's walls stop the mob too, and so
         // do the entities it may not pass through.

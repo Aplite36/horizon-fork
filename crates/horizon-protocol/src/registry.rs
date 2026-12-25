@@ -170,6 +170,8 @@ pub struct Dynamic {
     /// The `horizon:menu_extra` payload layout the peer serves: the revision its
     /// configuration query carried, 0 when it never asked (the legacy layout).
     pub menu_extra_revision: u8,
+    /// The server sent the same both-side mod ids and versions during configuration.
+    pub matching_mods: bool,
     /// Running [`Self::try_add`] accounting for `registries`, so a cap check
     /// costs the incoming packet, not everything kept so far. Maintained only
     /// by `add`/`try_add`; `counted` is false until the first call rebuilds the
@@ -222,6 +224,7 @@ impl Dynamic {
             tags,
             custom_components: _,
             menu_extra_revision: _,
+            matching_mods: _,
             entry_count: _,
             entry_bytes: _,
             counted: _,

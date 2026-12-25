@@ -96,6 +96,49 @@ class SnbtDiffTests(unittest.TestCase):
         self.assertEqual(fuzz.compare(vanilla, vanilla), [])
         self.assertEqual(fuzz.compare(vanilla, horizon), [('OnGround', '1b', '0b')])
 
+    def test_quoted_compound_keys_keep_quote_characters_inside_delimiters(self):
+        # TextComponentTagVisitor prints the opposite quote delimiter for a key
+        # containing a quote. Stripping both quote characters loses the real key.
+        for label, left, right, expected in (
+                ('ordinary key next to apostrophe',
+                 '{owner: 1, "owner\'": 2}', '{owner: 9, "owner\'": 2}',
+                 [('owner', '1', '9')]),
+                ('trailing apostrophe key',
+                 '{owner: 1, "owner\'": 2}', '{owner: 1, "owner\'": 9}',
+                 [("owner'", '2', '9')]),
+                ('lost apostrophe key',
+                 '{owner: 1, "owner\'": 2}', '{owner: 2}',
+                 [('owner', '1', '2'), ("owner'", '2', None)]),
+                ('leading apostrophe key',
+                 '{owner: 2, "\'owner": 1}', '{owner: 2, "\'owner": 9}',
+                 [("'owner", '1', '9')]),
+                ('ordinary key next to double quote',
+                 '{owner: 1, \'owner"\': 2}', '{owner: 9, \'owner"\': 2}',
+                 [('owner', '1', '9')]),
+                ('trailing double quote key',
+                 '{owner: 1, \'owner"\': 2}', '{owner: 1, \'owner"\': 9}',
+                 [('owner"', '2', '9')]),
+                ('leading double quote key',
+                 '{owner: 2, \'"owner\': 1}', '{owner: 2, \'"owner\': 9}',
+                 [('"owner', '1', '9')]),
+                ('nested compound',
+                 '{outer: {owner: 1, "owner\'": 2}}', '{outer: {owner: 9, "owner\'": 2}}',
+                 [('outer.owner', '1', '9')]),
+                ('canonical escaped backslash',
+                 '{owner: 1, "owner\\\\": 3, "owner\'": 2}', '{owner: 1, "owner\\\\": 9, "owner\'": 2}',
+                 [('owner\\\\', '3', '9')]),
+                ('identical quoted keys',
+                 '{owner: 1, "owner\'": 2}', '{owner: 1, "owner\'": 2}',
+                 []),
+                ('ordinary key control',
+                 '{owner: 2}', '{owner: 7}',
+                 [('owner', '2', '7')]),
+        ):
+            with self.subTest(case=label):
+                self.assertEqual(fuzz.compare(
+                    record('Pig has the following entity data: ' + left),
+                    record('Pig has the following entity data: ' + right)), expected)
+
     def test_list_lengths_names_and_missing_data_differ(self):
         self.assertEqual(fuzz.diff({'Items': ['1', '2']}, {'Items': ['1']}), [('Items[#]', 2, 1)])
         self.assertEqual(fuzz.diff({'a': {'b': '1s'}}, {'a': {}}), [('a.b', '1s', None)])

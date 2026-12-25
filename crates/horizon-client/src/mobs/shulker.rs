@@ -204,6 +204,7 @@ struct BlockSpace<'w, 'r> {
     registry: &'r horizon_world::registry::BlockRegistry,
     facts: &'w crate::blocks::BlockFacts,
     binding: &'w horizon_world::block_collision::BlockCollisionRegistry<'r>,
+    loop_context: &'w horizon_world::native_load_context::LoopContext,
     powder_walkable: bool,
 }
 impl<'w, 'r> BlockSpace<'w, 'r> {
@@ -235,17 +236,24 @@ impl<'w, 'r> BlockSpace<'w, 'r> {
         crate::collisions::SceneCollisions {
             world: self.world,
             binding: self.binding,
-            subject: Some(crate::collisions::PowderSnowSubject {
-                fall_distance: m.fall_distance,
-                leather_boots: m
-                    .extra
-                    .slot_stack(horizon_items::equipment::FEET)
-                    .is_some_and(|stack| {
-                        stack.item.as_ref() == "minecraft:leather_boots" && stack.count > 0
-                    }),
-                walkable_type: self.powder_walkable,
-                ..Default::default()
-            }),
+            subject: Some(
+                crate::collisions::PowderSnowSubject {
+                    fall_distance: m.fall_distance,
+                    leather_boots: m
+                        .extra
+                        .slot_stack(horizon_items::equipment::FEET)
+                        .is_some_and(|stack| {
+                            stack.item.as_ref() == "minecraft:leather_boots" && stack.count > 0
+                        }),
+                    walkable_type: self.powder_walkable,
+                    ..Default::default()
+                }
+                .with_walkable(
+                    self.loop_context,
+                    m.id,
+                    crate::motion::powder_snow_walkable,
+                ),
+            ),
         }
     }
     fn no_collision(&self, m: &Mob, bounds: Aabb) -> bool {
@@ -313,6 +321,7 @@ fn block_space<'w, 'r>(m: &Mob, w: &'w MobWorld<'r>) -> BlockSpace<'w, 'r> {
         registry: w.registry,
         facts: w.facts,
         binding: w.collision,
+        loop_context: w.loop_context,
         powder_walkable: w.entity_type_is("minecraft:powder_snow_walkable_mobs", &m.kind.id),
     }
 }

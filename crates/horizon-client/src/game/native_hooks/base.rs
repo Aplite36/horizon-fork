@@ -5303,10 +5303,14 @@ impl Game<'_> {
         if Self::another_mods(mod_id) {
             return None;
         }
-        self.stored_setting(mod_id, key)
+        mod_settings::read_kept(&self.native_data_dir(mod_id), mod_id, key)
     }
     pub(super) fn stored_setting(&self, mod_id: &str, key: &str) -> Option<String> {
         mod_settings::read_raw(&self.native_data_dir(mod_id), mod_id, key)
+    }
+    /// A text or list setting as kept, untrimmed.
+    pub(super) fn whole_setting(&self, mod_id: &str, key: &str) -> Option<String> {
+        mod_settings::read_whole(&self.native_data_dir(mod_id), mod_id, key)
     }
     /// Keeps a mod's setting `key`. A mod's hook or part keeps only its own mod's.
     pub(in crate::game) fn set_setting(&self, mod_id: &str, key: &str, value: &str) {

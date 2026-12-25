@@ -595,6 +595,9 @@ impl Game<'_> {
             own,
             &self.items().component_defaults,
         )?;
+        if let Tag::Compound(c) = &mut tag {
+            c.remove(&entity_nbt::EFFECTS_WITHOUT_MODIFIERS.into());
+        }
         self.resolve_loaded_profession(&mut m);
         if horizon_client::mobs::camel::is_camel(m.species()) {
             horizon_client::mobs::camel::finish_load(&mut m, self.world.game_time);
@@ -739,13 +742,7 @@ impl Game<'_> {
         let (kind, mut tag) = if let Some(object) = self.mob_object_slot(root) {
             (VehicleTreeKind::Mob, self.mob_object_nbt(object))
         } else if self.boat_object(root).is_some() {
-            let uuid = self.uuid_for(root);
-            let mut tag = self
-                .boat_object(root)?
-                .to_nbt(uuid, self.persist.raw.get(&root));
-            if let Some(index) = self.boats.iter().position(|boat| boat.id == root) {
-                self.write_boat_leash(&mut tag, index);
-            }
+            let mut tag = self.boat_object_nbt(root)?;
             self.save_portal_cooldown(root, &mut tag);
             (VehicleTreeKind::Boat, tag)
         } else if self.cart_object(root).is_some() {
@@ -948,9 +945,51 @@ impl Game<'_> {
         self.put_mob_passengers(tag, id);
     }
 
-    pub(super) fn mob_object_nbt(&mut self, object: MobObject) -> Tag {
-        let id = self.mob_at(object).id;
-        let uuid = self.uuid_for(id);
+    /// Turn references that depend on the other mob still being here into
+    /// the same UUIDs the save would write before the regions separate.
+    pub(in crate::game) fn keep_terminal_mob_references(&mut self) {
+        use horizon_client::mobs::{Who, warden::AngerManagement};
+        for object in self.mob_object_slots().collect::<Vec<_>>() {
+            self.prepare_mob_references(object);
+            let mob = self.mob_at(object);
+            let angry = mob.extra.angry_at.and_then(|who| match who {
+                Who::Mob(id) if id != 0 => self.persist.uuid_of(id),
+                Who::Player => self.angry_guest_uuid(mob.id),
+                _ => None,
+            });
+            let attacker = match mob.ai.last_hurt_by {
+                Some(Who::Mob(id)) if mob.ai.last_hurt_by_ref.is_none() => {
+                    self.saved_attacker(id, (mob.age as i32).wrapping_sub(mob.ai.last_hurt_by_time))
+                }
+                _ => None,
+            };
+            let suspects = mob.extra.warden.as_ref().map(|warden| {
+                let anger = &warden.anger;
+                let pairs = anger.suspects().iter().filter_map(|&who| {
+                    let uuid = match who {
+                        Who::Player => anger.player().or_else(|| self.save_who_uuid(who))?,
+                        Who::Mob(id) => self.persist.uuid_of(id)?,
+                    };
+                    Some((uuid, anger.anger_of(who)))
+                });
+                AngerManagement::from_saved(anger.unloaded().chain(pairs))
+            });
+            let mob = self.mob_at_mut(object);
+            if let Some(uuid) = angry {
+                mob.extra.angry_at_ref = Some(uuid);
+                mob.extra.angry_at = None;
+                mob.ai.target = None;
+            }
+            if let Some(uuid) = attacker {
+                mob.ai.last_hurt_by_ref = Some(uuid);
+            }
+            if let (Some(warden), Some(saved)) = (&mut mob.extra.warden, suspects) {
+                warden.anger = saved;
+            }
+        }
+    }
+
+    fn prepare_mob_references(&mut self, object: MobObject) {
         // A warden's anger names each suspect by UUID. A mob that has never been
         // loaded or saved has no UUID yet, so give it one, or the save would
         // drop the anger at it (`who_uuid` writes nothing for a mob the map does
@@ -1026,6 +1065,12 @@ impl Game<'_> {
         {
             self.uuid_for(attacker);
         }
+    }
+
+    pub(super) fn mob_object_nbt(&mut self, object: MobObject) -> Tag {
+        let id = self.mob_at(object).id;
+        let uuid = self.uuid_for(id);
+        self.prepare_mob_references(object);
         let mut tag = entity_nbt::mob_to_nbt(
             self.mob_at(object),
             uuid,

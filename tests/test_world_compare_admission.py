@@ -35,11 +35,12 @@ def list_of(tag_id: int, items: list[bytes]) -> bytes:
     return struct.pack(">B", tag_id) + struct.pack(">i", len(items)) + b"".join(items)
 
 
-def level_dat() -> bytes:
-    """A gzipped level.dat whose Data.spawn.pos is read by world_info."""
-    spawn = entry(10, "spawn", compound([
-        entry(11, "pos", struct.pack(">i", 3) + struct.pack(">iii", 0, 64, 0)),
-    ]))
+def level_dat(dimension: str | None = None) -> bytes:
+    """A gzipped level.dat with a fixed spawn position and an optional dimension."""
+    fields = [entry(11, "pos", struct.pack(">i", 3) + struct.pack(">iii", 0, 64, 0))]
+    if dimension is not None:
+        fields.append(entry(8, "dimension", tag_string(dimension)))
+    spawn = entry(10, "spawn", compound(fields))
     return gzip.compress(entry(10, "", compound([
         entry(10, "Data", compound([spawn])),
     ])))
@@ -73,6 +74,21 @@ def full_chunk(biome: str = "minecraft:plains", *, stone_by_section=(True,)) -> 
         entry(9, "sections", list_of(10, sections)),
     ]))
 
+def status_chunk(fields, *, version=5141, block="minecraft:stone", biome="minecraft:plains", cx=0):
+    """One full-size section of current-format terrain; the caller names its status key(s)."""
+    section = compound([
+        entry(1, "Y", struct.pack(">b", 0)),
+        entry(10, "block_states", compound([entry(9, "palette", list_of(8, [tag_string(block)]))])),
+        entry(10, "biomes", compound([entry(9, "palette", list_of(8, [tag_string(biome)]))])),
+    ])
+    return entry(10, "", compound([
+        entry(3, "DataVersion", struct.pack(">i", version)),
+        entry(3, "xPos", struct.pack(">i", cx)),
+        entry(3, "zPos", struct.pack(">i", 0)),
+        *(entry(8, key, tag_string(value)) for key, value in fields.items()),
+        entry(9, "sections", list_of(10, [section])),
+    ]))
+
 
 def structure_only_chunk() -> bytes:
     """A chunk with a structure start but no terrain sections and no biomes yet."""
@@ -97,6 +113,7 @@ def region_file(chunks: dict[tuple[int, int], bytes]) -> bytes:
         sector = 2 + index
         offset = (cx + cz * 32) * 4
         header[offset:offset + 3] = sector.to_bytes(3, "big")
+        header[offset + 3] = 1
         blocks += struct.pack(">I", len(raw) + 1) + b"\x03" + raw
         while len(blocks) % 4096:
             blocks += b"\x00"
@@ -160,6 +177,54 @@ class AdmissionTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
 
+    def test_full_terrain_uses_current_and_legacy_status_keys(self):
+        lower = {"status": "minecraft:full"}
+        upper = {"Status": "minecraft:full"}
+        conflict = {"status": "minecraft:full", "Status": "minecraft:structure_starts"}
+        for label, left, right, version in (
+            ("modern", lower, lower, 5141),
+            ("legacy", upper, upper, 5115),
+            ("mixed", lower, upper, 5141),
+            ("conflicting", conflict, lower, 5141),
+        ):
+            with self.subTest(case=label):
+                a = make_world(self.root, label + "A", chunk=status_chunk(left, version=version))
+                b = make_world(self.root, label + "B", chunk=status_chunk(right, version=version, block="minecraft:deepslate"))
+                for reference, compared in ((a, b), (b, a)):
+                    result = run_tool(self.root, reference, compared)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("chunks A and B both saved: 1, as full: 1", result.stdout)
+                    self.assertRegex(result.stdout, r"minecraft:stone\s+0\.0%")
+                    self.assertIn("RESULT: DIFFERS", result.stdout)
+                same = make_world(self.root, label + "same", chunk=status_chunk(right, version=version))
+                result = run_tool(self.root, a, same)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("chunks A and B both saved: 1, as full: 1", result.stdout)
+                self.assertRegex(result.stdout, r"minecraft:stone\s+100\.0%")
+
+    def test_current_pre_biome_status_skips_stale_biome_and_terrain_data(self):
+        complete = {"status": "minecraft:full"}
+        for label, early in (
+            ("early", {"status": "minecraft:structure_starts"}),
+            ("conflict", {"status": "minecraft:structure_references", "Status": "minecraft:full"}),
+        ):
+            with self.subTest(case=label):
+                a = make_world(self.root, label + "A")
+                b = make_world(self.root, label + "B")
+                full = status_chunk(complete)
+                # The pre-biome chunk's stale palettes must not be treated as generated coverage.
+                (a / "region/r.0.0.mca").write_bytes(region_file({
+                    (0, 0): full, (1, 0): status_chunk(early, biome="minecraft:desert", cx=1),
+                }))
+                (b / "region/r.0.0.mca").write_bytes(region_file({
+                    (0, 0): full, (1, 0): status_chunk(complete, block="minecraft:deepslate", cx=1),
+                }))
+                for reference, compared in ((a, b), (b, a)):
+                    result = run_tool(self.root, reference, compared)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("chunks A and B both saved: 2, as full: 1", result.stdout)
+                    self.assertIn("1 chunks with biomes in both, 1 identical, 0 of 4096 cells differ", result.stdout)
+
     def test_compares_all_block_biomes(self):
         a = make_world(self.root, "blockA", chunk=biome_chunk(5141, 4096, 0))
         b = make_world(self.root, "blockB", chunk=biome_chunk(5141, 4096, 0, 256))
@@ -214,6 +279,32 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
         self.assertIn("1 chunks with biomes in both, 1 identical, 0 of 64 cells differ", ok.stdout)
         self.assertIn("RESULT: matches", ok.stdout)
+
+    def test_world_spawn_must_match_its_dimension_as_well_as_its_position(self):
+        worlds = {}
+        for label, dimension in (("overworld", "minecraft:overworld"), ("legacy", None),
+                                 ("nether", "minecraft:the_nether"), ("end", "minecraft:the_end")):
+            world = make_world(self.root, label, chunk=full_chunk())
+            (world / "level.dat").write_bytes(level_dat(dimension))
+            worlds[label] = world
+
+        for left, right in (("overworld", "nether"), ("nether", "overworld"),
+                            ("nether", "end"), ("legacy", "nether"), ("nether", "legacy")):
+            with self.subTest(left=left, right=right):
+                result = run_tool(self.root, worlds[left], worlds[right])
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("MISMATCH: the spawn dimension differs", result.stdout)
+                self.assertIn("RESULT: DIFFERS", result.stdout)
+                self.assertIn("minecraft:the_nether", result.stdout)
+                self.assertIn("0 of 64 cells differ", result.stdout)
+
+        # Old spawn records without a dimension denote the Overworld.
+        for left, right in (("overworld", "legacy"), ("legacy", "overworld"),
+                            ("legacy", "legacy"), ("nether", "nether"), ("end", "end")):
+            with self.subTest(left=left, right=right):
+                result = run_tool(self.root, worlds[left], worlds[right])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("RESULT: matches", result.stdout)
 
     def test_requested_dimension_is_resolved_without_overworld_fallback(self):
         # Populated overworld only: asking for the Nether must not compare it.

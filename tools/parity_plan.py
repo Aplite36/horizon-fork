@@ -28,12 +28,16 @@ try:
 except ImportError:
     import parity
 
-# Harnesses per shard for about 20 minutes on a cold 16-vCPU hosted runner with no GPU (measured 2026-11-19 on
+# Harnesses per shard. A shard builds its group's probes before it runs anything, so a small shard mostly builds.
+# world, client and game: about 20 minutes on a cold 16-vCPU hosted runner with no GPU (measured 2026-11-19 on
 # blacksmith-16vcpu-ubuntu-2404, 8 harnesses at a time): ~60 s of setup and data, then the group's cold build (world
 # ~40 s; client ~530 s for client_probe's fast and dev profiles; game ~480 s for its two builds), then 3-10 s of
-# runner time per harness, nearly all of it in the vanilla oracle. other: probes nothing recorded names.
+# runner time per harness, nearly all of it in the vanilla oracle.
+# other: probes nothing recorded names, which is every harness of a hosted run until it has dependency lists. Each
+# such shard builds all the common probes: at 50 a shard, 19-22 minutes of building for 3-9 of harnesses, on each of
+# 15 runners (2026-12-24).
 GROUPS = ("game", "client", "world", "other")
-SHARD_SIZES = {"game": 50, "client": 100, "world": 150, "other": 50}
+SHARD_SIZES = {"game": 50, "client": 100, "world": 150, "other": 150}
 GAME_PACKAGES = {"horizon-game", "horizon-client", "horizon-client-lib"}
 # GitHub starts at most 256 jobs from one matrix.
 MATRIX_LIMIT = 256

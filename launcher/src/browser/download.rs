@@ -238,7 +238,7 @@ pub fn fetch(file: &FileRef, folder: &Path, progress: &dyn Fn(f32)) -> Result<Pa
 }
 
 /// [`fetch`], also from the URLs `listed` allows.
-pub(super) fn fetch_from(
+pub(crate) fn fetch_from(
     file: &FileRef,
     folder: &Path,
     listed: &dyn Fn(&str) -> bool,

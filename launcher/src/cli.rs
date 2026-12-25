@@ -563,7 +563,8 @@ enum ModsCmd {
         instance: Option<String>,
     },
     /// Search for packs Horizon loads, or for what a Java instance runs (made for its
-    /// Minecraft version and loader)
+    /// Minecraft version and loader). On Modrinth, '#slug' or '#id' finds that one project,
+    /// unlisted ones too
     Search {
         text: Vec<String>,
         #[arg(long, value_enum, default_value_t = KindArg::Resource)]
@@ -2330,8 +2331,7 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
         }
         AccountCmd::SignOut { who } => {
             let a = find(&accounts, &who)?;
-            accounts.remove(account::store(), &a.uuid)?;
-            accounts.save()?;
+            Accounts::sign_out(account::store(), &a.uuid)?;
             println!("Signed out {}.", a.name);
         }
         AccountCmd::Select { who } => {
@@ -2636,12 +2636,16 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                 KindArg::Datapack => Kind::DataPack,
             };
             if let Some(target) = &java {
-                let found = source.get()?.search(&target.query(&text.join(" "), kind))?;
+                let (source, text) = (source.get()?, text.join(" "));
+                let mut found = source.search(&target.query(&text, kind))?;
+                if source.id().named(&text).is_some() {
+                    target.mark(&mut found, |p| source.versions(p));
+                }
                 if as_json {
                     json(found.iter().map(|p| serde_json::json!({
                         "id": p.id, "slug": p.slug, "title": p.title, "summary": p.summary,
                         "author": p.author, "downloads": p.downloads, "page": p.page,
-                        "license": p.license,
+                        "license": p.license, "blocked": p.blocked,
                     })).collect());
                 }
                 for p in found.iter().filter(|_| !as_json) {
@@ -2649,6 +2653,9 @@ fn mods(action: ModsCmd, as_json: bool) -> Result<(), String> {
                         "{}  ({})  {} downloads\n  {}",
                         p.title, p.slug, p.downloads, p.summary
                     );
+                    if let Some(why) = &p.blocked {
+                        println!("  {why}");
+                    }
                 }
                 return Ok(());
             }

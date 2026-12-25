@@ -98,6 +98,10 @@ name = "render_slots"
 path = "tests/render_slots.rs"
 
 [[test]]
+name = "block_instances_slots"
+path = "tests/block_instances_slots.rs"
+
+[[test]]
 name = "upscale_slot"
 path = "tests/upscale_slot.rs"
 

@@ -372,6 +372,22 @@ fn parts(id: &str) -> &'static [Part] {
     }
 }
 
+/// The same keys in `parts` are read by `BaseContainerBlockEntity.loadAdditional`
+/// and `BeaconBlockEntity.loadAdditional` (both), `BannerBlockEntity.loadAdditional`,
+/// `EnchantingTableBlockEntity.loadAdditional` and `BaseCommandBlock.load` (name
+/// only). `SkullBlockEntity.loadAdditional` reads lowercase `custom_name` instead.
+pub fn filter_name_and_lock(id: &str, tag: &mut Tag) {
+    let Tag::Compound(fields) = tag else { return };
+    for key in ["CustomName", "lock"] {
+        if !parts(id)
+            .iter()
+            .any(|part| matches!(part, Part::Same(k, _) if *k == key))
+        {
+            fields.remove(&JavaString::from(key));
+        }
+    }
+}
+
 /// The component a part reads, and what it holds for `tag` (None: unset).
 fn collect(part: Part, tag: &Tag) -> Option<(&'static str, Option<Tag>)> {
     Some(match part {
@@ -601,15 +617,18 @@ pub fn place(saved: &Tag, components: &Compound, game_master: bool) -> Tag {
         match *part {
             Part::Same(key, component) => {
                 read.push(component);
-                // A sign item that carries no text leaves the block's own: a content
-                // sign's declared colour and glow (`createDefaultSignText`).
-                let keeps_text = SIGN_TEXT.contains(&component)
+                // SignBlockEntity.applyImplicitComponents defaults to empty text.
+                // Take the freshly created side, before block_entity_data was
+                // merged, so content signs retain their declared colour and glow.
+                let value = if SIGN_TEXT.contains(&component)
                     && !components.contains_key(&JavaString::from(component))
-                    && !components
-                        .contains_key(&JavaString::from(format!("!{component}").as_str()));
-                if !keeps_text {
-                    set(key, get(component));
-                }
+                    && !components.contains_key(&JavaString::from(format!("!{component}").as_str()))
+                {
+                    saved.get(key).cloned().or_else(|| item_default(component))
+                } else {
+                    get(component)
+                };
+                set(key, value);
             }
             Part::Items(size) => {
                 read.push(CONTAINER);
@@ -1279,23 +1298,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn sign_defaults_clear_text_loaded_from_block_entity_data() {
+        let fresh = saved(r#"{id:"minecraft:sign",x:0,y:0,z:0}"#);
+        let data = snbt(
+            r#"{id:"minecraft:sign",
+            front_text:{messages:["front","","",""],color:"red"},
+            back_text:{messages:["back","","",""],has_glowing_text:1b}}"#,
+        );
+        let patch = Compound::from_iter([(BLOCK_ENTITY_DATA.into(), data)]);
+        let placed = place(&fresh, &patch, true);
+        let empty = snbt(r#"{messages:["","","",""],color:"black",has_glowing_text:0b}"#);
+        for side in ["front_text", "back_text"] {
+            assert_eq!(placed.get(side), Some(&empty), "{side}");
+        }
+    }
+
     /// A content sign's block entity starts with its declared colour and glow. An item with
     /// no sign text leaves them; an item with sign text replaces them.
     #[test]
     fn a_placed_sign_keeps_the_declared_text_unless_the_item_carries_text() {
         let declared = saved(
-            "{id:\"minecraft:sign\",x:0,y:0,z:0,\
-             front_text:{messages:[\"\",\"\",\"\",\"\"],color:\"light_blue\",has_glowing_text:1b}}",
+            r#"{id:"minecraft:sign",x:0,y:0,z:0,
+             front_text:{messages:["","","",""],color:"light_blue",has_glowing_text:1b},
+             back_text:{messages:["","","",""],color:"light_blue",has_glowing_text:1b}}"#,
         );
+        let written = saved(
+            r#"{id:"minecraft:sign",x:0,y:0,z:0,
+             front_text:{messages:["a","","",""],color:"red"}}"#,
+        );
+        let mut patch = pick(&written);
+        patch.insert(
+            BLOCK_ENTITY_DATA.into(),
+            snbt(
+                r#"{id:"minecraft:sign",
+                 front_text:{messages:["stale front","","",""],color:"green"},
+                 back_text:{messages:["stale back","","",""],color:"yellow"}}"#,
+            ),
+        );
+        let placed = place(&declared, &patch, true);
+        assert_eq!(placed.get("front_text"), written.get("front_text"));
+        assert_eq!(placed.get("back_text"), declared.get("back_text"));
+
         let bare = place(&declared, &Compound::new(), false);
         let color = |tag: &Tag| tag.get("front_text").and_then(|t| t.get("color")).cloned();
         assert_eq!(color(&bare), color(&declared));
         assert_eq!(color(&bare), Some(Tag::String("light_blue".into())));
 
-        let written = saved(
-            "{id:\"minecraft:sign\",x:0,y:0,z:0,\
-             front_text:{messages:[\"a\",\"\",\"\",\"\"],color:\"red\"}}",
-        );
         let placed = place(&declared, &pick(&written), false);
         assert_eq!(color(&placed), Some(Tag::String("red".into())));
     }

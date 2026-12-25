@@ -717,16 +717,23 @@ impl Game<'_> {
     /// `0.0` differs from vanilla's unanswered `0.0` only in this flag.
     fn destroy_progress_parts(&mut self, pos: [i32; 3]) -> (f32, bool) {
         let state = self.world.block(pos[0], pos[1], pos[2]);
-        let vanilla = self.vanilla_destroy_progress(pos, state);
         if !crate::game::api_values::block_state::block_listens(
             mod_api::HookId::DestroyProgress,
             state,
         ) {
-            return (vanilla, false);
+            return (self.vanilla_destroy_progress(pos, state), false);
         }
         let mut answered = None;
         let player = self.own_entity_id() as u32;
-        self.native_destroy_progress(player, pos, state, vanilla, &mut answered);
+        // The part scales the real block's progress. Declining the override
+        // leaves the guest digging the block shown by the adapter.
+        let (vanilla, baseline) = if let Some(shown) = self.shown_mining_state(state) {
+            self.mining_progress(pos, state, shown)
+        } else {
+            let rate = self.vanilla_destroy_progress(pos, state);
+            (rate, rate)
+        };
+        self.native_destroy_progress(player, pos, state, baseline, &mut answered);
         match answered {
             Some(progress) if progress.is_finite() => (progress.max(0.0), true),
             Some(_) => (0.0, true),
@@ -734,13 +741,29 @@ impl Game<'_> {
         }
     }
     /// `BlockBehaviour.getDestroyProgress`'s own rule, before any block part.
+    /// Only a substituted block with a listening part asks mining_progress
+    /// directly for both the displayed rate and the real block's baseline.
     fn vanilla_destroy_progress(
         &mut self,
         pos: [i32; 3],
         state: horizon_world::registry::BlockStateId,
     ) -> f32 {
-        self.destroy_progress_for_state(pos, state)
+        let shown = self.shown_mining_state(state);
+        // An older client sends only START when the displayed block breaks
+        // instantly. Use its hardness and tool rules throughout the dig, but
+        // keep the real state for hooks and the eventual break.
+        self.mining_progress(pos, state, shown.unwrap_or(state)).0
     }
+
+    fn shown_mining_state(
+        &self,
+        state: horizon_world::registry::BlockStateId,
+    ) -> Option<horizon_world::registry::BlockStateId> {
+        self.lan_acting
+            .and_then(|conn| self.lan.as_ref()?.hub.guest(conn)?.sender.older_client)
+            .and_then(|version| shown_instead(version, state))
+    }
+
     /// `BlockBehaviour.getDestroyProgress`'s own rule (before any block part) for a supplied
     /// `state` at `pos`, using the acting player's selected hotbar slot (never the offhand),
     /// efficiency, effects, mining modifiers, and harvest / break-speed hooks.
@@ -749,22 +772,46 @@ impl Game<'_> {
         pos: [i32; 3],
         state: horizon_world::registry::BlockStateId,
     ) -> f32 {
+        self.mining_progress(pos, state, state).0
+    }
+
+    fn mining_progress(
+        &mut self,
+        pos: [i32; 3],
+        state: horizon_world::registry::BlockStateId,
+        shown: horizon_world::registry::BlockStateId,
+    ) -> (f32, f32) {
+        use horizon_items::mining::{destroy_progress, destroy_speed};
         let facts = self.res.facts().get(state);
-        if facts.hardness == -1.0 {
-            return 0.0;
+        let hardness = facts.hardness;
+        let shown_hardness = self.res.facts().get(shown).hardness;
+        if hardness == -1.0 || shown_hardness == -1.0 {
+            return (0.0, 0.0);
         }
         let selected = self.stack_in(self.selected);
-        let mut harvest =
+        let original =
             !facts.requires_tool || self.items().correct_for_drops(selected, &facts.name);
-        let hardness = facts.hardness;
+        let mut harvest = original;
         self.mod_harvest_check(pos, state, &mut harvest);
         let block_break_speed = self.block_break_speed();
-        let facts = self.res.facts().get(state);
         let selected = self.stack_in(self.selected);
-        let tool_speed = self.items().mining_speed(selected, &facts.name);
+        let tool_speed = self
+            .items()
+            .mining_speed(selected, &self.res.facts().get(state).name);
+        let visible = self.res.facts().get(shown);
+        let shown_harvest = if state != shown && harvest == original {
+            !visible.requires_tool || self.items().correct_for_drops(selected, &visible.name)
+        } else {
+            harvest
+        };
+        let shown_tool = if state == shown {
+            tool_speed
+        } else {
+            self.items().mining_speed(selected, &visible.name)
+        };
         let player = horizon_items::mining::DestroySpeedModifiers {
             // Vanilla reads the attribute (recomputing a dirty one) only then.
-            mining_efficiency: if tool_speed > 1.0 {
+            mining_efficiency: if tool_speed > 1.0 || shown_tool > 1.0 {
                 self.mining_efficiency()
             } else {
                 0.0
@@ -777,7 +824,8 @@ impl Game<'_> {
                 .then(|| self.submerged_mining_speed()),
             on_ground: self.player.as_ref().is_none_or(|p| p.ground.on_ground),
         };
-        let mut speed = horizon_items::mining::destroy_speed(tool_speed, &player);
+        let original_speed = destroy_speed(tool_speed, &player);
+        let mut speed = original_speed;
         let mut canceled = false;
         if mod_api::__private::listened(mod_api::HookId::PlayerBreakSpeed) {
             let _guard = DestroyProgressHookGuard::enter();
@@ -791,9 +839,23 @@ impl Game<'_> {
             );
         }
         if canceled {
-            return 0.0;
+            return (0.0, 0.0);
         }
-        horizon_items::mining::destroy_progress(hardness, harvest, speed)
+        let real = destroy_progress(hardness, harvest, speed);
+        if state == shown {
+            return (real, real);
+        }
+        // A mod's override applies to both rates. Otherwise each block keeps
+        // its own tool speed and harvest requirement.
+        let shown_speed = if speed == original_speed {
+            destroy_speed(shown_tool, &player)
+        } else {
+            speed
+        };
+        (
+            destroy_progress(shown_hardness, shown_harvest, shown_speed),
+            real,
+        )
     }
     /// `EntityFluidInteraction`: compare the eyes with the camera fluid surface.
     fn mining_eyes_in_water(&self) -> bool {
@@ -1539,6 +1601,26 @@ impl HandWorld for GameHands<'_, '_> {
         self.game.heights.item_used(hand);
     }
     fn release_using(&mut self) {}
+}
+
+fn shown_instead(
+    version: horizon_protocol::adapter::ServerVersion,
+    state: horizon_world::registry::BlockStateId,
+) -> Option<horizon_world::registry::BlockStateId> {
+    let ids = version.ids()?;
+    let id = i32::try_from(state.0).ok()?;
+    if ids.block_state.down(id).is_some() {
+        return None;
+    }
+    let old = horizon_protocol::adapter::ids::down_or_substitute(
+        ids.block_state,
+        ids.substitutes.block_state,
+        id,
+    )?;
+    let shown = ids.block_state.up(old)?;
+    Some(horizon_world::registry::BlockStateId(
+        shown.try_into().ok()?,
+    ))
 }
 
 #[cfg(test)]

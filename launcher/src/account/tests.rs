@@ -3001,7 +3001,14 @@ fn expiry_is_refreshable_and_a_missing_credential_needs_sign_in() {
 #[test]
 fn refresh_serializes_with_sign_out_and_cannot_restore_a_deleted_credential() {
     let store = Arc::new(MemoryStore::default());
-    let mut accounts = signed_in(&store, &secrets("old-minecraft", true));
+    let dir = std::env::temp_dir().join(format!(
+        "horizon-launcher-refresh-sign-out-{}",
+        std::process::id()
+    ));
+    let file = dir.join("accounts.json");
+    signed_in(&store, &secrets("old-minecraft", true))
+        .save_to(&file)
+        .unwrap();
     let (_, ep) = mock(|_| {});
     let refresh_store = store.clone();
     let refresh = std::thread::spawn(move || {
@@ -3013,9 +3020,97 @@ fn refresh_serializes_with_sign_out_and_cannot_restore_a_deleted_credential() {
             &nowhere(),
         )
     });
-    accounts.remove(&*store, UUID).unwrap();
+    Accounts::sign_out_from(&*store, UUID, &file).unwrap();
     let _ = refresh.join().unwrap();
     assert!(store.get(UUID).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A memory store that tells when an operation is about to wait for its lock.
+struct Signalling(MemoryStore, std::sync::mpsc::Sender<()>);
+impl SecretStore for Signalling {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        self.0.get(key)
+    }
+    fn set(&self, key: &str, secret: &str) -> Result<(), String> {
+        self.0.set(key, secret)
+    }
+    fn delete(&self, key: &str) -> Result<(), String> {
+        self.0.delete(key)
+    }
+    fn persistent(&self) -> bool {
+        self.0.persistent()
+    }
+    fn operations(&self) -> &Mutex<()> {
+        let _ = self.1.send(());
+        self.0.operations()
+    }
+}
+
+/// Two sign-outs that both wait behind another account operation: both accounts are gone after,
+/// and the one that plays still does.
+#[test]
+fn sign_outs_waiting_on_the_lock_do_not_undo_each_other() {
+    let (reached, waiting) = std::sync::mpsc::channel();
+    let store = Arc::new(Signalling(MemoryStore::default(), reached));
+    let dir = std::env::temp_dir().join(format!(
+        "horizon-launcher-two-sign-outs-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("accounts.json");
+    let mut accounts = signed_in(&store.0, &secrets("mc-token", true));
+    for uuid in ["first", "second"] {
+        store.set(uuid, "{}").unwrap();
+        accounts.accounts.push(Account {
+            uuid: uuid.into(),
+            ..notch()
+        });
+    }
+    accounts.save_to(&file).unwrap();
+
+    let holding = store.0.operations().lock().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    for uuid in ["first", "second"] {
+        let (tx, store, file) = (tx.clone(), store.clone(), file.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Accounts::sign_out_from(&*store, uuid, &file).map(|_| ()));
+        });
+    }
+    for _ in 0..2 {
+        waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+    drop(holding);
+    for _ in 0..2 {
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(Ok(())));
+    }
+
+    let saved = Accounts::load_from(&file);
+    let uuids: Vec<&str> = saved.accounts.iter().map(|a| a.uuid.as_str()).collect();
+    assert_eq!(uuids, [UUID]);
+    assert_eq!(saved.selected.as_deref(), Some(UUID));
+    assert_eq!(store.get("first").unwrap(), None);
+    assert_eq!(store.get("second").unwrap(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An account list that can't be read stays as it is, and so does the credential.
+#[test]
+fn a_sign_out_from_an_unreadable_list_changes_nothing() {
+    let store = MemoryStore::default();
+    store.set(UUID, "{}").unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "horizon-launcher-unreadable-sign-out-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("accounts.json");
+    let cut = r#"{"accounts": [{"uuid": "#;
+    std::fs::write(&file, cut).unwrap();
+    assert!(Accounts::sign_out_from(&store, UUID, &file).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), cut);
+    assert_eq!(store.get(UUID).unwrap().as_deref(), Some("{}"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A keyring that names an account lock file, as the system's does; what it keeps is in a file,

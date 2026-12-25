@@ -45,6 +45,23 @@ impl Game<'_> {
                     r.painting_variants = painting_variants;
                 }
             }
+            if tags
+                .registries
+                .iter()
+                .any(|r| r.registry == "minecraft:enchantment")
+                && let Some(r) = self.remote.as_ref()
+            {
+                match self.synced_enchantments(&r.registries) {
+                    Ok(enchantments) => {
+                        if let Some(r) = self.remote.as_mut() {
+                            r.enchantments = enchantments;
+                        }
+                    }
+                    Err(why) => {
+                        log::warn!("enchantment registry tags update failed: {why}");
+                    }
+                }
+            }
             self.set_server_items(items);
         }
         self.refresh_server_stonecutting();

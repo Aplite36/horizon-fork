@@ -189,14 +189,35 @@ pub(super) fn patch_facts(blocks: &[NewBlock<'_>], doc: &mut J) {
     }
 }
 
-pub(super) fn patch_behaviours_states(blocks: &[NewBlock<'_>], doc: &mut J) {
+/// The faces that hold other blocks up follow the declared shape, not the template's: vanilla's
+/// `getBlockSupportShape` is the collision shape.
+fn patch_sturdy_faces(b: &NewBlock<'_>, state_rows: &mut [J]) -> Result<()> {
+    let Some(shapes) = b.collision_shapes.as_ref().or(b.shapes.as_ref()) else {
+        return Ok(());
+    };
+    for (index, shape) in shapes.iter().enumerate() {
+        if let Some(J::Arr(row)) = state_rows.get_mut(b.rename.first as usize + index)
+            && let Some(J::Num(sturdy)) = row.get_mut(0)
+            && let Some(bits) = sturdy.as_u64()
+        {
+            let [full, center, rigid] =
+                horizon_world::block_support::sturdy_faces(shape).map_err(|e| e.to_string())?;
+            let faces = u64::from(full) | u64::from(center) << 6 | u64::from(rigid) << 12;
+            *sturdy = (bits & !0x3_ffff | faces).into();
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn patch_behaviours_states(blocks: &[NewBlock<'_>], doc: &mut J) -> Result<()> {
     let Some(J::Arr(state_rows)) = doc.at("states") else {
-        return;
+        return Ok(());
     };
     let water_ord = water_fluid_ordinal();
     let water_amount = u64::from(horizon_world::fluid::FluidState::WATER.amount());
     let water_falling = horizon_world::fluid::FluidState::WATER.falling();
     for b in blocks {
+        patch_sturdy_faces(b, state_rows)?;
         if let Some(shapes) = b.collision_shapes.as_ref().or(b.shapes.as_ref()) {
             for (index, shape) in shapes.iter().enumerate() {
                 if let Some(J::Arr(row)) = state_rows.get_mut(b.rename.first as usize + index)
@@ -237,9 +258,15 @@ pub(super) fn patch_behaviours_states(blocks: &[NewBlock<'_>], doc: &mut J) {
             }
         }
     }
+    Ok(())
 }
 
 pub(super) fn patch_behaviours_block(b: &NewBlock<'_>, v: &mut J) {
+    // A declared shape doesn't change as the template's may (a shulker box, scaffolding), so the
+    // cached faces answer for it.
+    if b.collision_shapes.is_some() || b.shapes.is_some() {
+        v.set("dynamic_shape", J::Bool(false));
+    }
     if !b.declared_waterlogged {
         return;
     }

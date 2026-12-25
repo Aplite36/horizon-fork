@@ -283,7 +283,7 @@ impl Game<'_> {
             let cart = self.cart_object(vehicle)?;
             return Some(cart.position.add_vector(Vec3::new(
                 0.0,
-                crate::game::minecarts::SEAT,
+                horizon_gameplay::minecarts::PASSENGER_Y,
                 0.0,
             )));
         }

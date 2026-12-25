@@ -240,6 +240,19 @@ class Journal(unittest.TestCase):
                                       "plain": "Plain words.", "dev": "Dev (#1)."})
         self.assertEqual(len(problems), 2)
 
+    def test_week_53_is_valid_only_in_iso_years_that_have_it(self):
+        import tempfile
+        from pathlib import Path
+        content = "# A week\n\nPlain.\n\n## Technical\n\nDev.\n"
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "2025-53.md").write_text(content, encoding="utf-8")
+            (folder / "2026-53.md").write_text(content, encoding="utf-8")
+            entries, problems = roadmap.weeks(folder)
+        self.assertEqual([(entry["week"], entry["date"]) for entry in entries], [("2026-53", "2026-12-28")])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("2025-53.md", problems[0])
+
 
 class Labels(unittest.TestCase):
     def test_creates_updates_and_adds_labels(self):

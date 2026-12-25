@@ -1392,6 +1392,7 @@ impl Game<'_> {
         // The native mods' open world: the same handles, delayed tasks, HTTP queue and detached command replies on every thread.
         self.native_lifecycle
             .share_world_from(&from.native_lifecycle);
+        self.refresh_prediction_epoch();
         self.native_commands.replies = from.native_commands.replies.clone();
         self.world_flat = from.world_flat;
         self.world_debug = from.world_debug;
@@ -3248,6 +3249,14 @@ impl Game<'_> {
                 self.regions.resident.insert(dim, set);
                 continue;
             }
+            let mut workers: Vec<_> = set
+                .games
+                .iter_mut()
+                .filter(|slot| !slot.stopped)
+                .filter_map(|slot| slot.game.as_deref_mut())
+                .filter(|w| w.region_write_allowed())
+                .collect();
+            self.stop_handover(&mut workers, &set.shared);
             for slot in &mut set.games {
                 if let Some(w) = slot.game.as_deref_mut() {
                     for (_, parcel) in w.take_arrivals_by(|_, _| Some(())) {

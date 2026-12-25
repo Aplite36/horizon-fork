@@ -474,6 +474,18 @@ impl StartCache {
         shard.take(key);
         shard.put(key, starts);
     }
+    /// Drops the starts of the chunks `which` names from both generations, and the room they took.
+    fn forget(&self, which: &dyn Fn(i32, i32) -> bool) {
+        for shard in &self.shards {
+            let mut shard = shard.write().unwrap();
+            let shard = &mut *shard;
+            for generation in [&mut shard.new, &mut shard.old] {
+                generation.retain(|&(x, z), _| !which(x, z));
+                generation.shrink_to_fit();
+            }
+            shard.new_held = shard.new.values().filter(|s| !s.is_empty()).count();
+        }
+    }
     fn clear(&self) {
         for shard in &self.shards {
             let mut shard = shard.write().unwrap();
@@ -737,6 +749,10 @@ impl StructureState {
         // Do not wait for work locks or retain initialized entries here.
         self.starts.clear();
     }
+    /// [`Self::forget_starts`] for the chunks `which` names.
+    pub(super) fn forget_starts_of(&self, which: &dyn Fn(i32, i32) -> bool) {
+        self.starts.forget(which);
+    }
     /// The (cached) structure starts owned by a chunk.
     pub(super) fn starts_at(
         &self,
@@ -870,7 +886,7 @@ impl StructureState {
         saved_piece_id(piece)?;
         PoolPiece::from_saved(&tag_json(piece), resources, bindings)
             .ok()
-            .map(Piece::Pool)
+            .map(Piece::from)
     }
     /// A saved piece, as `StructureStart.loadStaticStart` loads it: a jigsaw
     /// piece from `PoolPiece::from_saved`, a template piece from
@@ -1147,7 +1163,7 @@ impl StructureState {
             .position(|s| s.name == structure)
             .ok_or_else(|| format!("unknown structure {structure}"))?;
         let pieces = (pieces.iter())
-            .map(|p| PoolPiece::from_saved(p, &self.resources, &self.bindings).map(Piece::Pool))
+            .map(|p| PoolPiece::from_saved(p, &self.resources, &self.bindings).map(Piece::from))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| format!("{structure} at {chunk:?}: {e}"))?;
         if pieces.is_empty() {
@@ -1646,7 +1662,7 @@ pub(super) fn read_saved_start(
         }
         PoolPiece::from_saved(&tag_json(piece), resources, bindings)
             .ok()
-            .map(Piece::Pool)
+            .map(Piece::from)
     };
     if matches!(&def.kind, StructureKind::Monument(_)) {
         // `OceanMonumentStructure.regeneratePiecesAfterLoad` throws the saved rooms away,
@@ -2218,7 +2234,7 @@ mod tests {
             dest_projection: Projection::Rigid,
         });
         let mut pieces = Vec::with_capacity(64);
-        pieces.push(Piece::Pool(PoolPiece {
+        pieces.push(Piece::from(PoolPiece {
             element: Arc::new(PoolElement::Feature {
                 feature: "test:tree".into(),
                 projection: Projection::Rigid,
@@ -2270,7 +2286,7 @@ mod tests {
             .into_iter()
             .enumerate()
             .map(|(i, rotation)| {
-                Piece::Pool(PoolPiece {
+                Piece::from(PoolPiece {
                     element: Arc::new(PoolElement::Feature {
                         feature: "test:tree".into(),
                         projection: Projection::TerrainMatching,
@@ -2625,6 +2641,40 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &second));
         assert!(Arc::ptr_eq(&cache.get(a).unwrap(), &cache.get(b).unwrap()));
         assert_eq!(cache.census(), (2, 0));
+    }
+
+    /// Forgetting some chunks' starts drops them from both generations and leaves the others,
+    /// and the shard counts what it still holds.
+    #[test]
+    fn start_cache_forgets_only_the_chunks_named() {
+        let cache = StartCache::bounded(START_SHARDS * 8, START_SHARDS * 8);
+        let kept = held(1);
+        cache.insert_first((-1, 5), kept.clone());
+        // Enough chunks that shards turn over: some of these are in the old generation.
+        for x in 0..START_SHARDS as i32 * 12 {
+            cache.insert_first(
+                (x, 5),
+                if x % 2 == 0 {
+                    held(2)
+                } else {
+                    Starts::default()
+                },
+            );
+        }
+        assert!(
+            cache
+                .shards
+                .iter()
+                .any(|s| !s.read().unwrap().old.is_empty())
+        );
+        cache.insert_first((-1, 5), kept.clone());
+        cache.forget(&|x, _| x >= 0);
+        assert_eq!(cache.census(), (1, 1));
+        assert!(Arc::ptr_eq(&cache.get((-1, 5)).unwrap(), &kept));
+        let held: usize = (cache.shards.iter())
+            .map(|s| s.read().unwrap().new_held)
+            .sum();
+        assert_eq!(held, 1);
     }
 
     /// The start cache keeps the first starts built for a chunk, spreads a

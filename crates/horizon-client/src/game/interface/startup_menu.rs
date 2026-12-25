@@ -1483,6 +1483,13 @@ impl Loading {
                 &self.vanilla_root,
                 &self.settings.sound_device,
             );
+            if cfg!(feature = "horizon-extras") {
+                horizon_client::ui_theme::draw_boot_log(
+                    &self.boot,
+                    batch,
+                    &horizon_client::logging::recent_lines(),
+                );
+            }
             return;
         };
         // Players can also take over after a mouse tab switch, before another key.

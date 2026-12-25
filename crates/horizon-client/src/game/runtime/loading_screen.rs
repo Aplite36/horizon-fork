@@ -186,6 +186,21 @@ impl Loading {
         if self.window.is_some() {
             return;
         }
+        #[cfg(target_os = "android")]
+        if let Some(renderer) = &mut self.renderer {
+            match renderer.resume_android_surface() {
+                Ok(window) => {
+                    window.request_redraw();
+                    self.window = Some(window);
+                    self.apply_menu_settings();
+                }
+                Err(error) => {
+                    self.error = Some(error);
+                    event_loop.exit();
+                }
+            }
+            return;
+        }
         // The Window constructor: created fullscreen when options.txt or --fullscreen says so.
         let fullscreen =
             self.settings.fullscreen || self.options.as_ref().is_some_and(|o| o.fullscreen);
@@ -240,7 +255,12 @@ impl Loading {
                             break;
                         };
                         let [w, h]: [u32; 2] = window.inner_size().into();
-                        let frame = painter.frame([w, h], volume, &root, &device);
+                        let logs = if cfg!(feature = "horizon-extras") {
+                            horizon_client::logging::recent_lines()
+                        } else {
+                            Vec::new()
+                        };
+                        let frame = painter.frame_with_logs([w, h], volume, &root, &device, &logs);
                         horizon_threads::boot_paint::paint(*hwnd, frame, w, h);
                     }
                     std::thread::sleep(std::time::Duration::from_millis(16));
@@ -280,6 +300,17 @@ impl Loading {
         }
         drop(boot_step);
     }
+
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.take().is_some()
+            && let Some(renderer) = &mut self.renderer
+        {
+            renderer.suspend_android_surface();
+        }
+        event_loop.set_control_flow(ControlFlow::Wait);
+    }
+
     pub(super) fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -446,6 +477,11 @@ impl Loading {
         if horizon_threads::stop_requests() > 0 {
             // No world is open yet: nothing to save.
             event_loop.exit();
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if self.window.is_none() {
+            event_loop.set_control_flow(ControlFlow::Wait);
             return;
         }
         if let Err(error) = self
@@ -688,6 +724,14 @@ impl ApplicationHandler for App {
             App::Ready(game) => game.resumed(event_loop),
         }
     }
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        match self {
+            App::Loading(loading) => loading.suspended(event_loop),
+            App::Ready(game) => game.suspended(event_loop),
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match self {
             App::Loading(loading) => loading.window_event(event_loop, id, event),
@@ -715,6 +759,10 @@ impl ApplicationHandler for App {
                 loading.about_to_wait(event_loop);
                 if loading.error.is_some() {
                     event_loop.exit();
+                    return;
+                }
+                #[cfg(target_os = "android")]
+                if loading.window.is_none() {
                     return;
                 }
                 match if loading.menu.reload_packs

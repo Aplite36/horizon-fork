@@ -6,6 +6,31 @@ from tools.perf_bench import HISTOGRAM_EDGES_MS, OPTIONS, frames, rnd, summary
 
 
 class ComparisonConditionsTests(unittest.TestCase):
+    def test_vanilla_mods_rejects_a_different_minecraft_version_before_setup(self):
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        import tools.perf_bench as pb
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lock = root / "tools/benchmark-deps/mods.lock.json"
+            lock.parent.mkdir(parents=True)
+            lock.write_text(json.dumps({"minecraft": "26.3"}), encoding="utf-8")
+            work = root / "work"
+            stderr = io.StringIO()
+            with mock.patch.multiple(pb, ROOT=root, WORK=work, VANILLA=root / "vanilla"), \
+                    mock.patch.object(pb.lab, "VERSION", "26.4.1"), \
+                    mock.patch("sys.argv", ["perf_bench.py", "--game", "vanilla-mods"]), \
+                    contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
+                pb.main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("26.3", stderr.getvalue())
+            self.assertIn("26.4.1", stderr.getvalue())
+            self.assertFalse(work.exists())
+
     def test_rejects_incompatible_or_unknown_conditions_before_printing(self):
         import contextlib
         import io

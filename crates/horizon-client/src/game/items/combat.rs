@@ -34,9 +34,10 @@ struct Entry {
     /// (`DamageSource.directEntity`: a potion with no thrower, a cloud).
     direct: Option<Text>,
 }
+#[derive(Default)]
 struct PendingAttacker {
     damage_type: String,
-    attacker: (u32, Text),
+    attacker: Option<(u32, Text)>,
     item: Option<Text>,
     living: bool,
     credit: bool,
@@ -374,6 +375,22 @@ impl CombatTracker {
             )
         })
     }
+    // A direct hit without an owner must also consume a slot, or its
+    // criterion or damage record can take the next hit's attacker.
+    pub(super) fn finish_hit(&mut self, damage_type: &str, accepted: bool) {
+        if accepted
+            && self
+                .noted_since
+                .is_some_and(|(start, _)| start == self.pending.len())
+        {
+            self.pending.push(PendingAttacker {
+                damage_type: damage_type.to_owned(),
+                ..Default::default()
+            });
+        }
+        self.forget_noted(!accepted);
+    }
+
     /// The player's hurt is over: when a native mod canceled it, the
     /// attackers noted for it go, as no combat entry takes them and the next
     /// hit of the same damage type must not be credited to them.
@@ -600,7 +617,7 @@ impl Game<'_> {
         let direct = self.hit_direct_entity();
         self.combat.pending.push(PendingAttacker {
             damage_type: damage_type.to_owned(),
-            attacker: (id, name),
+            attacker: Some((id, name)),
             item,
             living: true,
             credit: true,
@@ -629,7 +646,7 @@ impl Game<'_> {
         let direct = self.hit_direct_entity();
         self.combat.pending.push(PendingAttacker {
             damage_type: damage_type.to_owned(),
-            attacker: (id, name),
+            attacker: Some((id, name)),
             item,
             living,
             credit: false,
@@ -689,7 +706,7 @@ impl Game<'_> {
         self.apply_player_hit_writes();
         self.recheck_combat();
         // The attacker of the hit whose damage was just recorded, for its criterion.
-        let mut recorded: Option<(String, u32)> = None;
+        let mut recorded: Option<(String, Option<u32>)> = None;
         for e in events {
             // `LivingEntity.hurtServer` ends with the effects' `onMobHurt`,
             // whatever `actuallyHurt` made of the hit: a hit absorption or
@@ -710,19 +727,23 @@ impl Game<'_> {
                     if let Some(d) = self.health_resources.damage.definition(*source) {
                         let name = d.name.clone();
                         let attacker = match recorded.take() {
-                            Some((t, id)) if t == name => Some(id),
+                            Some((t, id)) if t == name => id,
                             _ => {
-                                if let Some(pending) = self
+                                // A fully absorbed or blocked hit has a criterion but no
+                                // RecordedDamage. Consume its attribution here instead.
+                                if let Some(index) = self
                                     .combat
                                     .pending
                                     .iter()
-                                    .find(|pending| pending.damage_type == name)
+                                    .position(|pending| pending.damage_type == name)
+                                    && let Some(attacker) =
+                                        self.combat.pending.remove(index).attacker
                                 {
-                                    let attacker_uuid = self.persist.uuid_of(pending.attacker.0);
+                                    let id = attacker.0;
                                     self.combat.last_hurt_by =
-                                        Some((pending.attacker.clone(), self.world.game_time));
-                                    self.combat.last_hurt_by_uuid = attacker_uuid;
-                                    Some(pending.attacker.0)
+                                        Some((attacker, self.world.game_time));
+                                    self.combat.last_hurt_by_uuid = self.persist.uuid_of(id);
+                                    Some(id)
                                 } else {
                                     None
                                 }
@@ -858,7 +879,7 @@ impl Game<'_> {
                         direct,
                         ..
                     } = self.combat.pending.remove(i);
-                    (Some(attacker), item, living, credit, direct)
+                    (attacker, item, living, credit, direct)
                 })
                 .unwrap_or_default();
             let direct = match attacker {
@@ -870,6 +891,7 @@ impl Game<'_> {
                     .position(|(t, _)| *t == name)
                     .map(|i| self.combat.pending_direct.remove(i).1),
             };
+            recorded = Some((name.clone(), attacker.as_ref().map(|a| a.0)));
             let (fall_location, fall_distance) = self.fall_location();
             let now = self.world.game_time;
             if let Some(a) = &attacker {
@@ -881,7 +903,6 @@ impl Game<'_> {
                         None
                     };
                 }
-                recorded = Some((name.clone(), a.0));
                 if living && !self.combat.in_combat {
                     self.combat.in_combat = true;
                     self.combat.combat_start = now;
@@ -1772,7 +1793,7 @@ mod noted_tests {
             c.mark();
             c.pending.push(PendingAttacker {
                 damage_type: "minecraft:arrow".into(),
-                attacker: (id, Text::literal("skeleton")),
+                attacker: Some((id, Text::literal("skeleton"))),
                 item: None,
                 living: true,
                 credit: true,
@@ -1787,7 +1808,10 @@ mod noted_tests {
             .push(("minecraft:arrow".into(), Text::literal("arrow")));
         c.forget_noted(true);
         assert_eq!(
-            c.pending.iter().map(|p| p.attacker.0).collect::<Vec<_>>(),
+            c.pending
+                .iter()
+                .map(|p| p.attacker.as_ref().unwrap().0)
+                .collect::<Vec<_>>(),
             [1]
         );
         assert!(c.pending_direct.is_empty());
@@ -1799,7 +1823,10 @@ mod noted_tests {
         arrow(&mut c, 4);
         c.forget_noted(true);
         assert_eq!(
-            c.pending.iter().map(|p| p.attacker.0).collect::<Vec<_>>(),
+            c.pending
+                .iter()
+                .map(|p| p.attacker.as_ref().unwrap().0)
+                .collect::<Vec<_>>(),
             [1, 3]
         );
     }
@@ -1988,7 +2015,9 @@ mod guest_hit_tests {
             for hit in hits {
                 game.combat.pending.clear();
                 game.guest_mob_event(5, hit);
-                let noted: Vec<u32> = (game.combat.pending.iter()).map(|p| p.attacker.0).collect();
+                let noted: Vec<u32> = (game.combat.pending.iter())
+                    .map(|p| p.attacker.as_ref().unwrap().0)
+                    .collect();
                 assert_eq!(noted, [5]);
                 assert_eq!(game.combat.melee_mob, None, "the hit used it up");
             }

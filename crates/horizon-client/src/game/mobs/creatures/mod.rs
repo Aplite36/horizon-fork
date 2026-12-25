@@ -535,6 +535,15 @@ enum OrbOrder {
     AfterChild,
 }
 
+impl Creatures {
+    /// Gives back the room the mob tick's buffers kept from more than `mobs` of them.
+    pub(in crate::game) fn trim_scratch(&mut self, mobs: usize) {
+        horizon_core::room::vec(&mut self.seen_buf, mobs);
+        horizon_core::room::vec(&mut self.event_buf, mobs);
+        horizon_core::room::vec(&mut self.climb_buf, mobs);
+    }
+}
+
 impl Game<'_> {
     /// The game's own player's uuid and entity id — the identity behind
     /// [`Self::player_view`], so a tick that lends no guest's view names its
@@ -5196,7 +5205,8 @@ impl Game<'_> {
         // runs `applyItemBlocking` before `dealDefaultKnockback`).
         let mut default_push: Option<([f64; 2], HurtSource<'_>)> = None;
         let events_before = self.player.as_ref().map_or(0, |p| p.events.len());
-        let damage_outcome = if let Some(id) = self.health_resources.damage.id(damage_type) {
+        let source_id = self.health_resources.damage.id(damage_type);
+        let damage_outcome = if let Some(id) = source_id {
             let weapon = self.player_armor_weapon(attacker, projectile);
             self.hurt_player_equipment(
                 id,
@@ -5211,6 +5221,19 @@ impl Game<'_> {
         } else {
             Ok(Default::default())
         };
+        // record_combat consumes the attacker on RecordedDamage or, for a
+        // fully absorbed or blocked hit, the criterion alone. A hit ignored
+        // during cooldown emits neither.
+        let recorded = self.player.as_ref().is_some_and(|p| {
+            p.events.get(events_before..).is_some_and(|events| {
+                events.iter().any(|event| {
+                    matches!(event, horizon_client::motion::MotionEvent::Health(
+                        HealthEvent::RecordedDamage { source, .. } | HealthEvent::Criterion { source, .. }
+                    ) if Some(*source) == source_id)
+                })
+            })
+        });
+        self.combat.finish_hit(damage_type, !refused && recorded);
         if let Ok(o) = damage_outcome
             && let Some(player) = self.player.as_mut()
             && {
@@ -5275,7 +5298,6 @@ impl Game<'_> {
         // The view is stashed for `record_combat` to fire when the hurt's
         // Criterion event drains: environmental hurts fire from there too,
         // and no hurt fires twice.
-        self.combat.forget_noted(outcome.canceled || refused);
         if outcome.hurt || outcome.sound {
             let source = attacker
                 .or(owner)
@@ -6110,7 +6132,7 @@ impl Game<'_> {
             }
             // A guest's projectile lands as theirs: a pearl takes them, what
             // it hurts answers to them. One hitting the host (`Who::Player`
-            // here) stays the host's hit.
+            // here) contacts the host, but a pearl still takes its thrower.
             let hits_host = matches!(
                 hit,
                 Hit::Entity {
@@ -6119,12 +6141,11 @@ impl Game<'_> {
                 }
             );
             // A pearl that loaded before its thrower joined this game is theirs now: it takes them.
-            if !hits_host && let Some(conn) = self.pearl_thrower_here(&p) {
+            if let Some(conn) = self.pearl_thrower_here(&p) {
                 (p.owner, p.guest) = (Some(Who::Player), Some(conn));
             }
             // A pearl with no connection to go by whose thrower another region holds takes them too.
             let far_owner = (p.guest.is_none()
-                && !hits_host
                 && p.kind == horizon_client::projectiles::ProjectileKind::EnderPearl)
                 .then(|| self.far_pearl_owner_by_uuid(&p))
                 .flatten();
@@ -6133,23 +6154,37 @@ impl Game<'_> {
                 continue;
             }
             match p.guest {
-                Some(conn)
-                    if !matches!(
-                        hit,
+                Some(conn) if !hits_host || p.kind == ProjectileKind::EnderPearl => {
+                    // Name the host by id across the swap. Who::Player will
+                    // refer to the thrower during the teleport hook.
+                    let hit = if let Hit::Entity {
+                        who: Who::Player,
+                        at,
+                    } = hit
+                    {
+                        let attack = self.projectile_attack(&p);
+                        let refused = !self.projectile_hit_on_host_allowed(conn);
+                        self.with_attack(attack, |g| g.pearl_player_contact(&p, refused));
                         Hit::Entity {
-                            who: Who::Player,
-                            ..
+                            who: Who::Mob(self.own_entity_id() as u32),
+                            at,
                         }
-                    ) =>
-                {
+                    } else {
+                        hit
+                    };
                     self.guest_projectile_hit(conn, &mut p, hit)?;
                 }
                 Some(conn)
                     if p.owner == Some(Who::Player)
-                        && matches!(p.kind, ProjectileKind::Arrow { .. })
-                        && !self.secondary_hit_on_host_allowed(conn) =>
+                        && matches!(
+                            p.kind,
+                            ProjectileKind::Arrow { .. }
+                                | ProjectileKind::IceBall
+                                | ProjectileKind::WindCharge
+                        )
+                        && !self.projectile_hit_on_host_allowed(conn) =>
                 {
-                    // Let the usual refused-hit path handle the arrow's bounce.
+                    // Refuse damage but still let the projectile bounce, break or burst.
                     let saved = std::mem::replace(&mut self.combat.refuse_player_hit, true);
                     let result = self.projectile_hit(&p, hit);
                     self.combat.refuse_player_hit = saved;
@@ -6165,6 +6200,18 @@ impl Game<'_> {
         self.flush_lan_explosions();
         self.flush_wind_bursts()
     }
+
+    /// `ServerPlayer.hurtServer` checks the shooter's team before projectile damage.
+    fn projectile_hit_on_host_allowed(&mut self, shooter: u32) -> bool {
+        let attacker = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(shooter))
+            .and_then(|g| self.score.board.players_team(&g.name));
+        self.player_may_harm(self.player_team(), attacker)
+            && self.secondary_hit_on_host_allowed(shooter)
+    }
+
     /// `LivingEntity.hurtServer`'s `setLastHurtByPlayer` for a projectile a
     /// player owns (a fireball they turned back): the kill is theirs, so a
     /// guest's (the host on its server thread too) reaches their statistics
@@ -6222,14 +6269,47 @@ impl Game<'_> {
             Hit::None | Hit::Block { .. } => {}
         }
     }
+    /// `ThrownEnderpearl.onHitEntity` asks the struck player to take
+    /// zero damage. The teleport belongs to the thrower independently.
+    fn pearl_player_contact(&mut self, p: &Projectile, refused: bool) {
+        // A host or guest contact can run outside projectile_hit_landed.
+        self.combat.projectile_owner = match p.owner {
+            Some(Who::Mob(id)) => Some(id),
+            _ => None,
+        };
+        self.combat.projectile_direct =
+            Some(self.target_name(super::commands::Target::Projectile(p.id)));
+        // A pearl that comes back to its thrower still checks PvP and
+        // friendly fire before the zero-damage contact.
+        let refused = refused
+            || (p.owner == Some(Who::Player)
+                && p.guest == self.lan_acting
+                && !self.player_may_harm(self.player_team(), self.player_team()));
+        let saved = std::mem::replace(&mut self.combat.refuse_player_hit, refused);
+        self.mob_hits_player(
+            0.0,
+            [p.previous.x, p.previous.y, p.previous.z],
+            "minecraft:thrown",
+        );
+        self.combat.refuse_player_hit = saved;
+    }
+
     /// A pearl that lands here whose thrower, the player `uuid`, another region holds: it lands here, and takes
     /// them there (region_entities.rs).
     fn land_far_pearl(&mut self, p: &Projectile, hit: Hit, uuid: u128) -> Result<()> {
         let mut here = p.clone();
         here.owner = None;
         here.guest = None;
+        // A crystal's hit slot is invalid once the impact destroys it.
+        let impact = mod_api::__private::listened(mod_api::HookId::EnderPearlTeleport)
+            .then(|| self.pearl_impact(p.id, hit));
         self.projectile_hit(&here, hit)?;
-        self.send_far_pearl(uuid, p.previous, self.pearl_portal_cooldown(p.id) > 0);
+        let cooldown = self.pearl_portal_cooldown(p.id) > 0;
+        if let Some(impact) = impact {
+            self.send_far_pearl_hit(uuid, p.previous, cooldown, impact);
+        } else {
+            self.send_far_pearl(uuid, p.previous, cooldown);
+        }
         Ok(())
     }
     /// `projectile_hit` for a projectile the guest `conn` shot, run as them;
@@ -6906,6 +6986,7 @@ impl Game<'_> {
             who: Who::Mob(id),
             at,
         } = hit
+            && p.kind != ProjectileKind::EnderPearl
             && self.lan_projectile_hit(p, id, at)
         {
             return Ok(());
@@ -7545,11 +7626,27 @@ impl Game<'_> {
                     who: Who::Player, ..
                 } = hit
                 {
-                    self.mob_hits_player(
-                        0.0,
-                        [p.previous.x, p.previous.y, p.previous.z],
-                        "minecraft:thrown",
-                    );
+                    self.pearl_player_contact(p, false);
+                } else if let Hit::Entity {
+                    who: Who::Mob(id), ..
+                } = hit
+                    && let Some(conn) = self
+                        .lan
+                        .as_ref()
+                        .and_then(|host| host.hub.guests.find_entity(id as i32, |_| true))
+                        .map(|g| g.conn)
+                {
+                    if self.lan_acting == Some(conn) {
+                        self.pearl_player_contact(p, false);
+                    } else {
+                        let attack = self.current_attack();
+                        let team = self.player_team().cloned();
+                        self.guest_hit_by(conn, |g| {
+                            let refused = p.owner == Some(Who::Player)
+                                && !g.player_may_harm(g.player_team(), team.as_ref());
+                            g.with_attack(attack, |g| g.pearl_player_contact(p, refused))
+                        });
+                    }
                 } else if let Hit::Entity {
                     who: Who::Mob(id), ..
                 } = hit

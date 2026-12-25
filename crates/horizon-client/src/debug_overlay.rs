@@ -474,10 +474,9 @@ pub fn light(d: &mut Displayer, sky: u8, block: u8) {
     d.fact(Group::Misc, "Light", fact);
 }
 
-/// What the process holds, for `DebugEntryMemory` (Horizon has no JVM heap):
-/// anonymous (on Windows, private) resident memory for the heap's used part,
-/// all resident memory for its committed part, the machine's memory for its
-/// maximum.
+/// Process memory (Horizon has no JVM heap): anonymous resident memory (on Windows,
+/// the private working set or an approximation), total resident memory, and the
+/// machine's physical memory. The historical field names are kept for native mods.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProcessMemory {
     pub used: u64,
@@ -514,8 +513,9 @@ impl ProcessMemory {
     }
 }
 
-/// `DebugEntryMemory` and its `AllocationRateCalculator`: read twice a
-/// second; a drop in use (a GC in vanilla) keeps the last rate.
+/// Read process memory twice a second. Keep the historical positive-resident-growth
+/// counter for native mod compatibility; it is not an allocation rate and is not
+/// displayed by F3.
 #[derive(Debug, Default)]
 pub struct MemoryMeter {
     last: Option<(std::time::Instant, ProcessMemory)>,
@@ -545,8 +545,9 @@ impl MemoryMeter {
     }
 }
 
-/// `DebugEntryMemory`'s three facts.
-pub fn memory_facts(d: &mut Displayer, m: ProcessMemory, rate: i64) {
+/// F3's two process-memory facts. The historical rate parameter is retained for
+/// native mods, but resident-memory growth does not measure allocation churn.
+pub fn memory_facts(d: &mut Displayer, m: ProcessMemory, _rate: i64) {
     let mib = |bytes: u64| format!("{:03}", bytes / 1024 / 1024);
     let percent = |bytes: u64| format!("{:2}", bytes * 100 / m.max);
     let used = Fact::default()
@@ -557,16 +558,16 @@ pub fn memory_facts(d: &mut Displayer, m: ProcessMemory, rate: i64) {
         .value(mib(m.max))
         .text("MiB");
     d.fact(Group::Memory, "Used", used);
-    let rate = Fact::default()
-        .value(format_args!("{:03}", rate / 1024 / 1024))
-        .text("MiB/s");
-    d.fact(Group::Memory, "Alloc rate", rate);
     let allocated = Fact::default()
         .value(percent(m.allocated))
         .text("% ")
         .value(mib(m.allocated))
         .text("MiB");
-    d.fact(Group::Memory, "Allocated", allocated);
+    d.fact(
+        Group::Memory,
+        crate::lang::get("horizon.debug.memory.resident"),
+        allocated,
+    );
 }
 
 #[cfg(test)]
@@ -802,13 +803,15 @@ mod tests {
             allocated: 900 * mib,
             max: 16384 * mib,
         };
-        memory_facts(&mut d, memory, 40 * mib as i64);
+        let (_, missed) = crate::lang::scoped(crate::lang::Language::load(&[], "en_us"), || {
+            memory_facts(&mut d, memory, 40 * mib as i64);
+        });
+        assert!(missed.is_empty(), "{missed:?}");
         assert_eq!(
             d.facts_of(Group::Memory),
             [
                 "Used:  3% 512/16384MiB",
-                "Alloc rate: 040MiB/s",
-                "Allocated:  5% 900MiB",
+                "Resident memory (RSS):  5% 900MiB",
             ]
         );
         let status = "Name:\thorizon\nVmRSS:\t  2048 kB\nRssAnon:\t  1024 kB\n";
@@ -832,7 +835,7 @@ mod tests {
         );
         let mut d = Displayer::default();
         MemoryMeter::default().report(&mut d);
-        assert_eq!(d.facts_of(Group::Memory).len(), 3);
+        assert_eq!(d.facts_of(Group::Memory).len(), 2);
     }
 
     #[test]

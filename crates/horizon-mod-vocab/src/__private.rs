@@ -116,6 +116,14 @@ pub fn listened(hook: HookId) -> bool {
     crate::listened(hook)
 }
 
+/// Whether the named mod registered this hook, for manifest checks at load.
+pub fn subscribes_to(id: &str, hook: HookId) -> bool {
+    crate::mods().iter().any(|entry| {
+        entry.id == id
+            && crate::parts::heard(entry.hooks.subscribed()).any(|h| h as usize == hook as usize)
+    })
+}
+
 /// Whether any installed `serverbound_packet_body` listener selects `packet`.
 pub fn serverbound_packet_body_listened(packet: &ClientPacket) -> bool {
     crate::runtime::serverbound_packet_body_listened(packet)

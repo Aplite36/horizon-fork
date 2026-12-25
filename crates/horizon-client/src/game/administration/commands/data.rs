@@ -1277,7 +1277,7 @@ impl Game<'_> {
         mut tag: horizon_core::nbt::Tag,
     ) -> bool {
         use horizon_core::nbt::Tag;
-        self.normalize_command_block_components(pos, &mut tag);
+        self.normalize_command_block_data(pos, &mut tag);
         if self.pot_data(pos).is_some() {
             return self.set_pot_data(pos, &tag).unwrap_or(false);
         }
@@ -1351,6 +1351,21 @@ impl Game<'_> {
         {
             save::normalize_block_entity_components(tag, &self.ui.registries);
         }
+    }
+    /// `BlockEntity.loadWithComponents` reads only the fields supported by
+    /// the live block entity, regardless of the id supplied by the command.
+    fn normalize_command_block_data(&self, pos: [i32; 3], tag: &mut Tag) {
+        let key = (pos[0], pos[1], pos[2]);
+        if let Some(entity) = self.world.block_entities.get(&key)
+            && !matches!(entity, BlockEntity::Mod(_))
+            && (tag.get("CustomName").is_some() || tag.get("lock").is_some())
+        {
+            let state = self.world.block(pos[0], pos[1], pos[2]);
+            let name = &self.res.facts().get(state).name;
+            let id = save::block_entity_id(entity, name);
+            horizon_client::block_entity_item::filter_name_and_lock(id, tag);
+        }
+        self.normalize_command_block_components(pos, tag);
     }
     pub(in crate::game) fn data_block_name(&self, p: [i32; 3]) -> String {
         let state = self.world.block(p[0], p[1], p[2]);
@@ -1671,7 +1686,7 @@ impl Game<'_> {
                 Ok(())
             }
             DataRef::Block(p) => {
-                self.normalize_command_block_components(*p, &mut tag);
+                self.normalize_command_block_data(*p, &mut tag);
                 // This view is read-only: never decode a live piston into a
                 // second, detached entry in world.block_entities.
                 if self.moving_piston_data(*p).is_some() {
@@ -1751,9 +1766,9 @@ impl Game<'_> {
         tag: &Tag,
     ) -> bool {
         let mut normalized;
-        let tag = if tag.get("components").is_some() {
+        let tag = if ["components", "CustomName", "lock"].iter().any(|key| tag.get(key).is_some()) {
             normalized = tag.clone();
-            self.normalize_command_block_components([key.0, key.1, key.2], &mut normalized);
+            self.normalize_command_block_data([key.0, key.1, key.2], &mut normalized);
             &normalized
         } else {
             tag

@@ -3207,14 +3207,17 @@ impl ArmorStand {
     fn feet_are_leather_boots(&self) -> bool {
         self.equipment[2]
             .as_ref()
-            .is_some_and(|s| &*s.item == "minecraft:leather_boots")
+            .is_some_and(|s| s.count > 0 && &*s.item == "minecraft:leather_boots")
     }
     /// What powder snow asks of the stand (`PowderSnowBlock.getCollisionShape`): its fall,
     /// which over 2.5 blocks lands it on the falling shape, leather boots, which walk on it,
     /// and the `powder_snow_walkable_mobs` tag membership a datapack can grant it.
     /// Without boots the stand keeps the position context's class for content shapes declared
     /// per entity class, as it collided before powder snow read its fall.
-    fn powder_snow_subject(&self) -> crate::collisions::PowderSnowSubject<'static> {
+    pub fn powder_snow_subject<'a>(
+        &self,
+        context: &'a horizon_world::native_load_context::LoopContext,
+    ) -> crate::collisions::PowderSnowSubject<'a> {
         let leather_boots = self.feet_are_leather_boots();
         crate::collisions::PowderSnowSubject {
             fall_distance: self.enchantment_fall_distance,
@@ -3223,6 +3226,7 @@ impl ArmorStand {
             position_class: !leather_boots,
             ..Default::default()
         }
+        .with_walkable(context, self.id, crate::motion::powder_snow_walkable)
     }
     /// `LivingEntity.travel`'s dispatch for one tick, without moving: the
     /// clamped velocity shaped by the medium — fluid first (water and lava
@@ -3400,7 +3404,11 @@ impl ArmorStand {
             self.enchantment_fall_distance = 0.0;
         }
         // After the climb: powder snow reads the fall `handleOnClimbable` may have forgotten.
-        scene.subject = Some(self.powder_snow_subject());
+        let scene = &mut SceneCollisions {
+            world: scene.world,
+            binding: scene.binding,
+            subject: Some(self.powder_snow_subject(context)),
+        };
         let mut velocity = wanted;
         let mut horizontal_collision = false;
         // The stand's Entity.move goes through the move gate (arismoko/horizon#2414); PR 1a
@@ -3503,7 +3511,7 @@ impl ArmorStand {
         context: &horizon_world::native_load_context::LoopContext,
     ) {
         let mut scene = SceneCollisions {
-            subject: Some(self.powder_snow_subject()),
+            subject: Some(self.powder_snow_subject(context)),
             ..scene
         };
         // The lid's `Entity.move(mover, delta)` goes through the
@@ -6168,11 +6176,13 @@ mod armor_stand_motion_tests {
         use horizon_world::collision_context::EntityContextKind;
         let mut stand = ArmorStand::new(1, Vec3::new(0.5, 64.0, 0.5), 0.0);
         stand.enchantment_fall_distance = 3.0;
-        let bare = SceneCollisions::subject_context(Some(stand.powder_snow_subject()), 64.0);
+        let context = crate::test_resources::server_loop_context();
+        let bare = SceneCollisions::subject_context(Some(stand.powder_snow_subject(context)), 64.0);
         assert_eq!(bare.entity_kind(), EntityContextKind::None);
         assert!(bare.entity().is_some(), "powder snow sees the stand");
         stand.equipment[2] = Some(ItemStack::new("minecraft:leather_boots", 1));
-        let booted = SceneCollisions::subject_context(Some(stand.powder_snow_subject()), 64.0);
+        let booted =
+            SceneCollisions::subject_context(Some(stand.powder_snow_subject(context)), 64.0);
         assert_eq!(booted.entity_kind(), EntityContextKind::Living);
     }
 }

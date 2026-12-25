@@ -101,11 +101,12 @@ def parse_stdout(text):
 
 
 # Scalar fields that identify which workload a JSON-line row belongs to
-# (chunk_encoding_bench prints many `columns` rows differing only in these).
+# (chunk_encoding_bench prints many `columns` rows, and chunk_load_bench
+# prints `decode` rows distinguished by their wire shape).
 # `sample` is deliberately absent: repeated rows for one workload are
 # aggregated (median) instead of distinguished.
 IDENTITY_FIELDS = ("players", "side", "filled", "cold", "threads", "level",
-                   "seed", "size", "radius", "chunks", "entities", "mode",
+                   "seed", "size", "shape", "radius", "chunks", "entities", "mode",
                    "dimension", "bots", "view_distance")
 SKIP_FIELDS = ("phase", "name", "step", "sample")
 
@@ -222,11 +223,14 @@ def compare(results: Path, higher_better=()):
     # The box schedules pairs at sequence IDs 0/1, 2/3, and so on.
     # After a partial download, neighboring records can belong to different pairs.
     adj_pairs = []
+    pair_first_sides = set()
     for first, second in zip(runs, runs[1:]):
         if (first["seq"] % 2 == 0
                 and second["seq"] == first["seq"] + 1
                 and first["side"] != second["side"]):
+            pair_first_sides.add(first["side"])
             adj_pairs.append((first, second) if first["side"] == "base" else (second, first))
+    both_orders = pair_first_sides == sides
 
     common = set.intersection(*[set(r["metrics"]) for r in runs]) if runs else set()
     priority = ("alloc", "byte", "rss", "heap", "retained", "live", "peak",
@@ -254,9 +258,9 @@ def compare(results: Path, higher_better=()):
             r"(\.mad($|_over_median)|(^|\.)(stddev|stdev|variance|mad)($|\.))",
             key, re.I))
         # Evidence bar, enforced here so offline/resumed compares agree
-        # with the live path: >= 4 adjacent pairs AND a complete matching
-        # hash from every run. Fewer pairs is a smoke test, never a win.
-        if wins == len(adj_pairs) and len(adj_pairs) >= 4 and hash_complete \
+        # with the live path: >= 4 adjacent pairs covering both orders,
+        # and a complete matching hash from every run.
+        if wins == len(adj_pairs) and len(adj_pairs) >= 4 and both_orders and hash_complete \
                 and med_b and not is_dispersion and \
                 ((med_x < med_b) if not invert else (med_x > med_b)):
             verdict = "DETERMINISTIC_WIN" if identical and len(base_vals) > 1 \
@@ -291,6 +295,8 @@ def compare(results: Path, higher_better=()):
     reasons = []
     if len(adj_pairs) < 4:
         reasons.append(f"only {len(adj_pairs)} adjacent pair(s), need >= 4")
+    elif not both_orders:
+        reasons.append("need adjacent pairs in both base-first and branch-first order")
     if not hash_complete:
         reasons.append("no complete matching hash from every run")
     suffix = f" ({'; '.join(reasons)})" if reasons else ""

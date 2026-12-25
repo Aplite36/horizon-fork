@@ -117,7 +117,8 @@ def world_info(world):
     level = read_dat(os.path.join(world, 'level.dat'))['Data']
     settings = os.path.join(world, 'data', 'minecraft', 'world_gen_settings.dat')
     seed = read_dat(settings)['data'].get('seed') if os.path.exists(settings) else None
-    return seed, (level.get('spawn') or {}).get('pos')
+    spawn = level.get('spawn') or {}
+    return seed, spawn.get('pos'), spawn.get('dimension', 'minecraft:overworld')
 
 
 def region_folder(world, dimension):
@@ -230,8 +231,13 @@ def structure_starts(chunk):
     return {(n, s.get('ChunkX'), s.get('ChunkZ')) for n, s in starts.items() if isinstance(s, dict) and s.get('id') != 'INVALID'}
 
 
+def chunk_status(chunk):
+    """26.4 renamed Status to status; prefer the current key when both are present."""
+    return chunk.get('status', chunk.get('Status'))
+
+
 def full_pairs(a, b):
-    return [k for k in sorted(set(a) & set(b)) if a[k].get('Status') == 'minecraft:full' == b[k].get('Status')]
+    return [k for k in sorted(set(a) & set(b)) if chunk_status(a[k]) == 'minecraft:full' == chunk_status(b[k])]
 
 
 def overlap(a, b):
@@ -261,7 +267,7 @@ def share(v):
 def compare_biomes(a, b):
     chunks = same = cells = wrong = mixed = 0
     for key in sorted(set(a) & set(b)):
-        if a[key].get('Status') in NO_BIOMES or b[key].get('Status') in NO_BIOMES:
+        if chunk_status(a[key]) in NO_BIOMES or chunk_status(b[key]) in NO_BIOMES:
             continue
         ba, bb = biomes(a[key]), biomes(b[key])
         if not ba or not bb:
@@ -314,10 +320,13 @@ def main():
     if args.noise:
         worlds['C'] = args.noise
     info = {k: world_info(w) for k, w in worlds.items()}
-    for k, (seed, spawn) in info.items():
-        print('%s: seed %s, spawn %s  (%s)' % (k, seed, spawn, worlds[k]))
+    for k, (seed, spawn, dimension) in info.items():
+        print('%s: seed %s, spawn %s in %s  (%s)' % (k, seed, spawn, dimension, worlds[k]))
     if info['A'][0] != info['B'][0] or info['A'][1] != info['B'][1]:
         print('MISMATCH: the seed or the spawn differs between A and B')
+        ok = False
+    if info['A'][2] != info['B'][2]:
+        print('MISMATCH: the spawn dimension differs between A and B')
         ok = False
     folders = {k: region_folder(w, args.dimension) for k, w in worlds.items()}
     missing = [k for k, folder in folders.items() if folder is None]

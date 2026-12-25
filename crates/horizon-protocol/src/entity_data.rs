@@ -43,7 +43,9 @@ pub enum Value {
     /// A particle list (PARTICLES: a VarInt count, then each particle).
     Particles(Vec<Particle>),
     /// A `ResolvableProfile` (a mannequin's DATA_PROFILE).
-    Profile(Profile),
+    /// Boxed: a `Profile` is twice the size of any other value, and every entry of
+    /// every entity's data list would pay for it, each tick.
+    Profile(Box<Profile>),
 }
 /// `ResolvableProfile.STREAM_CODEC`: the GameProfile a mannequin or player
 /// head resolves — either a full profile (id, name and properties on the
@@ -618,7 +620,7 @@ fn read_value(kind: i32, r: &mut Reader) -> Result<Option<Value>> {
         | HUMANOID_ARM
         | DYE_COLOR => Value::Id(r.varint()?),
         PARTICLE => Value::Particle(Particle::read(r)?),
-        RESOLVABLE_PROFILE => Value::Profile(read_profile(r)?),
+        RESOLVABLE_PROFILE => Value::Profile(Box::new(read_profile(r)?)),
         PARTICLES => {
             let n = r.count(65536)?;
             let mut list = r.vec_for(n)?;
@@ -1090,11 +1092,11 @@ mod tests {
         use crate::adapter::{ServerVersion, ids::Way};
         use crate::buf::Codec;
         let ids = ServerVersion::V1_21_11.ids().unwrap();
-        let profile = Value::Profile(Profile {
+        let profile = Value::Profile(Box::new(Profile {
             name: Some("npc".into()),
             uuid: Some(7),
             ..Default::default()
-        });
+        }));
         let data = vec![
             (2u8, serializer::POSE, Value::Id(0)),
             (17u8, serializer::RESOLVABLE_PROFILE, profile),
@@ -1711,12 +1713,12 @@ mod tests {
                 (
                     17,
                     serializer::RESOLVABLE_PROFILE,
-                    Value::Profile(full.clone()),
+                    Value::Profile(Box::new(full.clone())),
                 ),
                 (
                     17,
                     serializer::RESOLVABLE_PROFILE,
-                    Value::Profile(partial.clone()),
+                    Value::Profile(Box::new(partial.clone())),
                 ),
                 (18, serializer::BOOLEAN, Value::Bool(true)),
             ],
@@ -1725,8 +1727,16 @@ mod tests {
         assert_eq!(
             EntityData::read(&mut Reader::new(&w.data)).unwrap(),
             vec![
-                (17, serializer::RESOLVABLE_PROFILE, Value::Profile(full)),
-                (17, serializer::RESOLVABLE_PROFILE, Value::Profile(partial)),
+                (
+                    17,
+                    serializer::RESOLVABLE_PROFILE,
+                    Value::Profile(Box::new(full))
+                ),
+                (
+                    17,
+                    serializer::RESOLVABLE_PROFILE,
+                    Value::Profile(Box::new(partial))
+                ),
                 (18, serializer::BOOLEAN, Value::Bool(true)),
             ]
         );

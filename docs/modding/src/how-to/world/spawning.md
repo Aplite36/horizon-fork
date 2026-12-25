@@ -29,9 +29,9 @@ The placement type is `SpawnPlacements.isSpawnPositionOk`'s first check, and the
 
 ## Walking every entity in a level
 
-`host.level_all_entities(level)` returns the authoritative level's available
+`level.all_entities(host)` returns the authoritative level's available
 `EntityRef`s without an AABB filter, including spectator players. Unlike
-`level_entities_in`, it does not append the dragon's parts: vanilla's
+`level.entities_in`, it does not append the dragon's parts: vanilla's
 `ServerLevel.getAllEntities` iterates the entity lookup, not multipart hit boxes.
 A remote client, stale handle or parked level returns `None`, never a partial
 client-side list. Outside a scoped hook query, an unavailable lookup member makes the query return `None`.

@@ -254,6 +254,22 @@ class PortReportTests(unittest.TestCase):
         self.assertIn("stone", item["title"])
         self.assertIn("stone", report.markdown(built))
 
+    def test_within_block_state_id_swap_is_a_blocking_change(self):
+        def block(y, z):
+            return {"axis": {"properties": {"axis": ["x", "y", "z"]}, "states": [
+                {"id": 10, "properties": {"axis": "x"}},
+                {"id": y, "properties": {"axis": "y"}, "default": True},
+                {"id": z, "properties": {"axis": "z"}},
+            ]}}
+        delta = self._empty_diff()
+        delta["blocks"] = port.diff_blocks(block(11, 12), block(12, 11))
+        with mock.patch.object(report, "files_containing", return_value=["crates/w/src/blocks.rs"]):
+            built = report.build(delta, {"classes": {}, "harnesses": {}}, "26.3", "26.4", {})
+        self.assertNotIn("blocks", built["clean"])
+        [item] = [i for i in built["items"] if i["kind"] == "block-ids"]
+        self.assertEqual(item["rank"], 1)
+        self.assertEqual(item["details"], {"shifted": 1, "first": "axis", "state_count": [3, 3]})
+
     def test_block_state_count_change_alone_produces_item_and_not_clean(self):
         d = self._empty_diff()
         d["blocks"]["state_count"] = [4, 5]

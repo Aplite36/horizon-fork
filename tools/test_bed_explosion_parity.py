@@ -12,7 +12,6 @@ it moves (`Entity.ignoreExplosion` and `ArmorStand.ignoreExplosion`'s `isInvisib
 """
 import os
 from pathlib import Path
-import platform
 import re
 import shutil
 import subprocess
@@ -151,7 +150,6 @@ def nine(text):
 # snapshot, so the motion can be rescaled to a fixed age rather than compared at
 # whatever tick each server's read landed on.
 COMPOUND = re.compile(r'has the following entity data: \{(.*)\}$')
-AGE_REF = 71
 AIR_DRAG = 0.98
 
 

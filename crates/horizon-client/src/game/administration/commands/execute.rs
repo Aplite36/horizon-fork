@@ -240,6 +240,22 @@ impl Game<'_> {
                 .iter()
                 .find(|t| t.id == id)
                 .map_or([0.0; 2], |t| t.rotation),
+            Target::Item(id) => self
+                .dropped
+                .iter()
+                .find(|item| item.id == id)
+                .map_or([0.0; 2], |item| item.rotation),
+            Target::Orb(id) => self
+                .orbs
+                .iter()
+                .find(|o| o.id == id)
+                .map_or([0.0; 2], |o| o.rotation),
+            Target::Projectile(id) => self
+                .creatures
+                .projectiles
+                .iter()
+                .find(|p| p.id == id)
+                .map_or([0.0; 2], |p| [p.yaw, p.pitch]),
             Target::Falling(id) => self
                 .falling
                 .iter()

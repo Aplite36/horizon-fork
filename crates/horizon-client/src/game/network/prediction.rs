@@ -219,7 +219,7 @@ impl Game<'_> {
                     motion.item_use_speed = item_use.map(|(speed, _)| speed);
                     motion.item_use_slows_sprint = item_use.is_some_and(|(_, slows)| slows);
                 }
-                let run = |body: &mut PlayerMotion, keys, sprinting| {
+                let run = g.replay_motion(|body: &mut PlayerMotion, keys, sprinting| {
                     let met = body.lids.take();
                     let shown = met.map(|(at, _)| lids.show(&mut self.world, at));
                     let mut motion = MotionWorld {
@@ -235,25 +235,27 @@ impl Game<'_> {
                         tag_items: Some(world_items!(self)),
                         block_registries: Some(&self.pack.block_registries),
                     };
-                    let mut pushed = Ok(());
-                    for push in met
-                        .into_iter()
-                        .filter(|m| m.1)
-                        .flat_map(|m| lids.pushes(m.0))
-                    {
-                        if pushed.is_ok() && motion.player.bounds().intersects(push.area) {
-                            pushed = motion.replayed_lid_push(push.step);
+                    let played = {
+                        let mut pushed = Ok(());
+                        for push in met
+                            .into_iter()
+                            .filter(|m| m.1)
+                            .flat_map(|m| lids.pushes(m.0))
+                        {
+                            if pushed.is_ok() && motion.player.bounds().intersects(push.area) {
+                                pushed = motion.replayed_lid_push(push.step);
+                            }
                         }
-                    }
-                    // Game.sync_player_body's part that depends on the blocks.
-                    motion.player.nudge =
-                        super::closest_space_nudge(motion.player, motion.scene, suffocation);
-                    let played = pushed.and_then(|()| motion.replayed_tick(keys, sprinting));
+                        // Game.sync_player_body's part that depends on the blocks.
+                        motion.player.nudge =
+                            super::closest_space_nudge(motion.player, motion.scene, suffocation);
+                        pushed.and_then(|()| motion.replayed_tick(keys, sprinting))
+                    };
                     if let Some(shown) = shown {
                         Near::restore(&mut self.world, shown);
                     }
                     played
-                };
+                });
                 if let Some(record) = g.record.as_deref_mut() {
                     record.lids = lids.span();
                     record.geysers = geysers;
@@ -328,29 +330,11 @@ impl Game<'_> {
         let g = host.hub.guest(conn).expect("found above");
         let replay = g.replay.as_deref().expect("played above");
         let (agreed, boundary) = (replay.agreed(), replay.blatant_boundary());
-        let dimensions = g.dimensions();
         let border = self.border.geometry();
-        let agreed = horizon_client::lan::prediction::setback::safe_setback_position(
-            &self.world,
-            self.collision,
-            Some(border),
-            dimensions,
-            &g.collision_exclusions,
-            agreed,
-        );
+        let safe = |at| g.safe_setback(&self.world, self.collision, border, at);
+        let agreed = safe(agreed);
         let mut over = over;
-        if let Some(from) = over.gross_from {
-            over.gross_from = Some(
-                horizon_client::lan::prediction::setback::safe_setback_position(
-                    &self.world,
-                    self.collision,
-                    Some(border),
-                    dimensions,
-                    &g.collision_exclusions,
-                    from,
-                ),
-            );
-        }
+        over.gross_from = over.gross_from.map(safe);
         // What the log says of it: the item and the server's ticks of the use. Only a replay that went
         // over gets here, so the ticks of a clean one build no text.
         let using = match host.play.get(&conn).and_then(|play| play.using()) {

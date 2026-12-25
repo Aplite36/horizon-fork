@@ -2585,6 +2585,22 @@ pub trait PlayersBackendMut {
     #[access(WorldOnly)]
     fn player_set_sneaking(&mut self, player: PlayerRef, sneaking: bool) -> bool;
     /// Side: server.
+    /// Says that the calling mod holds the player up on something the server doesn't know as a
+    /// block or an entity (a turning platform, a train). It counts for the rest of this server
+    /// tick and through the next, so call it every tick the player stands there. Meanwhile the
+    /// player isn't kicked for flying, the anticheat's `ground` check takes their claim of the
+    /// ground, and they don't fall: the fall distance so far is forgotten, and no move adds to it
+    /// or lands. Read `entity_fall_distance` first where the landing itself should hurt.
+    ///
+    /// It moves nobody and doesn't change `entity_on_ground`, which stays what the player's
+    /// client says (`set_local_player_on_ground` in the `local_player_moved` hook). The
+    /// anticheat's `prediction` check still compares the player's moves with their keys, and a
+    /// vehicle they drive is judged on its own. Takes fake players too. For a player the server
+    /// moves itself, without a client's reports, each call only forgets the fall so far. False
+    /// for a stale handle, a client, or a player the server does not hold in place.
+    #[access(WorldOnly)]
+    fn player_hold_up(&mut self, player: PlayerRef) -> bool;
+    /// Side: server.
     /// Runs every mod's `anvil_update` listeners for `player` at `pos` with `update`'s inputs,
     /// vanilla result and starting edits, in that player's turn (`CommonHooks.onAnvilUpdate`).
     /// Returns `Some(updated)` with the listeners' edits, or `None` when a listener cancelled,

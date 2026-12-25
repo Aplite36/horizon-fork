@@ -1,0 +1,319 @@
+//! Falling and just-landed blocks drawn as instances: each distinct model's vertices once, and 28
+//! bytes a block,
+//! instead of its vertices rebuilt and uploaded every frame. A run of blocks is staged among the
+//! prepared draws, so it is drawn where its vertices would have been in the entity stream.
+
+use super::{
+    EntityPipelineOptions, PreparedModelDraw, PreparedModelInstance, entity_pipeline_factory,
+    entity_shader, frame_targets,
+};
+use crate::{mesher::Vertex, render_slots};
+use bytemuck::Zeroable;
+
+/// [`PreparedModelDraw::generation`] of a run of blocks; its `slot` numbers the run.
+const RUN: u64 = u64::MAX;
+/// The models one frame can hold: a 49,152-byte uniform, more than the 16,384 bytes Vulkan
+/// promises, so [`BlockInstances::usable`] asks the device.
+const MESHES: usize = 64;
+/// A full cube's: six faces.
+const VERTICES: usize = 24;
+const MESH_BYTES: u64 = (MESHES * VERTICES * std::mem::size_of::<Corner>()) as u64;
+
+/// A [`Vertex`] as the shader reads it: position, uv, colour, normal, and a spare word.
+type Corner = [u32; 8];
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, Zeroable)]
+struct Instance {
+    origin: [f32; 3],
+    mesh: u32,
+    /// Each face's [`Vertex::light`], in the mesh's face order.
+    lights: [u16; 6],
+}
+
+/// The frame's blocks to draw as instances. The game fills it and the renderer takes it; both
+/// keep their room from frame to frame.
+#[derive(Default)]
+pub struct BlockInstances {
+    meshes: Vec<Corner>,
+    /// Each model asked for this frame, by the caller's key; None when it can't be one.
+    keys: crate::fast_hash::FxHashMap<u64, Option<u32>>,
+    instances: Vec<Instance>,
+    /// First instance and count.
+    runs: Vec<(u32, u32)>,
+}
+
+impl BlockInstances {
+    /// Whether a device of `limits` can bind the frame's models, and no mod reads the entity
+    /// stream the blocks then stay out of (its spans, or `world_drawn`'s entities).
+    pub fn usable(limits: &wgpu::Limits) -> bool {
+        limits.max_uniform_buffer_binding_size >= MESH_BYTES
+            && !render_slots::needs().entity_spans
+            && !render_slots::world_drawn_hooked()
+    }
+
+    pub fn clear(&mut self) {
+        self.meshes.clear();
+        self.keys.clear();
+        self.instances.clear();
+        self.runs.clear();
+    }
+
+    /// The frame's mesh of the model `key` names, made by `model` the first time: its vertices at
+    /// the origin, tinted. None when it is not six plain faces or the frame holds no more models.
+    pub fn mesh(&mut self, key: u64, model: impl FnOnce() -> Option<Vec<Vertex>>) -> Option<u32> {
+        let meshes = &mut self.meshes;
+        *self.keys.entry(key).or_insert_with(|| {
+            let index = meshes.len() / VERTICES;
+            let vertices = model().filter(|v| {
+                index < MESHES
+                    && v.len() == VERTICES
+                    && v.iter().all(|v| v.layer == 0 && v.glint_uv == [0.0; 2])
+            })?;
+            meshes.extend(vertices.iter().map(|v| {
+                let [x, y, z] = v.pos.map(f32::to_bits);
+                let [u, w] = v.uv.map(f32::to_bits);
+                let normal = u32::from_le_bytes(v.normal.map(|n| n as u8));
+                [x, y, z, u, w, v.color, normal, 0]
+            }));
+            Some(index as u32)
+        })
+    }
+
+    /// Adds a block with `mesh`'s model at `origin`, each face lit as [`Vertex::light`], after
+    /// the `cpu_vertices` of the entity stream written so far.
+    pub fn push(
+        &mut self,
+        draws: &mut Vec<PreparedModelDraw>,
+        cpu_vertices: u32,
+        mesh: u32,
+        origin: [f32; 3],
+        lights: [u16; 6],
+    ) {
+        let at = self.instances.len() as u32;
+        self.instances.push(Instance {
+            origin,
+            mesh,
+            lights,
+        });
+        if let Some(draw) = draws.last()
+            && draw.generation == RUN
+            && draw.cpu_vertices == cpu_vertices
+            && let Some(run) = self.runs.get_mut(draw.slot as usize)
+            && run.0 + run.1 == at
+        {
+            run.1 += 1;
+            return;
+        }
+        draws.push(PreparedModelDraw {
+            cpu_vertices,
+            generation: RUN,
+            slot: self.runs.len() as u32,
+            instance: PreparedModelInstance::zeroed(),
+        });
+        self.runs.push((at, 1));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.instances.is_empty()
+    }
+}
+
+/// The pipelines and buffers of [`BlockInstances`], made when a frame first has some.
+pub(super) struct BlockDraws {
+    pipeline: wgpu::RenderPipeline,
+    /// The same through `fs_entity_clipped`, for a world view with a clip plane.
+    clipped: wgpu::RenderPipeline,
+    meshes: wgpu::Buffer,
+    group: wgpu::BindGroup,
+    instances: wgpu::Buffer,
+    runs: Vec<(u32, u32)>,
+}
+
+impl BlockDraws {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        reuse: &super::reuse::Reuse,
+        bindings: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat,
+        linear: bool,
+    ) -> Self {
+        let mesh_bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Block instance meshes"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let meshes = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Block instance meshes"),
+            size: MESH_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Block instance meshes"),
+            layout: &mesh_bindings,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: meshes.as_entire_binding(),
+            }],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Block instances"),
+            source: wgpu::ShaderSource::Wgsl(
+                (entity_shader() + include_str!("../block_instance.wgsl")).into(),
+            ),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Block instances"),
+            bind_group_layouts: &[Some(bindings), Some(&mesh_bindings)],
+            immediate_size: 0,
+        });
+        let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint32, 2 => Uint32x3];
+        let buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Instance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &attributes,
+        })];
+        let kept = reuse.on(device);
+        let factory =
+            entity_pipeline_factory(&kept, &layout, &layout, &shader, &buffers, format, linear);
+        // gfx.rs's `entity_pipeline`, and the world views' clipped one.
+        let make = |label, constant, fragment| {
+            factory(EntityPipelineOptions {
+                label,
+                cull_mode: None,
+                depth_write: true,
+                compare: wgpu::CompareFunction::GreaterEqual,
+                bias: wgpu::DepthBiasState {
+                    constant,
+                    slope_scale: 0.0,
+                    clamp: 0.0,
+                },
+                blend: wgpu::BlendState::ALPHA_BLENDING,
+                clouds: false,
+                vertex: "vs_block_instance",
+                fragment,
+                write_mask: wgpu::ColorWrites::ALL,
+            })
+        };
+        Self {
+            pipeline: make("Block instances", 128, "fs_entity"),
+            clipped: make(
+                "Block instances (clipped world view)",
+                0,
+                "fs_entity_clipped",
+            ),
+            meshes,
+            group,
+            instances: instance_buffer(device, 1024),
+            runs: Vec::new(),
+        }
+    }
+
+    /// Takes the frame's blocks and copies them to the GPU, leaving `staged` the last frame's
+    /// room. False where there was no video memory for them.
+    #[must_use]
+    pub(super) fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        uploads: &mut super::upload::Uploads,
+        encoder: &mut wgpu::CommandEncoder,
+        staged: &mut BlockInstances,
+    ) -> bool {
+        std::mem::swap(&mut self.runs, &mut staged.runs);
+        if staged.instances.is_empty() {
+            return true;
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(&staged.instances);
+        if bytes.len() as u64 > self.instances.size() {
+            let count = staged.instances.len().next_power_of_two();
+            let made = frame_targets::made(device, frame_targets::Kind::Buffers, || {
+                instance_buffer(device, count)
+            });
+            let Some(buffer) = made else {
+                return false;
+            };
+            self.instances = buffer;
+        }
+        uploads.buffer(encoder, &self.instances, 0, bytes);
+        uploads.buffer(
+            encoder,
+            &self.meshes,
+            0,
+            bytemuck::cast_slice(&staged.meshes),
+        );
+        true
+    }
+
+    /// Draws `draw`'s run, if it is one of blocks.
+    pub(super) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        draw: &PreparedModelDraw,
+        entities: &wgpu::BindGroup,
+        indices: &wgpu::Buffer,
+        clipped: bool,
+    ) -> bool {
+        if draw.generation != RUN {
+            return false;
+        }
+        if let Some(&(first, count)) = self.runs.get(draw.slot as usize) {
+            pass.set_pipeline(if clipped {
+                &self.clipped
+            } else {
+                &self.pipeline
+            });
+            pass.set_bind_group(0, entities, &[]);
+            pass.set_bind_group(1, &self.group, &[]);
+            // Bound at the run's first: OpenGL has no base instance.
+            let offset = u64::from(first) * std::mem::size_of::<Instance>() as u64;
+            pass.set_vertex_buffer(0, self.instances.slice(offset..));
+            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..(VERTICES / 4 * 6) as u32, 0, 0..count);
+        }
+        true
+    }
+}
+
+fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Block instances"),
+        size: (count * std::mem::size_of::<Instance>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Blocks join one run until vertices of the entity stream come between them, which keeps
+    /// the stream's draw order; only a six-faced model becomes a mesh.
+    #[test]
+    fn runs_break_where_the_entity_stream_continues() {
+        let mut blocks = BlockInstances::default();
+        let cube = vec![bytemuck::Zeroable::zeroed(); VERTICES];
+        assert_eq!(blocks.mesh(7, || Some(cube.clone())), Some(0));
+        assert_eq!(blocks.mesh(7, || unreachable!()), Some(0));
+        assert_eq!(blocks.mesh(8, || Some(cube[..20].to_vec())), None);
+        assert_eq!(blocks.mesh(9, || Some(cube.clone())), Some(1));
+        let mut draws = Vec::new();
+        for cpu in [0, 0, 4, 4, 4] {
+            blocks.push(&mut draws, cpu, 0, [0.0; 3], [0; 6]);
+        }
+        assert_eq!(blocks.runs, [(0, 2), (2, 3)]);
+        assert_eq!(
+            draws.iter().map(|d| d.cpu_vertices).collect::<Vec<_>>(),
+            [0, 4]
+        );
+    }
+}

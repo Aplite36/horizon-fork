@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Compare biome decoration, resident biome zoom, feature writes and heightmaps."""
 import argparse
-from collections import Counter
 import json
 import os
 from pathlib import Path

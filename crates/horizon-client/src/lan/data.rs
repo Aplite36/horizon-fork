@@ -90,7 +90,7 @@ pub fn client_biomes(
             // Both sides through the NBT form: it turns 0.8 into the float it is sent as.
             let same = known
                 .builtin_file(name)
-                .is_some_and(|own| crate::scoreboard::tag_to_json(&json_to_nbt(own)) == json);
+                .is_some_and(|own| crate::scoreboard::tag_to_json(&json_to_nbt(&own)) == json);
             (!same).then_some((name.as_str(), json))
         })
         .collect();

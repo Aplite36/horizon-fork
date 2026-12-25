@@ -84,6 +84,25 @@ fn parent_dir(path: &[String]) -> String {
     })
 }
 
+/// A type like `Extension` can open `extension.rs` on a case-insensitive volume.
+/// For speculative module lookups, check the spelling of every directory entry.
+fn exact_file(root: &Path, file: &str) -> bool {
+    if !root.join(file).is_file() {
+        return false;
+    }
+    let mut dir = root.to_owned();
+    for name in Path::new(file) {
+        let Ok(mut entries) = fs::read_dir(&dir) else {
+            return false;
+        };
+        if !entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() == name)) {
+            return false;
+        }
+        dir.push(name);
+    }
+    true
+}
+
 impl<'a> Index<'a> {
     pub(super) fn new(root: &'a Path, included: &'a [(&'a str, &'a str)]) -> Self {
         Self {
@@ -134,9 +153,8 @@ impl<'a> Index<'a> {
 
     /// The module at `path` in `krate`, parsed on first use.
     pub(super) fn module(&mut self, krate: &str, path: &[String]) -> Result<usize, String> {
-        let krate = self
+        let (krate, src) = self
             .crate_dir(krate)
-            .map(|(name, _)| name)
             .ok_or_else(|| format!("{krate} is not a crate the mod API builds on"))?;
         if let Some(&id) = self.by_path.get(&(krate, path.to_vec())) {
             return Ok(id);
@@ -168,10 +186,15 @@ impl<'a> Index<'a> {
                         self.parse(krate, &format!("{beside}{file}"))
                             .or_else(|_| self.parse(krate, &format!("{below}{file}")))?
                     }
-                    _ => {
+                    declaration => {
                         let dir = path.join("/");
-                        self.parse(krate, &format!("{dir}.rs"))
-                            .or_else(|_| self.parse(krate, &format!("{dir}/mod.rs")))?
+                        let parse = |file: &str| {
+                            if declaration.is_none() && !exact_file(&self.root.join(src), file) {
+                                return Err(format!("no module at {file}"));
+                            }
+                            self.parse(krate, file)
+                        };
+                        parse(&format!("{dir}.rs")).or_else(|_| parse(&format!("{dir}/mod.rs")))?
                     }
                 }
             }
@@ -437,6 +460,23 @@ pub(super) fn uses(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn trait_name_does_not_open_a_differently_cased_module() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("crates/horizon-core/src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("lib.rs"),
+            "mod extension; pub use extension::Extension;",
+        )
+        .unwrap();
+        fs::write(src.join("extension.rs"), "pub trait Extension {}").unwrap();
+
+        let mut index = Index::new(root.path(), &[]);
+        index.module("horizon_core", &["extension".into()]).unwrap();
+        assert!(index.module("horizon_core", &["Extension".into()]).is_err());
+    }
 
     /// A `Target` re-exported through seventy modules: resolving it from the
     /// head runs out of depth, from the tail it does not.

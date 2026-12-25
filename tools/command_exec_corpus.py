@@ -2913,6 +2913,23 @@ def world_misc():
         cmd('/summon minecraft:arrow 16.5 230 12.5 {NoGravity:1b,inGround:1b,Motion:[0.0d,0.0d,0.0d],Tags:[\"rotarrow\"]}'),
         cmd('/rotate @e[type=minecraft:arrow,tag=rotarrow,limit=1] 90 -45'),
         cmd('/data get entity @e[type=minecraft:arrow,tag=rotarrow,limit=1] Rotation'),
+        # A relative angle rounds through the entity's own rotation (#28275).
+        *[op for own, turn in (('-135 0', '~-52.774 ~-98.423'), ('-135 0', '~-46.935 ~43.907'), ('33.3 12.7', '~-253.083 ~-57.935'))
+          for kind, tag in (('pig', 'rotpig'), ('armor_stand', 'rotstand'), ('item', 'rotitem'),
+                            ('experience_orb', 'rotororb'), ('arrow', 'rotarrow'))
+          for op in (cmd(f'/rotate @e[type=minecraft:{kind},tag={tag},limit=1] {own}'),
+                     cmd(f'/execute rotated 0 0 run rotate @e[type=minecraft:{kind},tag={tag},limit=1] {turn}'),
+                     cmd(f'/data get entity @e[type=minecraft:{kind},tag={tag},limit=1] Rotation'))],
+        # An absolute yaw with a relative pitch, from a source that looks up or down itself.
+        cmd('/rotate @e[type=minecraft:armor_stand,tag=rotstand,limit=1] 33.3 -88.8'),
+        cmd('/execute rotated 5 17.9 run rotate @e[type=minecraft:armor_stand,tag=rotstand,limit=1] 41.7 ~-9.41'),
+        cmd('/data get entity @e[type=minecraft:armor_stand,tag=rotstand,limit=1] Rotation'),
+        # `/execute at` takes the rotation of an item, an orb and a projectile too.
+        *[op for kind, tag in (('item', 'rotitem'), ('experience_orb', 'rotororb'), ('arrow', 'rotarrow'))
+          for op in (cmd(f'/rotate @e[type=minecraft:{kind},tag={tag},limit=1] 90 -45'),
+                     cmd(f'/execute at @e[type=minecraft:{kind},tag={tag},limit=1] run summon minecraft:marker ^ ^ ^2 {{Tags:["rotat"]}}'),
+                     cmd('/data get entity @e[type=minecraft:marker,tag=rotat,limit=1] Pos'),
+                     cmd('/kill @e[type=minecraft:marker,tag=rotat]'))],
         # /rotate on the remaining kinds turns the slot each save reads Rotation from.
         cmd('/summon minecraft:tnt 18.5 230 12.5 {NoGravity:1b,Fuse:10000,Tags:["rottnt"]}'),
         cmd('/rotate @e[type=minecraft:tnt,tag=rottnt,limit=1] 90 -45'),

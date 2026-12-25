@@ -19,6 +19,22 @@ fn refused(text: &str) -> String {
     Manifest::parse(text).expect_err("should be refused")
 }
 
+/// `[frame] antialiasing = "engine"` is asked for by a pack with `[[post]]`, and nothing else is known.
+#[test]
+fn engine_antialiasing_is_asked_for_under_a_post_chain() {
+    assert!(!Manifest::parse(&sample_text()).unwrap().engine_antialiasing);
+    let text = |who: &str| format!("{SMALLEST}[frame]\nantialiasing = \"{who}\"\n");
+    assert!(
+        Manifest::parse(&text("engine"))
+            .unwrap()
+            .engine_antialiasing
+    );
+    assert!(refused(&text("temporal")).contains("frame.antialiasing \"temporal\""));
+    let sky = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\n\
+               [sky]\nfile = \"s.wgsl\"\n[frame]\nantialiasing = \"engine\"\n";
+    assert!(refused(sky).contains("frame.antialiasing needs [[post]]"));
+}
+
 #[test]
 fn reads_every_key_of_schema_1() {
     let m = Manifest::parse(&sample_text()).unwrap();

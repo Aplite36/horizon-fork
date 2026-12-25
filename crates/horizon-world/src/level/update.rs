@@ -483,6 +483,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let landed = self.state(pos);
         if self.block_of(landed) == new_block {
             self.level.ensure_block_entity(pos, landed);
+            if self.companion == Some(pos) {
+                self.level.ensure_companion_block_entity(pos, landed);
+            }
         }
         Some(old)
     }

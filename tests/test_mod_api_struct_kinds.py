@@ -1,4 +1,7 @@
 """The mod API's public structs are built by mods or only received (arismoko/horizon#2862)."""
+import shutil
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -99,6 +102,58 @@ class StructKindFixtures(unittest.TestCase):
             'impl D { pub fn new() -> Result<D, E> { todo!() } }', 'file')
         self.assertEqual(d, {('file', ('a', 'A'))})
         self.assertEqual(c, {('file', ('a', 'A')), ('file', ('C',)), ('file', ('D',))})
+
+    def test_cli_counts_public_const_constructors(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            tools = root / 'tools'
+            tools.mkdir()
+            source_tools = Path(__file__).resolve().parents[1] / 'tools'
+            for name in ('mod_api_struct_kinds.py', 'check_mod_api_wire.py'):
+                shutil.copyfile(source_tools / name, tools / name)
+            fixture = root / 'crates/horizon-mod-api/src/lib.rs'
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text('''
+pub struct ConstValue { pub x: u8 }
+impl ConstValue { pub const fn new(x: u8) -> Self { Self { x } } }
+pub struct OrdinaryValue { pub x: u8 }
+impl OrdinaryValue { pub fn new(x: u8) -> Self { Self { x } } }
+pub struct GenericValue { pub x: u8 }
+impl GenericValue { pub fn new<F: Fn() -> u8>(f: F) -> Self { Self { x: f() } } }
+pub struct GenericConstValue { pub x: u8 }
+impl GenericConstValue {
+    pub const fn new<F: Fn() -> [u8; { 4 >> 1 }] + Copy>(_: F) -> Self { Self { x: 0 } }
+}
+pub struct PrivateValue { pub x: u8 }
+impl PrivateValue { const fn new(x: u8) -> Self { Self { x } } }
+pub struct RestrictedValue { pub x: u8 }
+impl RestrictedValue { pub(crate) const fn new(x: u8) -> Self { Self { x } } }
+pub struct ReceiverValue { pub x: u8 }
+impl ReceiverValue { pub const fn replacement(&self) -> Self { Self { x: self.x } } }
+pub struct BorrowedReceiver { pub x: u8 }
+impl BorrowedReceiver { pub fn replacement<'a>(&'a self) -> Self { Self { x: self.x } } }
+pub struct MutableBorrowedReceiver { pub x: u8 }
+impl MutableBorrowedReceiver { pub const fn replacement<'a>(&'a mut self) -> Self { Self { x: self.x } } }
+pub struct TypedReceiver { pub x: u8 }
+impl TypedReceiver { pub const fn replacement(#[allow(unused)] self: &Self) -> Self { Self { x: self.x } } }
+pub struct MutableReceiver { pub x: u8 }
+impl MutableReceiver { pub const fn replacement(mut self) -> Self { self.x = 2; self } }
+struct Marker(u8);
+pub struct QualifiedArgument { pub x: u8 }
+impl QualifiedArgument { pub fn new(mark: self::Marker, _: (u8, fn(u8, u8))) -> Self { Self { x: mark.0 } } }
+pub struct QualifiedPattern { pub x: u8 }
+impl QualifiedPattern { pub const fn new(self::Marker(x): Marker, _: Option<self::Marker>) -> Self { Self { x } } }
+pub struct DifferentReturn { pub x: u8 }
+impl DifferentReturn { pub const fn unrelated() -> u8 { 0 } }
+''', encoding='utf-8')
+            result = subprocess.run([sys.executable, tools / 'mod_api_struct_kinds.py'], cwd=root,
+                                    capture_output=True, encoding='utf-8', timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        *listed, summary = result.stdout.splitlines()
+        self.assertEqual({line.rsplit(': ', 1)[-1] for line in listed},
+                         {'PrivateValue', 'RestrictedValue', 'ReceiverValue', 'BorrowedReceiver',
+                          'MutableBorrowedReceiver', 'TypedReceiver', 'MutableReceiver', 'DifferentReturn'})
+        self.assertIn('constructor 6, neither 8', summary)
 
     def test_file_backed_module_prefixes_exclude_only_mirrors(self):
         with TemporaryDirectory() as folder:

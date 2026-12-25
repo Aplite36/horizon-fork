@@ -684,3 +684,37 @@ fn a_skipped_registered_override_respects_the_packs_filter() {
     skipped.restore("predicate", &mut predicates);
     assert!(predicates.is_empty());
 }
+
+#[test]
+fn a_mod_predicate_leading_into_a_cycle_survives_the_override_being_skipped() {
+    use horizon_assets::resource_source::Resource;
+    let pack = |id: &str, files: [(&str, Value); 2]| {
+        let files = files.map(|(name, value)| {
+            (
+                format!("data/p/predicate/{name}.json"),
+                Resource::bytes(value.to_string().into_bytes()),
+            )
+        });
+        DataPack::from_source(id.into(), ResourceSource::indexed(files.into()))
+    };
+    let refers = |id: &str| json!({"type":"inverted","term":id});
+    let world = pack("world", [("b", truth()), ("c", refers("p:b"))]);
+    let upper = pack("mod/p:pack", [("a", refers("p:b")), ("b", refers("p:c"))]);
+    let (_, skipped) = check(
+        &[&world, &upper],
+        Registries::default(),
+        &LoadConditions::default(),
+        &ModData {
+            source: &ResourceSource::indexed(Default::default()),
+            root: std::path::Path::new(""),
+        },
+        &BTreeMap::new(),
+        &mut Default::default(),
+    )
+    .unwrap();
+    assert!(skipped.contains("predicate/p:b"));
+    assert!(!skipped.contains("predicate/p:a"));
+    let mut predicates = BTreeMap::from([("p:b".to_owned(), refers("p:c"))]);
+    skipped.restore("predicate", &mut predicates);
+    assert_eq!(predicates["p:b"], truth());
+}

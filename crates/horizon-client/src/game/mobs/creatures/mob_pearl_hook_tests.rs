@@ -48,7 +48,7 @@ impl Hooks for PearlProbe {
     }
 }
 
-struct PlayerPearlProbe(Arc<AtomicU8>);
+struct PlayerPearlProbe(Arc<AtomicU8>, Option<u32>);
 #[mod_api::__subscriptions]
 impl Hooks for PlayerPearlProbe {
     fn ender_pearl_teleport(
@@ -61,6 +61,14 @@ impl Hooks for PlayerPearlProbe {
             event.owner
         );
         assert_eq!(event.damage, 5.0);
+        if let Some(pearl) = self.1 {
+            assert_eq!(event.pearl, pearl);
+        }
+        if self.0.load(Ordering::SeqCst) == 5 {
+            assert_eq!(event.hit_entity, Some(111));
+            event.damage = 40.0;
+            return Flow::Continue;
+        }
         // What the pearl hit: the block and its face, no entity.
         assert_eq!(event.hit_entity, None);
         assert_eq!(
@@ -69,6 +77,10 @@ impl Hooks for PlayerPearlProbe {
         );
         match self.0.load(Ordering::SeqCst) {
             0 => return Flow::Cancel,
+            3 => {
+                self.0.store(4, Ordering::SeqCst);
+                return Flow::Continue;
+            }
             2 => assert!(event.owner.teleport_to(host, [3.0, 70.0, 3.0], None)),
             _ => {}
         }
@@ -112,7 +124,7 @@ fn player_pearl_keeps_acting_context_cancellation_and_mutable_damage() {
     let mode = Arc::new(AtomicU8::new(0));
     let mods: mod_api::Mods = vec![ModEntry::new(
         "player-pearl-proof",
-        Box::new(PlayerPearlProbe(Arc::clone(&mode))),
+        Box::new(PlayerPearlProbe(Arc::clone(&mode), None)),
     )]
     .into();
     mod_platform::testing::with_mods(mods, || {
@@ -256,5 +268,96 @@ fn mob_pearls_use_the_hook_and_recheck_listener_writes_without_player_side_effec
             }
             assert_eq!(*owners.lock().unwrap(), [40, 41, 42, 43]);
         })
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn the_throwers_region_honors_pearl_cancellation_and_redirect() {
+    let mode = Arc::new(AtomicU8::new(0));
+    let mods: mod_api::Mods = vec![ModEntry::new(
+        "far-pearl",
+        Box::new(PlayerPearlProbe(mode.clone(), Some(70))),
+    )]
+    .into();
+    let at = Vec3::new(6.0, 75.0, 6.0);
+    let prepare = |game: &mut crate::game::Game<'_>| {
+        game.ui.difficulty = 0;
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(12, |g| {
+                g.loaded = true;
+                g.load_timeout = 0;
+            })
+            .unwrap();
+        game.as_guest(12, |g| {
+            g.set_game_mode(horizon_client::command::args::GameMode::Creative);
+            g.set_game_mode(horizon_client::command::args::GameMode::Survival);
+        })
+        .unwrap();
+    };
+    crate::game::native_guest_turn_tests::with_guests(|game| {
+        prepare(game);
+        game.as_guest(12, |g| {
+            g.player.as_mut().unwrap().set_health(5.0, false).unwrap()
+        })
+        .unwrap();
+        game.send_far_pearl(12, at, false);
+        game.run_region_tasks();
+        let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+        assert!(guest.motion.as_ref().unwrap().health.dead_or_dying());
+        assert_eq!(guest.position, [6.0, 75.0, 6.0]);
+    });
+
+    mod_platform::testing::with_mods(mods, || {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            prepare(game);
+            let mut pearl = Projectile::new(ProjectileKind::EnderPearl, at, Some(Who::Player));
+            pearl.id = 70;
+            pearl.previous = at;
+            let block = Hit::Block {
+                pos: [6, 75, 6],
+                at,
+                face: [0, 1, 0],
+            };
+            for (step, want) in [
+                (0, [3.0, 64.0, 5.0]),
+                (1, [12.0, 80.0, -4.0]),
+                (3, [12.0, 80.0, -4.0]),
+            ] {
+                if step == 3 {
+                    game.as_guest(12, |g| g.sleeping = Some([12, 80, -4]))
+                        .unwrap();
+                }
+                mode.store(step, Ordering::SeqCst);
+                game.land_far_pearl(&pearl, block, 12).unwrap();
+                game.run_region_tasks();
+                if step == 3 {
+                    assert_eq!(mode.load(Ordering::SeqCst), 4, "sleeping thrower's hook");
+                }
+                let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+                assert_eq!(guest.position, want);
+                assert_eq!(guest.motion.as_ref().unwrap().health.health(), 20.0);
+            }
+
+            // A crystal vanishes on impact. The hook still sees its ID and
+            // sets lethal damage. The owner dies at the landing spot.
+            game.as_guest(12, |g| g.sleeping = None).unwrap();
+            mode.store(5, Ordering::SeqCst);
+            game.crystals
+                .push(crate::game::dragon::Crystal::new(111, at, false, 0));
+            let hit = Hit::Entity {
+                who: Who::Mob(crate::game::dragon::CRYSTAL_IDS),
+                at,
+            };
+            game.land_far_pearl(&pearl, hit, 12).unwrap();
+            assert!(game.crystals.is_empty());
+            game.run_region_tasks();
+            let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+            assert!(guest.motion.as_ref().unwrap().health.dead_or_dying());
+            assert_eq!(guest.position, [6.0, 75.0, 6.0]);
+        });
     });
 }

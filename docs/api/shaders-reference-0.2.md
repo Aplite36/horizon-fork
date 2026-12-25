@@ -109,6 +109,26 @@ a pixel. Rebuild points from `scene_depth` with `vec4<f32>(ndc.xy - frame.jitter
 stay unjittered. Under a pack the renderer resolves (no `[[post]]`, gamma light) the key changes nothing: the player's
 TAA jitters the world already.
 
+## `[frame] antialiasing`
+
+`antialiasing = "engine"`, only beside `[[post]]` (the check refuses it otherwise): the player's TAA resolves the
+picture the last `[[post]]` pass draws, as it resolves the world of a pack without a chain. With `taa` on, the world
+and the whole chain draw at the `upscaling` ratio's share of the scaled window, jittered by TAA's offset
+(`frame.jitter`), which `view_position` leaves in; the last pass draws at that size too, and TAA, or an upscaler a
+native mod hooked, rebuilds its picture at the scaled window's size before the `[tonemap]` reads it as `previous`. Its
+input is the chain's linear light, blended by a tone-mapped weight. Upscaled, the picture is not sharpened. With
+`taa` off the last pass draws the picture at the window's size, as without the key. So neither that pass nor a
+`[tonemap]` that reads `previous` may assume its size: work in `input.uv` or `input.color`.
+
+A pack with the key must not move the picture in a `[[post]]` pass (lens distortion, a wobble, a screen shake, a zoom):
+TAA and a mod's upscaler find each pixel's last place from the world's depth and motion, which stay where the world
+drew them. Such an effect goes in the `[tonemap]`, which runs after the resolve. Negative and NaN colours reach TAA as
+black.
+
+Without the key the engine anti-aliases nothing under a chain, for a pack that does it itself. That is the default in
+0.2; the next API version's is `"engine"`. The design's `"spatial"` and `"temporal"`
+(docs/design/shader-api-frame.md) are not read yet.
+
 A stage is a function your WGSL defines, with the signature below; Horizon puts the prelude (these structs, the
 resources and helpers) before your files and calls the function from its own pass. Your files declare no
 bindings and no entry points, and no names starting with `horizon_`.
@@ -391,7 +411,7 @@ One pixel of the picture, for `fn post(input: PostInput) -> vec4<f32>`.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `uv` | `vec2<f32>` | Where the pixel is, 0..1 from the top left. |
-| `pixel` | `vec2<f32>` | The pixel's centre, in pixels from the top left of what the pass draws (the world's size; the window's for the last pass). |
+| `pixel` | `vec2<f32>` | The pixel's centre, in pixels from the top left of what the pass draws (the world's size; the window's for the last pass, but the world's under `[frame] antialiasing = "engine"` on a frame TAA resolves). |
 | `color` | `vec4<f32>` | The previous pass's colour here (the world's picture for the first pass). |
 | `depth` | `f32` | The world's depth here, reversed: 0 is the sky. |
 
@@ -1044,6 +1064,7 @@ While a pack's `[[post]]` chain draws the frame, the player's anti-aliasing sett
 and `upscaling` in `horizon-graphics.txt` have no effect, and the frame's projection is not jittered unless the
 pack asks (`[frame] jitter`), because the last post pass draws the picture itself and Horizon's own resolve, which
 does TAA, FXAA and TAA upscaling, is the step it replaces. The world is still rendered at `resolutionScale` before the pack reads it.
+A pack that asks for it with `[frame] antialiasing = "engine"` gets the player's TAA and upscaling back, after its chain.
 
 A pack that wants smooth edges draws them itself, in a post pass: a spatial filter (FXAA, SMAA and the like) works on
 `previous` as it is. A temporal pass cannot do what TAA does here, even though a kept resource and

@@ -6,6 +6,18 @@ use horizon_client::mobs::{Mob, Who};
 use horizon_core::nbt::{JavaString, Tag};
 
 impl Game<'_> {
+    pub(super) fn saved_attacker(&self, attacker: u32, since: i32) -> Option<[i32; 4]> {
+        // An armor stand attacker is a LivingEntity too.
+        if since <= 100
+            && (self.mobs.iter().any(|a| a.id == attacker && a.alive())
+                || self.armor_stands.iter().any(|a| a.id == attacker))
+        {
+            self.persist.uuid_of(attacker)
+        } else {
+            None
+        }
+    }
+
     /// `LivingEntity.addAdditionalSaveData`'s hurt records, a PARTIAL
     /// projection at save time. `last_hurt_by_mob` and
     /// `ticks_since_last_hurt_by_mob` come from `ai.last_hurt_by` while the
@@ -37,15 +49,7 @@ impl Game<'_> {
         } else {
             let since = (m.age as i32).wrapping_sub(m.ai.last_hurt_by_time);
             let reference = match m.ai.last_hurt_by {
-                Some(Who::Mob(attacker))
-                    if since <= 100
-                        && (self.mobs.iter().any(|a| a.id == attacker && a.alive())
-                            // An armor stand attacker is a LivingEntity too
-                            // (recorded as Who::Mob at the damage source).
-                            || self.armor_stands.iter().any(|a| a.id == attacker)) =>
-                {
-                    self.persist.uuid_of(attacker)
-                }
+                Some(Who::Mob(attacker)) => self.saved_attacker(attacker, since),
                 // A player's hit sets both records in vanilla
                 // (`resolveMobResponsibleForDamage` names any living source):
                 // the mob reference is that player's UUID — the exact credit
@@ -164,6 +168,12 @@ impl Game<'_> {
             combat.remember_last_hurt_by_uuid(id, uuid);
         }
     }
+    pub(super) fn angry_guest_uuid(&self, id: u32) -> Option<[i32; 4]> {
+        let host = self.lan.as_ref()?;
+        let guest = host.hub.guest(*host.mob_players.get(&id)?)?;
+        Some(horizon_client::lan::playerdata::uuid_ints(guest.uuid))
+    }
+
     /// `NeutralMob.addPersistentAngerSaveData` names the player a mob is angry
     /// at by that player's UUID. `mob_to_nbt` writes `Who::Player` as the
     /// level's single player; on a server, a mob that answers to a guest
@@ -172,19 +182,13 @@ impl Game<'_> {
         if m.extra.angry_at != Some(Who::Player) || m.extra.angry_at_ref.is_some() {
             return;
         }
-        let Some(uuid) = self.lan.as_ref().and_then(|host| {
-            let conn = host.mob_players.get(&m.id)?;
-            host.hub.guest(*conn).map(|g| g.uuid)
-        }) else {
+        let Some(uuid) = self.angry_guest_uuid(m.id) else {
             return;
         };
         if let Tag::Compound(c) = tag
             && c.contains_key(&JavaString::from("angry_at"))
         {
-            c.insert(
-                "angry_at".into(),
-                Tag::IntArray(horizon_client::lan::playerdata::uuid_ints(uuid).to_vec()),
-            );
+            c.insert("angry_at".into(), Tag::IntArray(uuid.to_vec()));
         }
     }
     /// A dedicated server has no player of its own, so `Who::Player` names a

@@ -7,20 +7,21 @@ use std::collections::{HashMap, HashSet};
 
 type Uuids = FxHashSet<[i32; 4]>;
 
-/// Adds to each of `chunks` that is `unheld` what else its stored record holds, `read` gives, and nobody in any of
-/// `chunks` is. The chunks whose record does not read are dropped from `chunks` and returned.
+/// Merge stored trees into the selected columns. Match held columns against their
+/// own live trees and unloaded columns against the batch. Drop and return unreadable keys.
 ///
 /// `skipped` says that a chunk will not be written although it is in `chunks`: whoever is only there stays in the
 /// record that has them, as does whoever this save doesn't know to be anywhere.
 pub(super) fn merge(
     chunks: &mut Vec<(ChunkKey, Vec<Tag>)>,
-    unheld: &HashSet<ChunkKey>,
+    merge_keys: &HashSet<ChunkKey>,
+    held: &HashSet<ChunkKey>,
     mut read: impl FnMut(ChunkKey) -> Result<Vec<Tag>>,
     skipped: impl Fn(ChunkKey) -> bool,
 ) -> Vec<ChunkKey> {
     let mut stored: HashMap<ChunkKey, Vec<Tag>> = HashMap::new();
     let mut unread = Vec::new();
-    for &(key, _) in chunks.iter().filter(|(key, _)| unheld.contains(key)) {
+    for &(key, _) in chunks.iter().filter(|(key, _)| merge_keys.contains(key)) {
         match read(key) {
             Ok(record) if record.is_empty() => {}
             Ok(record) => {
@@ -41,14 +42,28 @@ pub(super) fn merge(
         return unread;
     }
     let mut written = Uuids::default();
-    for (_, tags) in chunks.iter().filter(|(key, _)| !skipped(*key)) {
-        for tag in tags {
-            collect_tag_uuids(tag, &mut written);
+    if stored.keys().any(|key| !held.contains(key)) {
+        for (key, tags) in chunks.iter() {
+            if skipped(*key) || (held.contains(key) && merge_keys.contains(key)) {
+                continue;
+            }
+            for tag in tags {
+                collect_tag_uuids(tag, &mut written);
+            }
         }
     }
     for (key, tags) in chunks {
         if let Some(record) = stored.remove(key) {
-            let mut merged = without(record, &written);
+            // A write to another region file can fail independently.
+            let mut merged = if held.contains(key) {
+                let mut local = Uuids::default();
+                for tag in tags.iter() {
+                    collect_tag_uuids(tag, &mut local);
+                }
+                without(record, &local)
+            } else {
+                without(record, &written)
+            };
             merged.append(tags);
             *tags = merged;
         }
@@ -194,14 +209,15 @@ mod tests {
     ) -> HashMap<ChunkKey, Vec<Tag>> {
         let mut disk: HashMap<_, _> = stored.iter().cloned().collect();
         let mut chunks = live.to_vec();
-        let unheld = if b_held {
-            HashSet::from([A])
+        let (unheld, held) = if b_held {
+            (HashSet::from([A]), HashSet::from([B]))
         } else {
-            HashSet::from([A, B])
+            (HashSet::from([A, B]), HashSet::new())
         };
         merge(
             &mut chunks,
             &unheld,
+            &held,
             |key| {
                 if broken == Some(key) {
                     return Err("unreadable".into());
@@ -212,6 +228,22 @@ mod tests {
         );
         disk.extend(chunks.into_iter().filter(|(key, _)| broken != Some(*key)));
         disk
+    }
+
+    #[test]
+    fn a_repaired_column_is_merged_separately() {
+        let cow = entity(COW, vec![]);
+        let horse = entity(HORSE, vec![]);
+        let mut chunks = vec![(A, vec![horse.clone()]), (B, vec![cow.clone()])];
+        let failed = merge(
+            &mut chunks,
+            &HashSet::from([A, B]),
+            &HashSet::from([B]),
+            |key| Ok(if key == A { vec![cow.clone()] } else { vec![] }),
+            |_| false,
+        );
+        assert!(failed.is_empty());
+        assert_eq!(chunks[0], (A, vec![cow, horse]));
     }
 
     /// The zombie on the horse in A; one of them is back in A at the stop, the other one in B.

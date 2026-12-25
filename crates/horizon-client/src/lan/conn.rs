@@ -651,7 +651,12 @@ impl PlayerSender {
         };
         Box::new(move || {
             let pending = pending.upgrade().map(|p| p.load(Ordering::Acquire));
-            let window = pending.map(|p| io_pool::MAX_PENDING.saturating_sub(p));
+            let live = outbox.as_ref().and_then(std::sync::Weak::upgrade);
+            let window = live
+                .as_ref()
+                .map(|o| o.pending.payload_counter().load(Ordering::Acquire))
+                .or(pending)
+                .map(|p| io_pool::MAX_PENDING.saturating_sub(p));
             let held = match held.upgrade() {
                 Some(held) => match held.try_lock() {
                     Ok(h) => format!(
@@ -664,8 +669,7 @@ impl PlayerSender {
                 None => "owner dropped".into(),
             };
             let outbox = match &outbox {
-                Some(outbox) => outbox
-                    .upgrade()
+                Some(_) => live
                     .map(|o| o.diagnostics())
                     .unwrap_or_else(|| "outbox owner dropped".into()),
                 None => kind.into(),
@@ -826,14 +830,7 @@ impl PlayerSender {
     fn held(&self) -> std::sync::MutexGuard<'_, Vec<Body>> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    fn reserve(&self, cost: usize) -> bool {
-        self.pending
-            .try_update(Ordering::AcqRel, Ordering::Relaxed, |n| {
-                n.checked_add(cost).filter(|n| *n <= io_pool::MAX_PENDING)
-            })
-            .is_ok()
-    }
-    /// [`Self::reserve`] for a body to send, which a failed reservation closes the connection
+    /// [`io_pool::reserve`] for a body to send, which a failed reservation closes the connection
     /// for. A memory connection (the integrated server's own player, a splitscreen player) is not
     /// bounded, as its outbox isn't (`Outbox::new`'s `capped`): it reads what it is sent as it
     /// comes, and its first view arrives in one burst that can pass MAX_PENDING (a reopened
@@ -844,7 +841,7 @@ impl PlayerSender {
             self.pending.fetch_add(cost, Ordering::AcqRel);
             return true;
         }
-        self.reserve(cost)
+        io_pool::reserve(&self.pending, cost)
     }
     /// A body framed ahead of the connection's session ([`Self::prepare_payload`]: a mod's plugin message) under
     /// the id this player's client knows the packet by. 1.21.4 and older number custom_payload one up from
@@ -6720,6 +6717,74 @@ mod outgoing_budget_tests {
             unreachable!()
         };
         outbox
+    }
+    // A first view may exceed the network limit just as a mod syncs its attachments (#28432).
+    #[test]
+    fn a_memory_first_view_leaves_room_for_prepared_payloads_and_bundles() {
+        let s = sender(Framing::Memory);
+        let id = PayloadId("test:raw".into());
+        s.send(Vec::with_capacity(io_pool::MAX_PENDING));
+        let backlog = s.pending.load(Ordering::Relaxed);
+        assert!(backlog > io_pool::MAX_PENDING);
+
+        s.prepare_payload(vec![1], &id).unwrap().publish().unwrap();
+        s.prepare_bundle(vec![(vec![2], id)])
+            .unwrap()
+            .publish()
+            .unwrap();
+        assert!(outbox(&s).alive());
+        assert_eq!(outbox(&s).queued(), 5); // first view, payload and delimited bundle
+        assert!(s.pending.load(Ordering::Relaxed) > backlog);
+    }
+    #[test]
+    fn dropping_an_unpublished_memory_bundle_restores_payload_capacity() {
+        let s = sender(Framing::Memory);
+        let id = PayloadId("test:raw".into());
+        let prepare = || {
+            let body = Vec::with_capacity(io_pool::MAX_PENDING - 4096);
+            s.prepare_bundle(vec![(body, id.clone())]).unwrap()
+        };
+        let first = prepare();
+        assert!(matches!(
+            s.prepare_payload(vec![0; 8192], &id),
+            Err(PayloadSendError::Backpressure)
+        ));
+        drop(first);
+        // A leaked payload reservation would reject the next bundle even if the total is zero.
+        drop(prepare());
+        assert_eq!(s.queued(), (0, 0));
+    }
+    #[test]
+    fn a_queued_memory_bundle_holds_payload_capacity_until_drained() {
+        let s = sender(Framing::Memory);
+        let id = PayloadId("test:raw".into());
+        let body = Vec::with_capacity(io_pool::MAX_PENDING - 4096);
+        s.prepare_bundle(vec![(body, id.clone())])
+            .unwrap()
+            .publish()
+            .unwrap();
+        assert!(matches!(
+            s.prepare_payload(vec![0; 8192], &id),
+            Err(PayloadSendError::Backpressure)
+        ));
+        drop(outbox(&s).take(true));
+        assert_eq!(s.pending.load(Ordering::Relaxed), 0);
+        s.prepare_payload(vec![0; 8192], &id).unwrap();
+    }
+    #[test]
+    fn network_payloads_and_bundles_share_the_ordinary_packet_limit() {
+        let s = sender(Framing::Network(None));
+        let id = PayloadId("test:raw".into());
+        s.pending.store(io_pool::MAX_PENDING, Ordering::Relaxed);
+        assert!(matches!(
+            s.prepare_payload(vec![1], &id),
+            Err(PayloadSendError::Backpressure)
+        ));
+        assert!(matches!(
+            s.prepare_bundle(vec![(vec![2], id)]),
+            Err(PayloadSendError::Backpressure)
+        ));
+        assert_eq!(s.pending.load(Ordering::Relaxed), io_pool::MAX_PENDING);
     }
     // The integrated server's own player: a reopened world sends its whole first view at once,
     // more than the network budget, and the player must stay (#12849, #18313).

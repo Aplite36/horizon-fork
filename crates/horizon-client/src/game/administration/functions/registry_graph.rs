@@ -862,13 +862,16 @@ impl Graph {
                 &graph,
                 root,
                 &root.path(),
-                &mut BTreeSet::new(),
+                &mut BTreeMap::new(),
                 &mut acyclic,
                 &mut errors,
-                &mut |key, active| {
+                &mut |key, active, start| {
                     // One of the mods' files in the loop has to go: the one that closes it, if
                     // any, and a tag, which vanilla and other mods share, only for want of another.
-                    let files = std::iter::once(key).chain(active);
+                    let members = active
+                        .iter()
+                        .filter_map(|(key, depth)| (*depth >= start).then_some(key));
+                    let files = std::iter::once(key).chain(members);
                     let key = files
                         .filter(|key| {
                             self.mods.contains_key(key)
@@ -900,23 +903,23 @@ fn walk(
     graph: &BTreeMap<Key, Vec<Edge>>,
     key: &Key,
     path: &str,
-    active: &mut BTreeSet<Key>,
+    active: &mut BTreeMap<Key, usize>,
     acyclic: &mut BTreeSet<Key>,
     errors: &mut Vec<String>,
-    closes_loop: &mut impl FnMut(&Key, &BTreeSet<Key>),
+    closes_loop: &mut impl FnMut(&Key, &BTreeMap<Key, usize>, usize),
 ) {
     if acyclic.contains(key) {
         return;
     }
-    active.insert(key.clone());
+    active.insert(key.clone(), active.len());
     let before = errors.len();
     for edge in &graph[key] {
         if !edge.follow {
             continue;
         }
         let here = format!("{path}{}", edge.path);
-        if active.contains(&edge.target) {
-            closes_loop(key, active);
+        if let Some(&start) = active.get(&edge.target) {
+            closes_loop(key, active, start);
             errors.push(format!(
                 "Found loot table element validation problem in {here}: {} of type minecraft:{} is recursively called",
                 edge.target.display_id(), edge.target.registry.directory(),

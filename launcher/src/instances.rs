@@ -454,10 +454,9 @@ impl Instance {
     fn horizon(&self) -> Result<(), String> {
         match &self.java {
             None => Ok(()),
-            Some(java) => Err(format!(
-                "{} plays Minecraft {} (Java Edition), not Horizon: Play starts it, without a \
-                 Horizon version.",
-                self.name, java.minecraft
+            Some(java) => Err(crate::i18n::trf(
+                "Horizon options require a Horizon instance. {name} plays Minecraft {version} (Java Edition).",
+                &[("name", &self.name), ("version", &java.minecraft)],
             )),
         }
     }
@@ -2075,7 +2074,7 @@ pub fn edit(query: &str, change: impl FnOnce(&mut Meta)) -> Result<Instance, Str
 /// [`edit`] for the instance with exactly this id ([`find_id`]).
 pub fn edit_id(id: &str, change: impl FnOnce(&mut Meta)) -> Result<Instance, String> {
     let (game_home, data) = (backend::game_home(), backend::data_dir());
-    edit_checked_in(&game_home, &data, id, position_of_id, |meta| {
+    edit_checked_in(&game_home, &data, id, position_of_id, |_, meta| {
         change(meta);
         Ok(())
     })
@@ -2087,22 +2086,25 @@ fn edit_in(
     query: &str,
     change: impl FnOnce(&mut Meta),
 ) -> Result<Instance, String> {
-    edit_checked_in(game_home, data, query, position_in, |meta| {
+    edit_checked_in(game_home, data, query, position_in, |_, meta| {
         change(meta);
         Ok(())
     })
 }
 
-/// Sets a CLI instance pin, validating the requested install under the same lock as deletion.
+/// Sets a CLI instance pin, checking the instance's edition and the install under the store lock.
 pub fn pin_installed_version(query: &str, pin: Option<&str>) -> Result<Instance, String> {
     edit_checked_in(
         &backend::game_home(),
         &backend::data_dir(),
         query,
         position_in,
-        |meta| {
+        |instance, meta| {
             meta.version = pin
-                .map(|tag| backend::resolve_version(Some(tag)))
+                .map(|tag| {
+                    instance.horizon()?;
+                    backend::resolve_version(Some(tag))
+                })
                 .transpose()?;
             Ok(())
         },
@@ -2163,7 +2165,7 @@ pub fn edit_installation(
         &backend::data_dir(),
         id,
         position_of_id,
-        |meta| {
+        |_, meta| {
             let before = meta.version.clone();
             change(meta);
             if meta.version != before {
@@ -2191,7 +2193,7 @@ fn edit_checked_in(
     data: &Path,
     query: &str,
     position: impl Fn(&[Instance], &str) -> Result<usize, String>,
-    change: impl FnOnce(&mut Meta) -> Result<(), String>,
+    change: impl FnOnce(&Instance, &mut Meta) -> Result<(), String>,
 ) -> Result<Instance, String> {
     let _lock = lock_store(data)?;
     let mut store = Store::load(data)?;
@@ -2203,7 +2205,7 @@ fn edit_checked_in(
     let meta = store.instances.entry(instance.id.clone()).or_default();
     let before = (meta.version.clone(), meta.channel.unwrap_or_default());
     let held = meta.held.on.clone();
-    change(meta)?;
+    change(&instance, meta)?;
     // Choosing what it plays ends a hold on what it played, unless the change sets its own.
     if (&meta.version, meta.channel.unwrap_or_default()) != (&before.0, before.1)
         && meta.held.on == held

@@ -8,6 +8,11 @@ entities with their position relative to the schematic's minimum corner.
 import gzip
 import struct
 
+try:
+    from .modified_utf8 import decode_mutf8
+except ImportError:
+    from modified_utf8 import decode_mutf8
+
 
 def _nbt(data):
     pos = 0
@@ -36,7 +41,14 @@ def _nbt(data):
         if kind == 7:
             return take(struct.unpack('>i', take(4))[0])
         if kind == 8:
-            return take(struct.unpack('>H', take(2))[0]).decode('utf-8', 'replace')
+            raw = take(struct.unpack('>H', take(2))[0])
+            # Java NBT uses modified UTF-8. Older schematic writers (e.g. WorldEdit's
+            # JNBT writer) used ordinary UTF-8, including four-byte code points.
+            # Accept either losslessly; never substitute characters in saved data.
+            try:
+                return decode_mutf8(raw)
+            except ValueError:
+                return raw.decode('utf-8')
         if kind == 9:
             inner, count = struct.unpack('>bi', take(5))
             return [payload(inner) for _ in range(max(count, 0))]

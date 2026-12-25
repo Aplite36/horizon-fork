@@ -2279,7 +2279,7 @@ fn main() {{ generated::dispatch_setting_changed(&mut (), "a", "toggle"); assert
 mod mod_api {{
     #[derive(Clone, Copy, Debug, PartialEq)] pub enum SettingValue {{ Toggle(bool), Choice(usize), Range(f64), Color(u32) }}
     pub struct Spec;
-    impl Spec {{ pub fn store(&self, value: SettingValue) -> Option<String> {{ match value {{ SettingValue::Toggle(v) => Some(v.to_string()), _ => None }} }} pub fn read(&self, raw: Option<&str>) -> SettingValue {{ SettingValue::Toggle(raw == Some("true")) }} }}
+    impl Spec {{ pub fn store(&self, value: SettingValue) -> Option<String> {{ match value {{ SettingValue::Toggle(v) => Some(v.to_string()), _ => None }} }} pub fn read(&self, raw: Option<&str>) -> SettingValue {{ SettingValue::Toggle(raw == Some("true")) }} pub fn read_text(&self, _: Option<&str>) -> Option<String> {{ None }} pub fn read_text_list(&self, _: Option<&str>) -> Option<Vec<String>> {{ None }} pub fn store_texts(&self, _: &[String]) -> Option<String> {{ None }} }}
     pub mod content {{ pub mod crash {{ pub fn current_native_mod() -> Option<&'static str> {{ Some("a") }} }} }}
     pub mod __private {{ pub fn setting(owner: &str, key: &str) -> Option<super::Spec> {{ (owner == "a" && key == "toggle").then_some(super::Spec) }} }}
 }}
@@ -2295,7 +2295,7 @@ pub(super) fn typed(dir: &Path, key: &str) -> Option<mod_api::SettingValue> {{ r
 use std::{{fs, path::PathBuf, cell::RefCell, collections::BTreeMap}};
 struct Context;
 impl Context {{ fn setting(&self, _: &str, _: &str) -> Option<String> {{ Some("loaded".into()) }} }}
-enum NativeSettingValue {{ Toggle(bool), Choice {{ index: usize }}, Range {{ value: f64 }}, Color(u32) }}
+enum NativeSettingValue {{ Toggle(bool), Choice {{ index: usize }}, Range {{ value: f64 }}, Color(u32), Text {{ value: String }}, TextList {{ values: Vec<String> }} }}
 struct Setting {{ key: String, value: NativeSettingValue }}
 struct Page {{ settings: Vec<Setting> }}
 struct Row {{ id: String, native: Option<Page> }}

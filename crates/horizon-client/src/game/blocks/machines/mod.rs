@@ -962,33 +962,44 @@ impl Game<'_> {
         }
         for &(pos, _) in &view.parts {
             self.container_changed(pos);
-            // `ShelfBlockEntity.setChanged()` (the no-argument override posts
-            // `BLOCK_ACTIVATE`): a container writing a shelf's slot is heard.
-            if matches!(
-                self.world.block_entities.get(&pos),
-                Some(BlockEntity::Shelf(_))
-            ) {
-                let state = self.world.block(pos.0, pos.1, pos.2);
-                self.post_block_game_event(
-                    "minecraft:block_activate",
-                    [pos.0, pos.1, pos.2],
-                    None,
-                    Some(state),
-                );
-            }
+            self.post_shelf_activation(pos);
         }
     }
-    /// `BlockEntity.setChanged` at `pos`: comparators re-read the container.
-    pub(super) fn container_changed(&mut self, pos: Pos) {
-        if pos.1 == super::minecarts::CART_KEY_Y {
-            return;
+    /// `ShelfBlockEntity.setChanged` posts BLOCK_ACTIVATE for the no-argument call.
+    pub(super) fn post_shelf_activation(&mut self, pos: Pos) {
+        if matches!(
+            self.world.block_entities.get(&pos),
+            Some(BlockEntity::Shelf(_))
+        ) {
+            let state = self.world.block(pos.0, pos.1, pos.2);
+            self.post_block_game_event(
+                "minecraft:block_activate",
+                [pos.0, pos.1, pos.2],
+                None,
+                Some(state),
+            );
         }
+    }
+    pub(super) fn notify_contents_changed(&mut self, pos: Pos) {
         if mod_api::__private::has_scoped_hook(mod_api::HookId::ContentsChanged)
             && let Some(level) = self.native_level_here()
         {
             let at = BlockPos::new(pos.0, pos.1, pos.2);
             self.native_contents_changed(level, at, self.world.block(pos.0, pos.1, pos.2));
         }
+    }
+    /// Hopper and furnace writes that skip `BlockEntity.setChanged` still
+    /// reach hooks, sleeping hoppers and chunk saves.
+    pub(super) fn container_written_without_signal(&mut self, pos: Pos) {
+        self.notify_contents_changed(pos);
+        self.mark_container_dirty(pos);
+    }
+    /// `BlockEntity.setChanged` at `pos`: comparators re-read the container.
+    pub(super) fn container_changed(&mut self, pos: Pos) {
+        if pos.1 == super::minecarts::CART_KEY_Y {
+            return;
+        }
+        self.notify_contents_changed(pos);
         let entity = self.world.block_entities.get(&pos);
         // A double chest's halves are 27-slot chest block entities. A hopper (5), dropper (9)
         // or another container cannot pair; a missing entity is left to `chest_partner` as
@@ -1007,12 +1018,15 @@ impl Game<'_> {
             self.container_changed_at(other);
         }
     }
-    /// [`Self::container_changed`] at one position: the chunk is modified and the
-    /// container's comparators re-read it.
-    fn container_changed_at(&mut self, pos: Pos) {
+    fn mark_container_dirty(&mut self, pos: Pos) {
         // A hopper asleep below reads this container.
         self.world.block_entities.wake_below(&pos);
         self.world.mark_dirty((pos.0 >> 4, pos.2 >> 4));
+    }
+    /// [`Self::container_changed`] at one position: the chunk is modified and the
+    /// container's comparators re-read it.
+    pub(super) fn container_changed_at(&mut self, pos: Pos) {
+        self.mark_container_dirty(pos);
         self.with_level(|b, level, ticks| {
             b.container_changed(level, ticks, BlockPos::new(pos.0, pos.1, pos.2))
         });

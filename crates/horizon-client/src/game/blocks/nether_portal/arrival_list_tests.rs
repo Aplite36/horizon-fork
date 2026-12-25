@@ -718,3 +718,45 @@ fn an_item_that_lands_before_its_regions_part_of_a_save_is_in_that_save_only() {
         assert_eq!(sticks.sum::<i64>(), 8);
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_failed_region_flush_keeps_arrivals_and_does_not_announce_success() {
+    with_region(|server, mut region, shared| {
+        let home = server.dim;
+        server.enter_level(Dim::Nether).unwrap();
+        let other = server.save.clone();
+        server
+            .world
+            .chunks
+            .insert((4, 5), Arc::new(Chunk::empty(4, 5)));
+        server.world.modified.insert((4, 5));
+        server.enter_level(home).unwrap();
+
+        // Only the resident region writes this column, after the server's own pass.
+        region
+            .world
+            .chunks
+            .insert((40, 40), Arc::new(Chunk::empty(40, 40)));
+        region.world.modified.insert((40, 40));
+        std::fs::create_dir_all(region.save.root.join("region/r.1.1.mca")).unwrap();
+        resident(server, region, shared);
+        let id = cow_leaves(server, 930, home);
+        server.message = None;
+        let result = server.save_game();
+        assert!(server.save.flush().is_err());
+        let reopened = horizon_client::save::SaveDir::new(other.root.clone(), other.shape);
+        assert!(reopened.raw_chunk(4, 5).is_some());
+        assert_eq!(on_their_way(server, &[id]), [true]);
+        assert!(
+            result.is_err(),
+            "a failed region flush was reported as success"
+        );
+        assert!(
+            server
+                .message
+                .as_ref()
+                .is_none_or(|(m, _)| m != "Saved the game")
+        );
+    });
+}

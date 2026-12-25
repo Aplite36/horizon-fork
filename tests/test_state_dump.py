@@ -4,6 +4,8 @@ import contextlib
 import copy
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -122,7 +124,7 @@ class StateDumpDiffTest(unittest.TestCase):
         # split the record there (str.splitlines would)
         found = tick(0)
         found['block_entities'][0]['data'] = {'$c': {'Note': {'$str': 'a\u2028b'}}}
-        folder = Path(tempfile.mkdtemp())
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         path = folder / 'dump.jsonl'
         path.write_text(json.dumps(found, ensure_ascii=False) + '\n', encoding='utf-8')
         loaded = state_dump.load_dump(path)
@@ -149,6 +151,88 @@ class StateDumpDiffTest(unittest.TestCase):
         paths = [state_dump.path_text(p) for _, _, p, _, _ in found]
         self.assertEqual(len(paths), 1)
         self.assertTrue(paths[0].endswith('.motion[0]'), paths)
+
+    def test_missing_uuid_fallback_is_symmetric_in_cli(self):
+        known = tick(0)
+        anonymous = copy.deepcopy(known)
+        anonymous['entities'][0]['uuid'] = None
+        for left, right in ((known, anonymous), (anonymous, known)):
+            with self.subTest(left_uuid=left['entities'][0]['uuid']):
+                result = subprocess.run(
+                    [sys.executable, state_dump.__file__, 'diff', self.write([left]), self.write([right])],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('IDENTICAL', result.stdout)
+
+    def test_missing_uuid_on_left_reports_only_changed_fields(self):
+        anonymous = entity(uuid=None)
+        known = entity()
+        known['motion'][0] = 1.0
+        known['id'] = 42
+        for strict in (False, True):
+            with self.subTest(strict=strict):
+                found = diffs([tick(0, [anonymous])], [tick(0, [known])], strict)
+                label = 'entities[minecraft:pig/00000000-0000-0000-0000-000000000001]'
+                expected = [(label + '.motion[0]', 0.0, 1.0)]
+                if strict:
+                    expected.insert(0, (label + '.id', 7, 42))
+                self.assertEqual([(state_dump.path_text(p), x, y) for _, _, p, x, y in found], expected)
+
+    def test_distinct_known_uuids_never_match_by_pos(self):
+        left = entity()
+        right = entity(uuid='00000000-0000-0000-0000-000000000002')
+        for a, b in ((left, right), (right, left)):
+            with self.subTest(left_uuid=a['uuid']):
+                found = diffs([tick(0, [a])], [tick(0, [b])])
+                self.assertEqual([(x, y) for _, _, _, x, y in found], [(a, None), (None, b)])
+
+    def test_disjoint_known_uuids_do_not_rescan_left_entities(self):
+        class CountedEntity(dict):
+            uuid_reads = 0
+
+            def get(self, key, default=None):
+                if key == 'uuid':
+                    CountedEntity.uuid_reads += 1
+                return super().get(key, default)
+
+        size = 100
+        left = [CountedEntity(entity(uuid=f'left-{i}')) for i in range(size)]
+        right = [entity(uuid=f'right-{i}') for i in range(size)]
+        found = state_dump.diff_tick(tick(0, left), tick(0, right), False)
+        self.assertEqual([(x, y) for _, x, y in found],
+                         [(entity, None) for entity in left] + [(None, entity) for entity in right])
+        # Every left entity should be inspected a bounded number of times, not
+        # once for every incompatible right entity. No wall-clock threshold.
+        self.assertLessEqual(CountedEntity.uuid_reads, 10 * size)
+
+    def test_fallback_prefers_known_to_anonymous_before_two_anonymous(self):
+        known_a = entity()
+        known_b = entity(uuid='00000000-0000-0000-0000-000000000002')
+        known_b['health'] = 5.0
+        anonymous_a = {**known_b, 'uuid': None}
+        anonymous_b = {**known_a, 'uuid': None}
+        for a in ([anonymous_a, known_a], [known_a, anonymous_a]):
+            for b in ([anonymous_b, known_b], [known_b, anonymous_b]):
+                with self.subTest(a=a[0]['uuid'], b=b[0]['uuid']):
+                    self.assertEqual(diffs([tick(0, a)], [tick(0, b)]), [])
+                    self.assertEqual(diffs([tick(0, b)], [tick(0, a)]), [])
+        extra = entity(uuid=None)
+        extra['health'] = 3.0
+        self.assertEqual(diffs([tick(0, [anonymous_a, known_a, extra])],
+                               [tick(0, [anonymous_b, known_b, copy.deepcopy(extra)])]), [])
+
+    def test_exact_uuid_match_is_reserved_with_anonymous_left(self):
+        pig = entity()
+        moved = entity(pos=[1.5, -59.0, 0.5])
+        anonymous = entity(uuid=None)
+        for a, b in (([anonymous, moved], [pig]), ([pig], [anonymous, moved])):
+            with self.subTest(left_count=len(a)):
+                found = diffs([tick(0, a)], [tick(0, b)])
+                paths = [state_dump.path_text(p) for _, _, p, _, _ in found]
+                self.assertEqual(len(paths), 2)
+                self.assertIn('entities[minecraft:pig/00000000-0000-0000-0000-000000000001].pos[0]', paths)
+                self.assertIn('entities[minecraft:pig/?]', paths)
 
     def test_differences_are_ordered_by_tick_across_dimensions(self):
         def row(number, dim, moved=False):
@@ -187,17 +271,16 @@ class StateDumpDiffTest(unittest.TestCase):
         self.assertIn('first difference: dimension=minecraft:the_nether', out.getvalue())
 
     def test_prepare_dir_rejects_a_saved_world(self):
-        folder = Path(tempfile.mkdtemp())
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (folder / 'world').mkdir()
         with self.assertRaises(SystemExit):
             state_dump.prepare_dir(folder)
-        fresh = Path(tempfile.mkdtemp())
+        fresh = Path(self.enterContext(tempfile.TemporaryDirectory()))
         state_dump.prepare_dir(fresh)
         self.assertTrue((fresh / 'server.properties').exists())
 
     def write(self, rows):
-        folder = tempfile.mkdtemp()
-        path = Path(folder) / 'dump.jsonl'
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'dump.jsonl'
         path.write_text(''.join(json.dumps(r) + '\n' for r in rows))
         return path
 

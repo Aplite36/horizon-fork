@@ -109,11 +109,13 @@ def region_locations(data, *, chunk=None):
             yield (i & 31, i >> 5), off, count
 
 
-def region_payloads(path, *, strict_inline=False, chunk=None):
+def region_payloads(path, *, strict_inline=False, chunk=None, require_complete_locations=False):
     """Yield (local chunk coordinates, uncompressed bytes) before decoding NBT.
 
     Exact comparisons require complete, disjoint inline records. The dump tool
     also reads external streams and old files with unreliable sector counts.
+    A census can require both halves of each occupied location (offset and
+    sector count) without disallowing external streams.
     """
     with open(path, 'rb') as stream:
         data = stream.read()
@@ -122,6 +124,8 @@ def region_payloads(path, *, strict_inline=False, chunk=None):
             raise ValueError(f'{path}: truncated region header')
         used = set()
     for pos, off, count in region_locations(data, chunk=chunk):
+        if require_complete_locations and (not off or not count):
+            raise ValueError(f'{path}: chunk {pos} has incomplete location {off}+{count}')
         if not off and not strict_inline:
             continue
         if strict_inline:
@@ -185,12 +189,16 @@ def plain(v, full, typed=False):
     return v
 
 
-def select(v, path):
+def select(v, path, *, typed=False):
     for p in path:
         if isinstance(v, list):
             v = v[int(p)]
         elif isinstance(v, tuple):
-            v = v[1][int(p)]
+            kind, val = v
+            v = val[int(p)]
+            # A selected byte/long array element has the scalar type of its array.
+            if typed and kind in ('B', 'L'):
+                v = (kind.lower(), v)
         else:
             v = v[p]
     return v
@@ -220,7 +228,7 @@ def main(argv):
             return 0
     else:
         value = read_dat(path)
-    print(json.dumps(plain(select(value, rest), full, typed), indent=1))
+    print(json.dumps(plain(select(value, rest, typed=typed), full, typed), indent=1))
     return 0
 
 

@@ -1636,6 +1636,10 @@ pub fn all_bricks(sides: &[Option<ItemStack>; 4]) -> bool {
             .is_some_and(|s| &*s.item == "minecraft:brick" && s.count == 1 && s.extra.is_none())
     })
 }
+/// `ItemStackTemplate.MAP_CODEC` bounds nested counts independently of the
+/// outer creative stack's (possibly modded) maximum.
+pub const TEMPLATE_COUNTS: std::ops::RangeInclusive<i64> = 1..=99;
+
 /// Decodes an `ItemStackTemplate` (an id string, or `{id, count, components}`), as
 /// brewing outputs and `show_item` hover events carry it; `None` when it doesn't decode.
 pub fn template_from(tag: &Tag) -> Option<ItemStack> {
@@ -1652,7 +1656,7 @@ fn decode_template(tag: &Tag, disk: bool) -> Option<ItemStack> {
             // `ItemStackTemplate.CODEC`: `count` is `ExtraCodecs.intRange(1, 99)`, so a
             // template outside it does not decode.
             let count = tag.get("count").and_then(int).unwrap_or(1);
-            if !(1..=99).contains(&count) {
+            if !TEMPLATE_COUNTS.contains(&count) {
                 return None;
             }
             let (damage, extra) = decode_stack_components(&id, tag.get("components"), disk);
@@ -3133,9 +3137,18 @@ fn decode_component_patch(
             .and_then(horizon_core::color::rgb_color_from_tag),
         pot_decorations: seen
             .pot_decorations
-            .map(|p| {
-                let side = |name: &str| p.get(name).and_then(template);
-                Box::new([side("back"), side("left"), side("right"), side("front")])
+            .and_then(|p| {
+                let Tag::Compound(_) = p else { return None };
+                let side = |name: &str| match p.get(name) {
+                    None => Some(None),
+                    Some(value) => template(value).map(Some),
+                };
+                Some(Box::new([
+                    side("back")?,
+                    side("left")?,
+                    side("right")?,
+                    side("front")?,
+                ]))
             })
             .filter(|sides| !all_bricks(sides)),
         bundle_contents: match seen.bundle_contents {

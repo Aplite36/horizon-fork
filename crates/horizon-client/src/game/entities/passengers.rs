@@ -734,10 +734,15 @@ impl Game<'_> {
                 })
                 .unwrap_or(self.armor_stands[i].previous);
             let at = Vec3::new(at.x, at.y, at.z);
+            // `Entity.rideTick` clears the motion before the stand's own tick,
+            // not after it: a server's stand keeps what its travel left.
+            let client = self.remote.is_some();
             let stand = &mut self.armor_stands[i];
             stand.position = at;
             stand.previous = before;
-            stand.velocity = Vec3::ZERO;
+            if client {
+                stand.velocity = Vec3::ZERO;
+            }
         }
     }
 
@@ -867,10 +872,13 @@ impl Game<'_> {
                     })
                     .unwrap_or(self.armor_stands[i].previous);
                 let at = seats[&v];
+                let client = self.remote.is_some();
                 let stand = &mut self.armor_stands[i];
                 stand.position = Vec3::new(at.x, at.y, at.z);
                 stand.previous = before;
-                stand.velocity = Vec3::ZERO;
+                if client {
+                    stand.velocity = Vec3::ZERO;
+                }
                 frontier.push(stand.id);
             }
             if frontier.is_empty() {
@@ -971,9 +979,11 @@ impl Game<'_> {
             return Some(glam::DVec3::new(at.x, at.y, at.z));
         }
         if let Some(c) = self.carts.iter().find(|c| c.id == vehicle) {
-            let at = c
-                .position
-                .add_vector(Vec3::new(0.0, super::minecarts::SEAT, 0.0));
+            let at = c.position.add_vector(Vec3::new(
+                0.0,
+                horizon_gameplay::minecarts::PASSENGER_Y,
+                0.0,
+            ));
             return Some(glam::DVec3::new(at.x, at.y, at.z));
         }
         if let Some(a) = self.armor_stands.iter().find(|a| a.id == vehicle) {

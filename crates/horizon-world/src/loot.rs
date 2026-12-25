@@ -2805,11 +2805,10 @@ impl<R: RandomSource> Context<'_, '_, R> {
                     };
                     let p = &c["predicate"];
                     let tags_ok = p["tags"].as_array().into_iter().flatten().all(|t| {
-                        let id = t["id"].as_str().unwrap_or("");
-                        let has = match id.strip_prefix('#') {
-                            Some(tag) => data.in_tag("damage_type", tag, &damage.kind),
-                            None => id == damage.kind,
-                        };
+                        let has = data
+                            .holder_set("damage_type", &t["id"])
+                            .iter()
+                            .any(|id| loot_id(id) == damage.kind);
                         has == t["expected"].as_bool().unwrap_or(false)
                     });
                     tags_ok
@@ -7305,6 +7304,78 @@ mod damage_context_tests {
         assert_eq!(chance(&data, Some([0.5, 64.0, 0.5])), 0.75);
         assert_eq!(chance(&data, Some([0.5, 0.0, 0.5])), 0.25);
         assert_eq!(chance(&data, None), 0.25);
+    }
+
+    #[test]
+    fn damage_source_properties_match_damage_type_holder_sets() {
+        let root =
+            std::env::temp_dir().join(format!("loot-damage-holder-sets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("items.json"), r#"{"minecraft:apple": {}}"#).unwrap();
+        let tag_dir = root.join("data/minecraft/tags/damage_type");
+        std::fs::create_dir_all(&tag_dir).unwrap();
+        std::fs::write(
+            tag_dir.join("is_projectile.json"),
+            r#"{"values":["minecraft:arrow"]}"#,
+        )
+        .unwrap();
+        let tables = root.join("data/test/loot_table");
+        std::fs::create_dir_all(&tables).unwrap();
+        let cases = [
+            (
+                serde_json::json!(["minecraft:arrow", "minecraft:in_fire"]),
+                true,
+                true,
+            ),
+            (
+                serde_json::json!(["minecraft:arrow", "minecraft:in_fire"]),
+                false,
+                false,
+            ),
+            (
+                serde_json::json!(["minecraft:fall", "minecraft:in_fire"]),
+                false,
+                true,
+            ),
+            (serde_json::json!("arrow"), true, true),
+            (serde_json::json!("minecraft:arrow"), true, true),
+            (serde_json::json!("minecraft:fall"), false, true),
+            (serde_json::json!("#minecraft:is_projectile"), true, true),
+            (serde_json::json!("#is_projectile"), true, true),
+            (serde_json::json!("#minecraft:is_projectile"), false, false),
+        ];
+        for (i, (id, expected, _)) in cases.iter().enumerate() {
+            let table = serde_json::json!({
+                "pools": [{"rolls": 1, "condition": [{
+                    "type": "minecraft:damage_source_properties",
+                    "predicate": {"tags": [{"id": id, "expected": expected}]}
+                }], "entries": [{"type": "minecraft:item", "name": "minecraft:apple"}]}]
+            });
+            std::fs::write(tables.join(format!("damage_{i}.json")), table.to_string()).unwrap();
+        }
+        let defaults = crate::item_defaults::read(&root).unwrap();
+        let data = LootData::load(&root, &PackOverlay::NONE, &defaults).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let params = EntityLootParams {
+            this: LootEntity::new("minecraft:pig"),
+            damage: Some(LootDamage {
+                kind: "minecraft:arrow".into(),
+                source: None,
+                direct: None,
+                is_direct: Some(true),
+            }),
+            ..Default::default()
+        };
+        for (i, (id, expected, want)) in cases.iter().enumerate() {
+            let mut rng = LegacyRandom::new(7);
+            let dropped = data.roll_entity(&format!("test:damage_{i}"), &mut rng, &params);
+            assert_eq!(
+                dropped.len(),
+                usize::from(*want),
+                "{id}, expected {expected}"
+            );
+        }
     }
 
     #[test]

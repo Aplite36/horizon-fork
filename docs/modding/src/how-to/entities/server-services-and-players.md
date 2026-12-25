@@ -177,6 +177,8 @@ can still refuse the player.
 
 `player.set_sneaking(host, sneaking)` (`player_set_sneaking`) sets the shift-key state a server player or a guest crouches by, so the crouching pose and hitbox follow, as Paper's `Player#setSneaking` does. A fake player takes it too, which shows a fake player crouched. It returns `false` for a stale handle, a client, or a player the server does not hold in place.
 
+`player.hold_up(host)` (`player_hold_up`) says that your mod holds the player up on something the server doesn't know as a block or an entity, such as a turning platform or a train. It counts for the rest of the server tick and through the next, so call it every tick the player stands there. Meanwhile the player isn't kicked for flying, the anticheat's `ground` check takes their claim of the ground, and their fall distance stays zero. It moves nobody: on the client, correct your player in the `local_player_moved` hook, which runs after their own move and before it is reported to the server, with `move_local_player_by`, `set_local_player_on_ground` and `reset_local_fall_distance` (`set_local_player_velocity` there changes the next tick's move). `local_is_on_ground` and `local_fall_distance` read what the move left there. The anticheat's `prediction` check still compares the moves with the player's keys.
+
 `entity.set_swimming(host, swimming)` (`entity_set_swimming`) sets the swimming flag of a server player or a guest, the one the next water update reads, as Paper's `Entity#setSwimming` does. It returns `false` for a mob, which keeps its own swim, and for a stale handle.
 
 `entity.refresh_dimensions(host)` (`entity_refresh_dimensions`) recalculates a mob's or a server player's size the way vanilla's `Entity.refreshDimensions` does, asking `entity_size` again even though the pose and vanilla size did not change: for a form change that resizes the entity while the cached answer would still hold. The new answer's width, height and eye height take effect at once. A mob whose box grew is moved to the nearest free spot where it fits, as `fudgePositionAfterSizeChange` does for a small mob past its first tick; a player is never fudged, so it keeps its feet. It resizes the server's copy, including a guest's, where collision and movement read it. A client is not sent an arbitrary answer: as with `entity_size`, each side computes its own, so a guest's own client takes the answer on its next pose or `minecraft:scale` change. It returns `false` for another kind, a stale handle, or on a client.
@@ -286,12 +288,6 @@ number of `target`'s score in the objective shown in `slot` (`DisplaySlot::List`
 `player.show_block_entity(host, pos, state, nbt)` is `show_block` with a block entity's data for the
 client to draw (a sign's text, a banner, a skull), refusing `NoBlockEntity` for a state without one.
 
-To show an entity to one player only, spawn it with `player.spawn_viewer_entity(host, kind, pos)`.
-Its `AddEntity` goes to that client alone; the level does not hold it, and the other players do not
-see it. Move it with `player.move_viewer_entity(host, id, pos)` and remove it with
-`player.remove_viewer_entity(host, id)`. It has the type's default metadata only, and it is gone
-when the viewer leaves, so a mod that wants it kept re-spawns it on the next join.
-
 To show one player something nobody else sees, `viewer.spawn_client_entity(host, spec)` spawns
 an entity on that client alone (a text display for a name tag, say) and returns its id;
 `viewer.move_client_entity(host, id, position, yaw, pitch)` moves it and `viewer.remove_client_entity(host, id)`
@@ -303,7 +299,7 @@ respawns or leaves. Refusals are `ClientEntityRefusal`: `Client`, `Stale`, `NoCo
 `UnknownKind`, `InvalidData`, `UnknownEntity` and `TooMany`.
 
 `player.send_entity_data` changes one viewer's view of a real entity once; the game's next data
-change for that entity replaces it. `host.player_watch_entity_data(viewer, entity, Some(data))`
+change for that entity replaces it. `viewer.watch_entity_data(host, entity, Some(data))`
 keeps the view: it is put over every data packet the game sends that viewer for the entity (and
 over its pairing), so a glow bit only teammates see survives the entity's own flag changes (a
 sneak). The whole flags byte is replaced, so the mod sends the bits it wants kept. `None` lets go

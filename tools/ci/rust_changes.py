@@ -52,8 +52,20 @@ def with_embedders(paths):
     return [embedder for path in paths for embedder in (path, *EMBEDDED.get(path, ()))]
 
 
+WGPU_HAL = "third_party/wgpu-hal/"
+
+
 def needs_rust(paths):
-    return needs_rust_alone(with_embedders(paths))
+    # The vendored library tests live in verify-test, even for a README-only change there.
+    return needs_rust_alone(with_embedders(paths)) or any(path.startswith(WGPU_HAL) for path in paths)
+
+
+def needs_wgpu_hal(changes):
+    # Dropping the patch deletes the manifest too. Other deletions still need the crate's tests.
+    if ("D", WGPU_HAL + "Cargo.toml") in changes:
+        return False
+    # A missing diff has status "?" and a synthetic Cargo.lock path.
+    return any(status == "?" or path.startswith(WGPU_HAL) for status, path in changes)
 
 
 def needs_rust_alone(paths):
@@ -295,6 +307,7 @@ if __name__ == "__main__":
         if not args.launcher:
             mod_api = needs_mod_api(paths, lambda files: mentions_replaceable(args.base, args.head, files),
                                     declared_internals(args.base, args.head))
+            print(f"wgpu_hal={str(needs_wgpu_hal(changes)).lower()}")
             print(f"mod_api={str(mod_api).lower()}")
             print(f"extension_pair={str(needs_extension_pair(paths)).lower()}")
             print(f"windows_wasm_cache={str(needs_windows_wasm_cache(paths)).lower()}")

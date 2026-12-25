@@ -1104,10 +1104,17 @@ fn reduce(method: Reduction, seed: i64, salt: i32, x: i32, z: i32, probability: 
     }
 }
 
+/// Boxed, so that a start's list of pieces stays small: a cached start keeps it for long, and a
+/// list of hundreds of whole pieces would hold a large page of the allocator with it.
 #[derive(Debug)]
 pub enum Piece {
-    Pool(PoolPiece),
+    Pool(Box<PoolPiece>),
     Legacy(Box<dyn LegacyPiece>),
+}
+impl From<PoolPiece> for Piece {
+    fn from(piece: PoolPiece) -> Self {
+        Self::Pool(Box::new(piece))
+    }
 }
 impl Piece {
     pub fn bounding_box(&self) -> BoundingBox {
@@ -1646,7 +1653,7 @@ fn generate(
             }
             (
                 position,
-                pieces.into_iter().map(Piece::Pool).collect::<Vec<_>>(),
+                pieces.into_iter().map(Piece::from).collect::<Vec<_>>(),
             )
         }
         StructureKind::BuriedTreasure => {
@@ -1890,7 +1897,7 @@ fn generate(
                 &mut random,
                 chunk,
             )?;
-            (position, pieces.into_iter().map(Piece::Pool).collect())
+            (position, pieces.into_iter().map(Piece::from).collect())
         }
         StructureKind::Mod(mod_type) => {
             // The type's own start and pieces; the biome check below and the
@@ -2285,7 +2292,7 @@ mod tests {
         let mut registry = registry(&[("t:a", json!({"type": "minecraft:ocean_monument"}))], &[]);
         registry.structures[0].terrain = TerrainAdjustment::BeardThin;
         let start_at = |registry: &StructureRegistry, x: i32, z: i32| {
-            let piece = Piece::Pool(PoolPiece {
+            let piece = Piece::from(PoolPiece {
                 element: Arc::new(PoolElement::Feature {
                     feature: "t:f".into(),
                     projection: Projection::Rigid,

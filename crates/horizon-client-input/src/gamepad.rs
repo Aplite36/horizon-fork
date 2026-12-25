@@ -37,9 +37,16 @@ pub enum Button {
     DPadDown,
     DPadLeft,
     DPadRight,
+    L4,
+    L5,
+    R4,
+    R5,
+    C,
+    GL,
+    GR,
 }
 impl Button {
-    pub const ALL: [Button; 16] = [
+    pub const ALL: [Button; 23] = [
         Button::South,
         Button::East,
         Button::West,
@@ -56,6 +63,13 @@ impl Button {
         Button::DPadDown,
         Button::DPadLeft,
         Button::DPadRight,
+        Button::L4,
+        Button::L5,
+        Button::R4,
+        Button::R5,
+        Button::C,
+        Button::GL,
+        Button::GR,
     ];
     /// The name in `horizon-controller.txt` and `horizon-ctl pad`.
     pub fn name(self) -> &'static str {
@@ -76,6 +90,13 @@ impl Button {
             Button::DPadDown => "down",
             Button::DPadLeft => "left",
             Button::DPadRight => "right",
+            Button::L4 => "l4",
+            Button::L5 => "l5",
+            Button::R4 => "r4",
+            Button::R5 => "r5",
+            Button::C => "c",
+            Button::GL => "gl",
+            Button::GR => "gr",
         }
     }
     pub fn parse(name: &str) -> Option<Self> {

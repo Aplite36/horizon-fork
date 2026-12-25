@@ -1216,6 +1216,7 @@
   "horizon.recipe_transfer.no_room": "Inventory full",
   "horizon.recipe_transfer.unavailable": "Recipe does not fit this menu",
   "horizon.recipe_transfer.unsupported": "Server requires a known recipe",
+  "horizon.debug.memory.resident": "Resident memory (RSS)",
   "horizon.debug.pass_detail.title": "Horizon pass detail (%s)",
   "horizon.debug.pass_detail.inside_passes": "timestamps inside passes",
   "horizon.debug.pass_detail.separate_passes": "separate passes, adds GPU time",

@@ -256,6 +256,18 @@ fn modrinth_search_asks_for_what_runs() {
 }
 
 #[test]
+fn a_hash_names_one_project() {
+    let named = |text| SourceId::Modrinth.named(text);
+    assert_eq!(named("#pvc-plus"), Some("pvc-plus"));
+    assert_eq!(named("  # oKsOeGEg "), Some("oKsOeGEg"));
+    for text in ["", "#", " #  ", "pvc-plus", "pvc #plus"] {
+        assert_eq!(named(text), None, "{text:?}");
+    }
+    // The registry has no unlisted projects: `#` is text like any other there.
+    assert_eq!(SourceId::Horizon.named("#pvc-plus"), None);
+}
+
+#[test]
 fn java_mods_are_checked_for_1_21_and_later() {
     assert_eq!(
         support(Kind::Mod, &v(&["1.20.1"]), &v(&["forge"])),

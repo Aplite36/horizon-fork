@@ -48,11 +48,12 @@ impl Locate for Vec<ExperienceOrb> {
 struct OrbGrid;
 impl OrbGrid {
     fn ensure(&mut self, _: u64, _: &[ExperienceOrb]) {}
-    fn collect_near_ordered(&self, area: Aabb, orbs: &[ExperienceOrb], out: &mut Vec<(usize, u32)>) {
+    fn collect_near_ordered(&self, area: Aabb, orbs: &[ExperienceOrb],
+                            keep: impl Fn(&ExperienceOrb) -> bool, out: &mut Vec<(usize, u32)>) {
         out.extend(
             orbs.iter()
                 .enumerate()
-                .filter(|(_, o)| o.bounds().intersects(area))
+                .filter(|(_, o)| o.bounds().intersects(area) && keep(o))
                 .map(|(i, o)| (i, o.join)),
         );
     }

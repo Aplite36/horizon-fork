@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 PATCH = Path(__file__).parents[1] / "ops/smp-on-main/kit/RC2-stronghold-count.patch"
-BORDER_RADIUS = 29_999_984
 DISTANCE_CHUNKS = 32
 EXPECTED_COUNT = 4095
 LAST_RING = 27

@@ -2556,10 +2556,15 @@ impl Accounts {
         self.save_to(&Self::path())
     }
     pub(crate) fn load_from(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        Self::read_from(path).unwrap_or_default()
+    }
+    /// The list in `path` (none yet is an empty one), or why it can't be read.
+    fn read_from(path: &Path) -> Result<Self, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
     }
     pub(crate) fn save_to(&self, path: &Path) -> Result<(), String> {
         if let Some(dir) = path.parent() {
@@ -2697,9 +2702,27 @@ impl Accounts {
         }
     }
 
-    /// Sign out: the secrets leave the keychain, the account the list.
-    pub fn remove(&mut self, store: &dyn SecretStore, uuid: &str) -> Result<(), String> {
+    /// Sign out: the secrets leave the keychain, the account `accounts.json` as it is once the
+    /// accounts' lock is ours, so a sign-in or sign-out made during the wait stays. Returns the
+    /// list as saved. Waits for the lock: call off the UI thread.
+    pub fn sign_out(store: &dyn SecretStore, uuid: &str) -> Result<Self, String> {
+        Self::sign_out_from(store, uuid, &Self::path())
+    }
+    pub(crate) fn sign_out_from(
+        store: &dyn SecretStore,
+        uuid: &str,
+        path: &Path,
+    ) -> Result<Self, String> {
         let _operation = session::lock(store)?;
+        // Not `load_from`: a list that can't be read would be saved back as an empty one.
+        let mut accounts = Self::read_from(path)?;
+        accounts.remove(store, uuid)?;
+        accounts.save_to(path)?;
+        Ok(accounts)
+    }
+
+    /// [`Self::sign_out`]'s change to the list; the caller holds the accounts' lock.
+    fn remove(&mut self, store: &dyn SecretStore, uuid: &str) -> Result<(), String> {
         store.delete(uuid)?;
         self.accounts.retain(|a| a.uuid != uuid);
         if self.selected.as_deref() == Some(uuid) {

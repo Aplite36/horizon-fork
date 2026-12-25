@@ -107,11 +107,19 @@ impl PrimedTnt {
     }
     /// PowderSnowBlock.getCollisionShape: a top that holds it once it has
     /// fallen more than 2.5 blocks, read with [`Self::collision_context`].
-    pub fn powder_snow_subject(&self) -> horizon_client::collisions::PowderSnowSubject<'static> {
+    pub fn powder_snow_subject<'a>(
+        &self,
+        context: &'a horizon_world::native_load_context::LoopContext,
+    ) -> horizon_client::collisions::PowderSnowSubject<'a> {
         horizon_client::collisions::PowderSnowSubject {
             fall_distance: self.fall_distance,
             ..Default::default()
         }
+        .with_walkable(
+            context,
+            self.id,
+            horizon_client::motion::powder_snow_walkable,
+        )
     }
     pub fn collision_context(&self) -> horizon_world::collision_context::CollisionContext<'static> {
         horizon_world::collision_context::CollisionContext::for_entity(
@@ -289,7 +297,7 @@ impl PrimedTnt {
         let scene = SceneCollisions {
             world,
             binding: collision,
-            subject: Some(self.powder_snow_subject()),
+            subject: Some(self.powder_snow_subject(context)),
         };
         // Entity.collide: the world border's walls and the entities that
         // `canBeCollidedWith` it (a boat, a shulker) stop it too.

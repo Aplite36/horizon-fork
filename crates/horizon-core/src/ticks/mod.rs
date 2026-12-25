@@ -441,6 +441,8 @@ pub struct LevelTicks {
     already_run: Vec<ScheduledTick>,
     to_run_set: FxHashSet<(TickTypeId, BlockPos)>,
     collecting: bool,
+    /// The most ticks one pass collected since the last [`Self::trim`].
+    pass_peak: usize,
 }
 impl LevelTicks {
     pub fn add_chunk(&mut self, pos: ChunkPos, ticks: ChunkTicks) -> Result<(), TickError> {
@@ -466,6 +468,20 @@ impl LevelTicks {
     pub fn shrink_to_fit(&mut self) {
         self.chunks.shrink_to_fit();
         self.dirty_chunks.shrink_to_fit();
+    }
+    /// Gives back room far above what the chunks here and the passes since the last call needed:
+    /// the pass buffers are empty between passes, so their lengths now say nothing.
+    pub fn trim(&mut self) {
+        crate::room::map(&mut self.chunks);
+        let need = self.dirty_chunks.len();
+        crate::room::set(&mut self.dirty_chunks, need);
+        let need =
+            std::mem::take(&mut self.pass_peak).max(self.to_run.len() + self.already_run.len());
+        crate::room::vec(&mut self.polled_chunks, need);
+        crate::room::vec(&mut self.polled_arena, need);
+        crate::room::deque(&mut self.to_run, need);
+        crate::room::vec(&mut self.already_run, need);
+        crate::room::set(&mut self.to_run_set, need);
     }
     /// LevelTicks.removeContainer: ticks of the chunk already collected for this pass still run.
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> Option<ChunkTicks> {
@@ -651,6 +667,7 @@ impl LevelTicks {
         }
         containers.values.clear();
         self.containers_to_tick = containers;
+        self.pass_peak = self.pass_peak.max(self.to_run.len());
         // Collection is done and nothing has observed the deferred removals;
         // settle each polled chunk now, before dispatch can schedule again.
         let mut polled = std::mem::take(&mut self.polled_chunks);
@@ -932,6 +949,21 @@ mod tests {
         let chunk = &level.chunks[&key];
         assert_eq!(chunk.positions().len(), 1);
         assert!(chunk.positions().capacity() < 64);
+    }
+    #[test]
+    fn pass_buffers_keep_their_room_while_batches_stay_large() {
+        let mut level = level();
+        for order in 0..40_000_u32 {
+            level.schedule(tick(order, 0, 0, 0, i64::from(order)));
+        }
+        level.tick(0, 40_000, |_| true, |_, _| {}).unwrap();
+        level.trim();
+        assert!(
+            level.already_run.capacity() >= 40_000,
+            "a pass just used it"
+        );
+        level.trim();
+        assert_eq!(level.already_run.capacity(), 0, "idle since the last trim");
     }
     #[test]
     fn due_chunks_compete_by_priority_not_trigger_time() {

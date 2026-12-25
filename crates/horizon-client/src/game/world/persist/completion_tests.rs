@@ -1057,3 +1057,63 @@ fn a_discarded_spawned_tree_reports_discarded_leave_reason() {
         });
     });
 }
+
+/// ServerPlayer.saveParentVehicle and loadAndSpawnParentVehicle round-trip
+/// AbstractBoat's leash, with a block position for a knot or a holder UUID.
+#[test]
+#[ignore = "daily"]
+fn ridden_boat_leash_survives_player_save_and_return() {
+    use horizon_client::mobs::leash::Holder;
+
+    with_game(|g| {
+        g.level.player_uuid = Some([161, 26, 3, 1]);
+        assert!(g.run_command("setblock 3 200 3 oak_fence"));
+        assert!(g.run_command("summon pig 4 200 4 {UUID:[I;161,26,3,2],NoAI:1b}"));
+        assert!(g.run_command("summon oak_boat 5 200 4 {UUID:[I;161,26,3,3]}"));
+        let pig = g.mob_by_uuid([161, 26, 3, 2]).unwrap();
+        let boat = g.boat_by_uuid([161, 26, 3, 3]).unwrap();
+        let uuid = |n| Tag::compound([("UUID", Tag::IntArray(vec![161, 26, 3, n]))]);
+        for (holder, expected) in [
+            (Holder::Knot([3, 200, 3]), Tag::IntArray(vec![3, 200, 3])),
+            (Holder::Player, uuid(1)),
+            (Holder::Mob(pig), uuid(2)),
+            (Holder::Boat(boat), uuid(3)),
+        ] {
+            assert!(g.run_command("summon oak_boat 4 200 3"));
+            let index = g.boats.len() - 1;
+            let root = g.boats[index].id;
+            g.boats.update(index, |b| b.leash = Some(holder));
+            let (vehicle, _, attach) = g.parent_vehicle_tag(Some(root), &[]).unwrap();
+            assert_eq!(vehicle.get("Entity").unwrap().get("leash"), Some(&expected));
+            let player = Tag::compound([("RootVehicle", vehicle)]);
+            g.remove_vehicle_tree(root);
+            let SavedVehicle::Restored(id) = g.restore_saved_vehicle(attach, Some(&player)) else {
+                panic!("could not restore boat with {holder:?}");
+            };
+            let mut restored = g.boat_object(id).unwrap().clone();
+            g.tick_boat_leash(&mut restored);
+            assert_eq!(restored.leash, Some(holder));
+            assert_eq!(restored.leash_pending, None);
+        }
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn off_level_boat_keeps_pending_leash_in_saves_and_transfers() {
+    use horizon_client::mobs::leash::Pending;
+
+    with_game(|g| {
+        g.next_entity += 1;
+        let id = g.next_entity;
+        let mut boat =
+            crate::game::boats::Boat::new(id, "oak".into(), Vec3::new(4.0, 200.0, 3.0), 0.0);
+        boat.leash_pending = Some(Pending::Uuid([161, 26, 3, 4]));
+        g.persist.off_level.insert(id, OffLevel::Boat(boat));
+        let expected = Tag::compound([("UUID", Tag::IntArray(vec![161, 26, 3, 4]))]);
+        let saved = g.vehicle_tree_nbt(id).unwrap();
+        let (transferred, _) = g.take_vehicle_tree_transfer(id).unwrap();
+        assert_eq!(transferred.get("leash"), Some(&expected));
+        assert_eq!(saved.get("leash"), Some(&expected));
+    });
+}

@@ -645,19 +645,26 @@ impl Game<'_> {
         // the driver is put back whatever the distance - the flag comes from
         // the gate, not from the numbers.
         let overridden = gate.overridden();
-        let resolved = horizon_client::move_gate::scene_resolve(
-            &mut gate, &mut scene, bounds, wanted, step, on_ground,
-        )
-        .unwrap_or(wanted);
+        let moved_box = bounds.move_by(target.subtract(old));
+        let (resolved, free_before, free_after) =
+            horizon_world::dynamic_support::with_icicle_as_dripstone(
+                g.sees_icicles_as_dripstone(),
+                || {
+                    let resolved = horizon_client::move_gate::scene_resolve(
+                        &mut gate, &mut scene, bounds, wanted, step, on_ground,
+                    )
+                    .unwrap_or(wanted);
+                    let free_before = scene.unobstructed(bounds).unwrap_or(true);
+                    // isEntityCollidingWithAnythingNew: a box that was free is not there.
+                    let free_after = scene
+                        .unobstructed(moved_box.deflate(Vec3::new(1.0E-5, 1.0E-5, 1.0E-5)))
+                        .unwrap_or(true);
+                    (resolved, free_before, free_after)
+                },
+            );
         let reached = old.add_vector(resolved);
         let wrongly =
             overridden || (target.x - reached.x).powi(2) + (target.z - reached.z).powi(2) > 0.0625;
-        let free_before = scene.unobstructed(bounds).unwrap_or(true);
-        // isEntityCollidingWithAnythingNew: a box that was free is not there.
-        let moved_box = bounds.move_by(target.subtract(old));
-        let free_after = scene
-            .unobstructed(moved_box.deflate(Vec3::new(1.0E-5, 1.0E-5, 1.0E-5)))
-            .unwrap_or(true);
         // Entity.move's applyMovementEmissionAndPlaySound runs on the server,
         // before the checks: a living mount's hoof steps, gallops and swim
         // strokes go from here to every player in range, its rider too, and

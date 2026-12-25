@@ -1191,3 +1191,128 @@ fn entity_chunks_keep_stack_ids_while_the_network_tick_has_the_hub_out() {
         );
     });
 }
+
+fn unload_snapshot(
+    save: &horizon_client::save::SaveDir,
+    chunk: Arc<Chunk>,
+    trees: Vec<Tag>,
+) -> bool {
+    let key = (chunk.x, chunk.z);
+    let mut keys = HashSet::from([key]);
+    let mut chunks = vec![(key, trees)];
+    let place = horizon_core::provenance::Place::EntityChunk {
+        dim: 0,
+        cx: key.0,
+        cz: key.1,
+    };
+    let mut census = Some(vec![(place, Vec::new())]);
+    Game::select_unload(&[chunk], &mut keys, &mut chunks, &mut census);
+    save.save_entities_for_census(chunks, &keys, None).unwrap();
+    !census.unwrap().is_empty()
+}
+
+#[test]
+fn an_unreadable_column_stays_protected_across_a_region_handover() {
+    use horizon_client::save::{LevelShape, SaveDir};
+    let dir = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+    let folder = save.root.join("entities");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("r.0.0.mca");
+    std::fs::create_dir(&path).unwrap();
+    let mut chunk = Chunk::empty(0, 0);
+    save.read_chunk_entities(&mut chunk);
+    let mut map = horizon_client::chunk_map::ChunkMap::default();
+    map.insert((0, 0), Arc::new(chunk));
+    let part = map.lend(1, |_| Some(0), None).pop().unwrap();
+    map.take_back(part);
+    std::fs::remove_dir(&path).unwrap();
+    let stored = Tag::compound([("id", Tag::String("minecraft:pig".into()))]);
+    save.save_entities(vec![((0, 0), vec![stored.clone()])])
+        .unwrap();
+    assert_eq!(
+        save.try_load_entities(0, 0).unwrap(),
+        std::slice::from_ref(&stored)
+    );
+    assert!(!unload_snapshot(
+        &save,
+        map.remove(&(0, 0)).unwrap(),
+        vec![]
+    ));
+    assert_eq!(
+        SaveDir::new(dir.path().into(), LevelShape::OVERWORLD).load_entities(0, 0),
+        [stored]
+    );
+}
+
+#[test]
+fn discarded_reads_do_not_replay_an_earlier_unload_or_append_uuid_less_tags() {
+    use horizon_client::save::{LevelShape, SaveDir};
+    let dir = tempfile::tempdir().unwrap();
+    let open = || SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+    let save = open();
+    let folder = save.root.join("entities");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("r.0.0.mca");
+    let raw = Tag::compound([("id", Tag::String("minecraft:pig".into()))]);
+    let spawned = Tag::compound([
+        ("id", Tag::String("minecraft:cow".into())),
+        ("UUID", Tag::IntArray(vec![1, 2, 3, 4])),
+    ]);
+    save.save_entities(vec![((0, 0), vec![raw.clone()])])
+        .unwrap();
+    for trees in [vec![raw.clone(), spawned], vec![raw], vec![]] {
+        let mut held = Chunk::empty(0, 0);
+        save.read_chunk_entities(&mut held);
+        discard_failed_read(&save, &path);
+        assert!(unload_snapshot(&save, Arc::new(held), trees.clone()));
+        save.write_refused(true).unwrap();
+        save.flush_durable().unwrap();
+        assert_eq!(open().try_load_entities(0, 0).unwrap(), trees);
+    }
+}
+
+/// Make the codec unknown just for a speculative read on the same SaveDir.
+fn discard_failed_read(save: &horizon_client::save::SaveDir, path: &std::path::Path) {
+    use std::io::{Seek, SeekFrom, Write};
+    let bytes = std::fs::read(path).unwrap();
+    let sector = u32::from_be_bytes(bytes[..4].try_into().unwrap()) >> 8;
+    let codec = sector as usize * 4096 + 4;
+    let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    let mut set = |byte| {
+        file.seek(SeekFrom::Start(codec as u64)).unwrap();
+        file.write_all(&[byte]).unwrap();
+    };
+    set(127);
+    let mut discarded = Chunk::empty(0, 0);
+    save.read_chunk_entities(&mut discarded);
+    set(bytes[codec]);
+    assert!(discarded.entity_read == horizon_client::chunk::EntityRead::Unreadable);
+}
+
+#[test]
+fn a_discarded_failure_after_a_limbo_merge_does_not_skip_the_save() {
+    use horizon_client::save::{LevelShape, SaveDir};
+    let dir = tempfile::tempdir().unwrap();
+    let open = || SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+    let save = open();
+    let raw = Tag::compound([("id", Tag::String("minecraft:pig".into()))]);
+    let cow = Tag::compound([
+        ("id", Tag::String("minecraft:cow".into())),
+        ("UUID", Tag::IntArray(vec![1, 2, 3, 4])),
+    ]);
+    save.save_entities(vec![((0, 0), vec![raw.clone()])])
+        .unwrap();
+    let mut batch = vec![((0, 0), vec![cow.clone()])];
+    let failed = stored_tree::merge(
+        &mut batch,
+        &HashSet::from([(0, 0)]),
+        &HashSet::new(),
+        |(x, z)| save.try_load_entities(x, z),
+        |_| false,
+    );
+    assert!(failed.is_empty());
+    discard_failed_read(&save, &save.root.join("entities/r.0.0.mca"));
+    save.save_entities_fenced(batch, true, None).unwrap();
+    assert_eq!(open().try_load_entities(0, 0).unwrap(), [raw, cow]);
+}

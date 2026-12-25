@@ -12,6 +12,7 @@ use serde_json::Value as Json;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, OnceLock, RwLock};
 
+mod biome_maps;
 mod noise;
 
 pub struct Environment {
@@ -19,8 +20,8 @@ pub struct Environment {
     /// What the packs' expressions read; the frame sets it before sampling.
     frame: Arc<RwLock<Frame>>,
     /// Biome attribute maps by biome id, where resource packs changed them; the biome layer
-    /// reads these instead of the biome's own.
-    biomes: HashMap<String, AttributeMap>,
+    /// reads these instead of the biome's own. Environments with equal maps share them.
+    biomes: Arc<HashMap<String, AttributeMap>>,
     /// Packs' biome `post_process` maps by biome id: a biome layer after the weather.
     post: HashMap<String, AttributeMap>,
     /// The data source and selected packs used to rebuild a level's environment.
@@ -1118,7 +1119,7 @@ impl Environment {
             dimension: dimension.to_owned(),
             packs: packs.clone(),
             frame,
-            biomes,
+            biomes: biome_maps::share(biomes),
             post,
         })
     }

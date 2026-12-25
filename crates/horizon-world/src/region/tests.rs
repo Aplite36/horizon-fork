@@ -1613,3 +1613,27 @@ fn replacing_a_chunk_leaves_a_sector_another_chunk_shares() {
     // The sector only the damaged chunk had is used again.
     assert_eq!(region.offsets[2] >> 8, 2);
 }
+
+#[cfg(unix)]
+#[test]
+fn an_external_metadata_error_is_not_a_missing_record() {
+    let dir = scratch_folder();
+    let path = dir.join("r.0.0.mca");
+    let (chunk, mcc) = (ChunkPos::new(3, 4), dir.join("c.3.4.mcc"));
+    let mut region = RegionFile::open_writable(&path, true).unwrap();
+    region
+        .write(
+            chunk,
+            &ChunkRecord {
+                compression: Compression::None,
+                compressed: vec![7; 256 * SECTOR],
+                timestamp: 7,
+            },
+        )
+        .unwrap();
+    region.sync().unwrap();
+    fs::remove_file(&mcc).unwrap();
+    assert!(region.read(chunk).unwrap().is_none());
+    std::os::unix::fs::symlink(&mcc, &mcc).unwrap();
+    assert!(region.read(chunk).is_err());
+}

@@ -737,6 +737,24 @@ impl Game<'_> {
                 .is_some_and(|player| player.ground.on_ground)
     }
 
+    /// For a client mod: `Entity.fallDistance` of the local player. None outside a logged-in
+    /// client world.
+    pub(super) fn local_fall_distance(&self) -> Option<f64> {
+        self.native_session()?;
+        Some(self.player.as_ref()?.fall_distance)
+    }
+
+    /// For a client mod: `Entity.resetFallDistance` of the local player. Whether there is one.
+    pub(super) fn reset_local_fall_distance(&mut self) -> bool {
+        if self.native_session().is_none() {
+            return false;
+        }
+        self.player
+            .as_mut()
+            .map(|p| p.fall_distance = 0.0)
+            .is_some()
+    }
+
     /// Existing local frame counters; None outside a logged-in client world.
     /// This read collects no history and sends nothing anywhere.
     pub(super) fn native_client_frame_stats(&self) -> Option<ClientFrameStats> {

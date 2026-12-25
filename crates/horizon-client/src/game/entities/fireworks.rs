@@ -581,21 +581,69 @@ impl Game<'_> {
             // `attachedToEntity` takes the full damage, a guest as well; every
             // other player in range and in sight takes the blast.
             let boosted = r.guest.filter(|_| r.attached);
+            // Resolve the shooter before swapping in a victim. The rocket
+            // remains the direct entity even when its owner has left.
+            use super::commands::Target;
+            let shooter = (|| {
+                let conn = match r.owner {
+                    Some(Who::Player) => r.guest,
+                    Some(Who::Mob(_)) => return None,
+                    None => {
+                        let target = self.target_by_uuid(
+                            horizon_client::lan::playerdata::ints_uuid(r.owner_uuid?),
+                        )?;
+                        if self.target_level(target) != self.dim {
+                            return None;
+                        }
+                        match target {
+                            Target::Player => None,
+                            Target::Guest(conn) => Some(conn),
+                            _ => return None,
+                        }
+                    }
+                };
+                let id = self.player_entity_id_by_connection(conn)?;
+                let guest = conn.and_then(|conn| self.lan.as_ref()?.hub.guest(conn));
+                let name = guest.map_or_else(
+                    || self.player_display_name(),
+                    |g| self.player_text(&g.name, g.uuid),
+                );
+                let team = self
+                    .score
+                    .board
+                    .players_team(guest.map_or_else(|| self.acting_player_name(), |g| &g.name));
+                Some((id, name, team.cloned()))
+            })();
             let attack = Attack {
                 projectile: Some(r.id as i32),
                 projectile_entity: Some(("minecraft:firework_rocket", at)),
                 direct_nbt: self
                     .predicate_nbt(|g| Some(g.rocket_nbt(r)))
                     .map(std::sync::Arc::new),
-                ..Default::default()
+                ..shooter
+                    .as_ref()
+                    .map_or_else(Attack::default, |(id, _, _)| self.attack_of(*id))
             };
-            if r.attached && boosted.is_none() {
-                self.rocket_hurt_player(from, damage, &attack);
-            } else {
-                self.rocket_blast_player(from, damage, &attack);
-            }
+            let hit_player = |g: &mut Self, attached: bool| {
+                let refused = shooter
+                    .as_ref()
+                    .is_some_and(|(_, _, team)| !g.player_may_harm(g.player_team(), team.as_ref()));
+                let attacker = shooter
+                    .as_ref()
+                    .map(|(id, name, _)| (*id as u32, name.clone()));
+                let saved = std::mem::replace(&mut g.combat.projectile_attacker, attacker);
+                let old = std::mem::replace(&mut g.combat.refuse_player_hit, refused);
+                if attached {
+                    g.rocket_hurt_player(from, damage, &attack);
+                } else {
+                    g.rocket_blast_player(from, damage, &attack);
+                }
+                g.combat.refuse_player_hit = old;
+                g.combat.projectile_attacker = saved;
+            };
+            hit_player(self, r.attached && boosted.is_none());
             if let Some(conn) = boosted {
-                self.as_guest(conn, |g| g.rocket_hurt_player(from, damage, &attack));
+                self.as_guest(conn, |g| hit_player(g, true));
             }
             // Every other player in the level (LAN guests, the players of a
             // server thread), each swapped in as the player.
@@ -608,7 +656,7 @@ impl Game<'_> {
                     .collect()
             });
             for conn in guests {
-                self.as_guest(conn, |g| g.rocket_blast_player(from, damage, &attack));
+                self.as_guest(conn, |g| hit_player(g, false));
             }
             let hits: Vec<(u32, f32)> = {
                 let world = self.mob_world_base(&[]);

@@ -20,7 +20,6 @@ const HISTORY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 struct WorldTarget {
     size: [u32; 2],
-    color_texture: wgpu::Texture,
     color: wgpu::TextureView,
     depth_texture: wgpu::Texture,
     depth: wgpu::TextureView,
@@ -49,6 +48,49 @@ struct History {
     resolve: [wgpu::BindGroup; 2],
     show: [wgpu::BindGroup; 2],
     external: Option<ExternalOutput>,
+    /// `resolve` reading another picture than the world, and that picture
+    /// (`Post::set_taa_source`).
+    source: Option<(wgpu::TextureView, [wgpu::BindGroup; 2])>,
+}
+
+/// TAA's resolve groups for reading `color` (and `depth`), writing `history[i]` from
+/// `history[1 - i]`.
+fn taa_groups(
+    device: &wgpu::Device,
+    res: &TaaResources,
+    sampler: &wgpu::Sampler,
+    color: &wgpu::TextureView,
+    history: &[wgpu::TextureView; 2],
+    depth: &wgpu::TextureView,
+) -> [wgpu::BindGroup; 2] {
+    [0, 1].map(|i| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Horizon TAA"),
+            layout: &res.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(color),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&history[1 - i]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: res.uniform.as_entire_binding(),
+                },
+            ],
+        })
+    })
 }
 
 /// `world_post.wgsl`'s `Taa`.
@@ -68,6 +110,9 @@ struct TaaUniform {
 struct TaaResources {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    /// `pipeline` for a pack's linear light, made with its first picture (`set_taa_source`).
+    linear: Option<wgpu::RenderPipeline>,
+    pipeline_layout: wgpu::PipelineLayout,
     uniform: wgpu::Buffer,
 }
 
@@ -101,14 +146,14 @@ pub(super) struct UpscaleFrame<'a> {
     /// centre, a sub-pixel error while the view turns); z 1 on an entity; w 1 where nothing
     /// matches last frame. Only for a hooked `native_upscale`: TAA reads `reproject` alone.
     pub motion_field: Option<&'a wgpu::TextureView>,
+    /// `color` is a pack's linear light, not the 2.2-encoded world.
+    pub linear: bool,
 }
 
 struct ExternalUpscaler<'a> {
     device: &'a wgpu::Device,
     queue: &'a wgpu::Queue,
-    color_texture: &'a wgpu::Texture,
     depth_texture: &'a wgpu::Texture,
-    color_format: wgpu::TextureFormat,
     listener: crate::render_slots::upscale::Draw,
     head: &'a std::sync::Mutex<Vec<wgpu::CommandBuffer>>,
     handled: Cell<bool>,
@@ -143,15 +188,16 @@ impl UpscalerBackend for ExternalUpscaler<'_> {
             self.queue,
             encoder,
             &mut head,
-            self.color_texture,
+            frame.color.texture(),
             frame.color,
             self.depth_texture,
             frame.depth,
             &external.texture,
             &external.view,
-            self.color_format,
-            // Horizon's TAA world target is always 2.2-encoded (docs/hdr-passes.md Rules 3 & 4).
-            false,
+            frame.color.texture().format(),
+            // The TAA world target is always 2.2-encoded (docs/hdr-passes.md Rules 3 & 4), a
+            // pack's picture linear.
+            frame.linear,
             frame.render_size,
             frame.output_size,
             frame.jitter_clip,
@@ -230,8 +276,13 @@ impl UpscalerBackend for TaaResources {
             color_attachments: &attachments,
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &taa.resolve[i], &[]);
+        pass.set_pipeline(if frame.linear {
+            self.linear.as_ref().expect("made by set_taa_source")
+        } else {
+            &self.pipeline
+        });
+        let group = taa.source.as_ref().map_or(&taa.resolve[i], |(_, g)| &g[i]);
+        pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, 0..1);
         drop(pass);
         &taa.show[i]
@@ -415,31 +466,7 @@ impl Post {
                 });
             let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
             let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-            let taa_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("Horizon TAA"),
-                layout: Some(&taa_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_post"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_taa"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: HISTORY_FORMAT,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            });
+            let taa_pipeline = taa_pipeline(device, &shader, &taa_pipeline_layout, false);
             let internal = pollster::block_on(internal.pop());
             match internal.or(pollster::block_on(validation.pop())) {
                 None => {
@@ -452,6 +479,8 @@ impl Post {
                     Some(TaaResources {
                         layout: taa_layout,
                         pipeline: taa_pipeline,
+                        linear: None,
+                        pipeline_layout: taa_pipeline_layout,
                         uniform,
                     })
                 }
@@ -511,6 +540,10 @@ impl Post {
     pub(super) fn forget_history(&mut self) {
         self.taa_previous = None;
         self.external_was_active.set(false);
+        // A pack's picture (`set_taa_source`) may be of the pipeline that stopped.
+        if let Some(taa) = self.target.as_mut().and_then(|t| t.taa.as_mut()) {
+            taa.source = None;
+        }
     }
 
     /// An export starts a new sequence, including its Halton phase and history slot.
@@ -807,34 +840,7 @@ impl Post {
                     make_tex("TAA history", output, HISTORY_FORMAT, sampled)
                         .create_view(&Default::default())
                 });
-                let resolve = [0, 1].map(|i| {
-                    device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("Horizon TAA"),
-                        layout: &res.layout,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: wgpu::BindingResource::TextureView(&color),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::Sampler(&self.sampler),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: wgpu::BindingResource::TextureView(&history[1 - i]),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 3,
-                                resource: wgpu::BindingResource::TextureView(&depth),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 4,
-                                resource: res.uniform.as_entire_binding(),
-                            },
-                        ],
-                    })
-                });
+                let resolve = taa_groups(device, res, &self.sampler, &color, &history, &depth);
                 let show = [0, 1].map(|i| self.bind(device, &history[i]));
                 let external = crate::render_slots::upscale::is_installed().then(|| {
                     let ext_usage = wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -858,11 +864,11 @@ impl Post {
                     resolve,
                     show,
                     external,
+                    source: None,
                 })
             });
             WorldTarget {
                 size,
-                color_texture,
                 color,
                 depth_texture,
                 depth,
@@ -1015,9 +1021,7 @@ impl Post {
             let ext = ExternalUpscaler {
                 device,
                 queue,
-                color_texture: &target.color_texture,
                 depth_texture: &target.depth_texture,
-                color_format: self.format,
                 listener,
                 head: &self.head,
                 handled: Cell::new(false),
@@ -1123,6 +1127,77 @@ impl Post {
         Some(sharpened)
     }
 
+    /// Has TAA read `source` in the world's place from now on: a native pack's last `[[post]]`
+    /// pass, drawn at the world's size (`[frame] antialiasing = "engine"`). Kept until the
+    /// history is forgotten or the world's target is made again, which read the world.
+    pub(super) fn set_taa_source(&mut self, device: &wgpu::Device, source: &wgpu::TextureView) {
+        let (Some(target), Some(res)) = (self.target.as_mut(), self.taa_resources.as_mut()) else {
+            return;
+        };
+        let Some(taa) = target.taa.as_mut() else {
+            return;
+        };
+        if res.linear.is_none() {
+            let layout = &res.pipeline_layout;
+            res.linear = Some(taa_pipeline(device, &self.shader, layout, true));
+        }
+        if taa.source.as_ref().is_none_or(|(s, _)| s != source) {
+            let (sampler, depth) = (&self.sampler, &target.depth);
+            let groups = taa_groups(device, res, sampler, source, &taa.history, depth);
+            taa.source = Some((source.clone(), groups));
+        }
+    }
+
+    /// The size TAA's resolve this frame is at, if `jitter` had it on and it has a history.
+    pub(super) fn taa_output(&self) -> Option<[u32; 2]> {
+        self.taa_frame().map(|(_, frame, _)| frame.output_size)
+    }
+
+    /// TAA's resolve of this frame from its source (`set_taa_source`), unsharpened, copied onto
+    /// `onto`, a texture of `taa_output`'s size in the history's format. False, with nothing
+    /// done, where TAA doesn't resolve this frame or the sizes differ.
+    pub(super) fn resolve_taa_onto(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        uploads: &mut super::upload::Uploads,
+        encoder: &mut wgpu::CommandEncoder,
+        onto: &wgpu::Texture,
+        timing: Option<&mut super::pack_timing::PassTiming>,
+    ) -> bool {
+        let gpu = (device, queue);
+        let listener = crate::render_slots::upscale::listener();
+        self.resolve_taa_onto_with(gpu, uploads, encoder, onto, timing, listener)
+    }
+
+    fn resolve_taa_onto_with(
+        &self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        uploads: &mut super::upload::Uploads,
+        encoder: &mut wgpu::CommandEncoder,
+        onto: &wgpu::Texture,
+        timing: Option<&mut super::pack_timing::PassTiming>,
+        listener: Option<crate::render_slots::upscale::Draw>,
+    ) -> bool {
+        let (Some(target), Some((res, frame, taa))) = (&self.target, self.taa_frame()) else {
+            return false;
+        };
+        if taa.size != [onto.width(), onto.height()] || onto.format() != HISTORY_FORMAT {
+            return false;
+        }
+        let index = frame.index;
+        let (_, handled, _) = self.resolve_upscaler_with(
+            device, queue, uploads, encoder, target, res, frame, taa, timing, listener,
+        );
+        // A hooked upscaler wrote its own texture, TAA its history.
+        let written = match &taa.external {
+            Some(external) if handled => &external.texture,
+            _ => taa.history[(index % 2) as usize].texture(),
+        };
+        encoder.copy_texture_to_texture(written.as_image_copy(), onto.as_image_copy(), onto.size());
+        true
+    }
+
     #[cfg(test)]
     pub(super) fn resolve_taa(
         &mut self,
@@ -1146,7 +1221,8 @@ impl Post {
             .filter(|_| self.taa_previous.is_some())?;
         let res = self.taa_resources.as_ref()?;
         let frame = UpscaleFrame {
-            color: &target.color,
+            // A pack's last picture where it has one (`set_taa_source`), as TAA reads.
+            color: taa.source.as_ref().map_or(&target.color, |(view, _)| view),
             depth: &target.depth,
             render_size: target.size,
             output_size: taa.size,
@@ -1157,6 +1233,7 @@ impl Post {
             reset: self.taa_this_frame.jitter[2] > 0.5,
             index: self.taa_frame,
             motion_field: self.motion.as_ref(),
+            linear: taa.source.is_some(),
         };
         Some((res, frame, taa))
     }
@@ -1253,6 +1330,44 @@ impl Post {
         pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+/// `fs_taa` for the 2.2-encoded world, or for a pack's linear light (its override).
+fn taa_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    linear: bool,
+) -> wgpu::RenderPipeline {
+    let constants = [("linear_light", f64::from(u8::from(linear)))];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("Horizon TAA"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_post"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_taa"),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: &constants,
+                ..Default::default()
+            },
+            targets: &[Some(wgpu::ColorTargetState {
+                format: HISTORY_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
 
 /// `fs_sharpen` at `sharpness` (its override), drawing onto `format`.
@@ -1959,6 +2074,239 @@ mod tests {
         own.copy_buffer_to_buffer(from, 0, to, 0, 4);
         frame.insert([own.finish()]);
         frame.mark_handled();
+    }
+
+    /// An `Rgba16Float` texture of greys.
+    fn picture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: [u32; 2],
+        texel: impl Fn(u32, u32) -> f32,
+    ) -> wgpu::TextureView {
+        let extent = wgpu::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HISTORY_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let texels: Vec<u16> = (0..size[1])
+            .flat_map(|y| (0..size[0]).map(move |x| (x, y)))
+            .flat_map(|(x, y)| [texel(x, y), texel(x, y), texel(x, y), 1.0])
+            .map(|v| half::f16::from_f32(v).to_bits())
+            .collect();
+        queue.write_texture(
+            texture.as_image_copy(),
+            bytemuck::cast_slice(&texels),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size[0] * 8),
+                rows_per_image: None,
+            },
+            extent,
+        );
+        texture.create_view(&Default::default())
+    }
+
+    /// The red of an `Rgba16Float` texture 32 texels wide (a row is 256 bytes).
+    fn reds(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<f32> {
+        let size = texture.size();
+        assert_eq!(size.width, 32);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(256 * size.height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(256),
+                    rows_per_image: None,
+                },
+            },
+            size,
+        );
+        queue.submit([encoder.finish()]);
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        let bytes = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("mapped")
+            .to_vec();
+        bytemuck::pod_collect_to_vec::<u8, u16>(&bytes)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| half::f16::from_bits(c[0]).to_f32())
+            .collect()
+    }
+
+    /// Under `[frame] antialiasing = "engine"` TAA, and a hooked upscaler, read the pack's
+    /// linear picture; once the pack is gone (`forget_history`) TAA reads the world again.
+    #[test]
+    fn a_chain_s_picture_is_resolved_as_linear_light_until_the_pack_goes() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((device, queue)) = test_device() else {
+            return;
+        };
+        let mut post = Post::new(&device, wgpu::TextureFormat::Rgba16Float);
+        if !post.supports_taa() {
+            return;
+        }
+        post.taa = true;
+        post.upscale = 2.0;
+        let window = [32, 16];
+        let onto = picture(&device, &queue, window, |_, _| 0.0);
+        // A dark wall with one lamp's texel, a thousand times brighter, that some frames miss.
+        let lamp = picture(&device, &queue, [16, 8], |x, y| {
+            if (x, y) == (8, 4) { 1000.0 } else { 0.25 }
+        });
+        let wall = picture(&device, &queue, [16, 8], |_, _| 0.25);
+        let frame = |post: &mut Post, source: &wgpu::TextureView, hook| {
+            post.jitter(window, true, false, Mat4::IDENTITY, DVec3::ZERO, None);
+            let _ = post.prepare(&device, window, true, false);
+            assert_eq!(post.taa_output(), Some(window));
+            post.set_taa_source(&device, source);
+            assert!(post.taa_frame().unwrap().1.linear);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let mut uploads = crate::gfx::upload::Uploads::new(&device);
+            let gpu = (&device, &queue);
+            let texture = onto.texture();
+            assert!(post.resolve_taa_onto_with(
+                gpu,
+                &mut uploads,
+                &mut encoder,
+                texture,
+                None,
+                hook
+            ));
+            uploads.finish(&encoder);
+            queue.submit([encoder.finish()]);
+            reds(&device, &queue, texture)
+        };
+        for i in 0..8 {
+            let shown = frame(&mut post, &wall, None);
+            assert!(
+                shown.iter().all(|r| (r - 0.25).abs() < 0.001),
+                "a flat picture stays itself, frame {i}"
+            );
+        }
+        // The lamp comes in by its share of a tone-mapped blend, not of its light: the plain
+        // blend's share of 1000 is tens at once.
+        let shown = frame(&mut post, &lamp, None);
+        let peak = shown.iter().copied().fold(0.0, f32::max);
+        assert!((0.25..5.0).contains(&peak), "one bright frame: {peak}");
+        assert!(shown.iter().all(|r| r.is_finite()));
+
+        // Light past a half float's range doesn't stay in the history.
+        let blown = picture(&device, &queue, [16, 8], |x, _| {
+            if x == 8 { f32::INFINITY } else { 0.25 }
+        });
+        assert!(frame(&mut post, &blown, None).iter().all(|r| r.is_finite()));
+        assert!(frame(&mut post, &wall, None).iter().all(|r| r.is_finite()));
+
+        add_external_output(&device, &mut post);
+        EXTERNAL_SEEN_LINEAR_LIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+        EXTERNAL_SHOULD_HANDLE.store(true, std::sync::atomic::Ordering::SeqCst);
+        let shown = frame(&mut post, &lamp, Some(recording_upscale_listener));
+        assert!(EXTERNAL_SEEN_LINEAR_LIGHT.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            shown.iter().all(|r| *r == 0.0),
+            "the hook's own (here blank) output is the picture"
+        );
+
+        post.forget_history();
+        post.jitter(window, true, false, Mat4::IDENTITY, DVec3::ZERO, None);
+        assert!(!post.taa_frame().unwrap().1.linear, "the world again");
+    }
+
+    /// A moving HDR picture under `[frame] antialiasing = "engine"`: the camera pans past a lamp
+    /// and a patch a post pass left negative or NaN. From the reset frame on the patch is
+    /// black, the lamp bright, and neither leaves a trail.
+    #[test]
+    fn a_chain_s_moving_hdr_picture_leaves_no_trail_and_nothing_out_of_range() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((device, queue)) = test_device() else {
+            return;
+        };
+        let mut post = Post::new(&device, wgpu::TextureFormat::Rgba16Float);
+        if !post.supports_taa() {
+            return;
+        }
+        post.taa = true;
+        post.upscale = 2.0;
+        let window = [32, 16];
+        let onto = picture(&device, &queue, window, |_, _| 0.0);
+        const PATCH: std::ops::Range<u32> = 7..12;
+        const LAMP: u32 = 17;
+        for pan in 0..7 {
+            // One rendered pixel to the right a frame.
+            let source = picture(&device, &queue, [16, 8], |x, y| match x + pan {
+                at if PATCH.contains(&at) => [-1.0, -2.0, -1000.0, f32::NAN][(y % 4) as usize],
+                LAMP => 1000.0,
+                _ => 0.25,
+            });
+            let view = Mat4::from_translation(glam::Vec3::X * (pan as f32 * -2.0 / 16.0));
+            post.jitter(window, true, false, view, DVec3::ZERO, None);
+            let _ = post.prepare(&device, window, true, false);
+            post.set_taa_source(&device, &source);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let mut uploads = crate::gfx::upload::Uploads::new(&device);
+            let gpu = (&device, &queue);
+            assert!(post.resolve_taa_onto_with(
+                gpu,
+                &mut uploads,
+                &mut encoder,
+                onto.texture(),
+                None,
+                None
+            ));
+            uploads.finish(&encoder);
+            queue.submit([encoder.finish()]);
+            let shown = reds(&device, &queue, onto.texture());
+            // Half floats, and the tone curve's way there and back, round.
+            assert!(
+                shown.iter().all(|r| (0.0..=1010.0).contains(r)),
+                "frame {pan}: {shown:?}"
+            );
+            for (i, r) in shown.iter().enumerate() {
+                // Where the pixel is in the world. A pixel reads the 3x3 round a sample at most
+                // one rendered pixel off, so past 2.5 from an edge only its own side shows.
+                let at = (i as u32 % 32) as f32 * 0.5 + 0.25 + pan as f32;
+                let (start, end) = (PATCH.start as f32, PATCH.end as f32);
+                let lamp = (at - (LAMP as f32 + 0.5)).abs();
+                let wall = at < start - 2.5 || at > end + 2.5;
+                if at > start + 2.2 && at < end - 2.2 {
+                    assert_eq!(*r, 0.0, "frame {pan}, the patch at {at}");
+                } else if wall && lamp > 3.0 {
+                    assert!((r - 0.25).abs() < 0.001, "frame {pan}, {r} at {at}");
+                }
+            }
+            // On screen from the third frame on.
+            let peak = shown.iter().copied().fold(0.0, f32::max);
+            assert!(pan < 3 || peak > 1.0, "frame {pan}: the lamp shows {peak}");
+        }
     }
 
     #[test]

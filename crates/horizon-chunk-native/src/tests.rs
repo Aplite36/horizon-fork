@@ -946,7 +946,7 @@ fn failed_entity_read_cannot_delete_the_record_during_autosave_or_close() {
 }
 
 #[test]
-fn clearing_per_chunk_read_errors_does_not_resume_native_saves_after_a_bad_entity_list() {
+fn a_bad_entity_list_stops_native_saves_even_after_a_good_read() {
     let backend = Arc::new(open(Arc::new(SimVfs::new())));
     let save = SaveDir::with_backend("world".into(), SHAPE, backend.clone());
     assert!(save.load_entities(TARGET.0, TARGET.1).is_empty());
@@ -969,7 +969,7 @@ fn clearing_per_chunk_read_errors_does_not_resume_native_saves_after_a_bad_entit
             .unwrap()
             .contains("invalid saved entity list")
     );
-    save.clear_failed_entity_reads();
+    assert!(save.load_entities(ANCHOR.0, ANCHOR.1).is_empty());
     assert!(save.save_entities(vec![(TARGET, Vec::new())]).is_err());
     assert!(write_chunk(backend.as_ref(), &chunk(ANCHOR, 7)).is_err());
     assert_eq!(backend.store.read(key).unwrap(), Some(original));

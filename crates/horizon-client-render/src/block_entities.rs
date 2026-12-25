@@ -1668,6 +1668,17 @@ impl BlockEntities {
         }
         self.retire_taken(gone);
     }
+    /// Gives back, table by table, room far above what each holds ([`horizon_core::room`]).
+    pub fn trim(&mut self) {
+        self.map.trim();
+        horizon_core::room::map(&mut self.generations);
+        horizon_core::room::map(&mut self.by_chunk);
+        // Not `live`: `take_back`'s fallback registers tickers in its iteration order.
+        let need = self.asleep.len();
+        horizon_core::room::set(&mut self.asleep, need);
+        let need = self.ticker_orders.len();
+        horizon_core::room::vec(&mut self.ticker_orders, need);
+    }
     /// Gives back the room the tables kept from a larger view.
     pub fn shrink_to_fit(&mut self) {
         self.map.shrink_to_fit();

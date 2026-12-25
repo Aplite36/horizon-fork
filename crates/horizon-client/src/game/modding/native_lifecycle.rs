@@ -274,6 +274,17 @@ impl Game<'_> {
         self.creative_screen.invalidate_catalog();
         self.native_lifecycle
             .begin_open(self.native_lifecycle_authority());
+        self.refresh_prediction_epoch();
+    }
+
+    /// A vanilla server never confirms a matching mod list. Keep its movement rules.
+    pub(super) fn refresh_prediction_epoch(&mut self) {
+        let epoch = self.native_lifecycle.epoch().filter(|_| {
+            self.remote
+                .as_ref()
+                .is_none_or(|r| !r.external_server || r.registries.matching_mods)
+        });
+        std::sync::Arc::make_mut(&mut self.loop_context).prediction_epoch = epoch.map(|e| e.get());
     }
 
     pub(super) fn native_lifecycle_world_ready(&mut self) {
@@ -293,6 +304,7 @@ impl Game<'_> {
         if let Some(context) = self.native_lifecycle.world_open_failed() {
             self.native_world_lifecycle(&context, WorldPhase::WorldOpenFailed, error_text);
         }
+        self.refresh_prediction_epoch();
         self.attachment_indexes.clear();
         self.passages.retire_world();
         self.resident_entities.table.get_mut().reset();
@@ -307,6 +319,7 @@ impl Game<'_> {
         if let Some(context) = self.native_lifecycle.world_close_failed() {
             self.native_world_lifecycle(&context, WorldPhase::WorldCloseFailed, error_text);
         }
+        self.refresh_prediction_epoch();
         self.attachment_indexes.clear();
         self.passages.retire_world();
         self.resident_entities.table.get_mut().reset();
@@ -325,6 +338,7 @@ impl Game<'_> {
         if let Some(context) = self.native_lifecycle.world_close_final() {
             self.native_world_lifecycle(&context, WorldPhase::WorldCloseFinal, "");
         }
+        self.refresh_prediction_epoch();
         self.attachment_indexes.clear();
         self.passages.retire_world();
         self.resident_entities.table.get_mut().reset();

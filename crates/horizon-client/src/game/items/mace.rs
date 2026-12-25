@@ -1203,6 +1203,30 @@ mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn guest_smash_pushes_unallied_host_with_pvp_off() {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            assert!(
+                game.ui
+                    .rules
+                    .set("pvp", horizon_client::gamerules::Value::Bool(false))
+            );
+            let feet = Vec3::new(3.0, 64.0, 5.0);
+            let mut host = horizon_client::motion::PlayerMotion::new(game.motion, feet).unwrap();
+            host.entity_id = 99;
+            game.player = Some(host);
+            game.smash_push_players(&SmashPush {
+                center: Vec3::new(2.0, 64.0, 5.0),
+                heavy: 1.0,
+                attacker: Some(12),
+                target: Spared::Nothing,
+                team: None,
+            });
+            assert!(game.player.as_ref().unwrap().velocity.x > 0.0);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn vanished_guest_cannot_push_a_bystander_with_a_smash() {
         crate::game::native_guest_turn_tests::with_guests(|game| {
             let push = SmashPush {

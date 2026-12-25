@@ -124,10 +124,12 @@ warning: agents can read what 26.4 changes weeks before it ships.
    interfaces, fields, and methods; each method's hash is over its bytecode with every constant-pool reference
    replaced by what it names (class, member, descriptor, literal), so recompiling unchanged code with a shifted
    constant pool hashes the same, and lambda bodies (`lambda$name$N`) are folded into the method that declares them
-   so renumbered lambdas don't show as changes. This is exact where a decompiled-source diff is noisy, and takes
+   so renumbered lambdas don't show as changes. Local lambda references include a normalized body fingerprint:
+   swapping bodies at two call sites cannot hide behind renumbering. This is exact where a decompiled-source diff is noisy, and takes
    seconds instead of the 10 minutes of a full Vineflower run.
 
-The pinned version is indexed from `shared-local/` the same way, without copying its jars.
+The pinned version is indexed from `shared-local/` the same way, without copying its jars. Re-run `prepare` for both
+versions after a class-index hash normalization change before comparing their saved indexes; `port` already does this.
 
 ### Diff
 

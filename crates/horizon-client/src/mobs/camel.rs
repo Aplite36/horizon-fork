@@ -5,7 +5,7 @@ use super::{
     anim::{Poses, State},
     goals::{
         AnimalPanic, BrainLookAround, Breed, Cx, Float, FollowParent, Goal, LookAtPlayer, MOVE,
-        Stroll, Tempt, goal_clone,
+        Tempt, goal_clone,
     },
 };
 use horizon_core::geometry::trig::Mth;
@@ -36,16 +36,108 @@ pub fn register(m: &mut Mob) {
     // BabyFollowAdult and RandomStroll: neither gives a sitting camel a walk
     // target (the move control would stand it up for one).
     g.add(4, FollowWhenStanding(FollowParent::new(2.5)));
-    // `triggerIf(!refuseToMove, SetWalkTargetFromLookTarget.create(2.0, 3))`
-    // shares the idle movement RunOne with the gated stroll; ahead of it here.
-    g.add(5, WalkToLookTarget { target_block: None });
-    g.add(5, Stroll::new(2.0).gate(|m, _| !refuse_to_move(m)));
-    g.add(5, RandomSitting);
+    g.add(5, IdleMovement::new(i64::from(m.id)));
     g.add(6, LookAtPlayer::new(6.0));
     // CamelAi: the brain's `RandomLookAround`, not the goal of that name.
     g.add(7, BrainLookAround::new((150, 250), 30.0, 0.0, 0.0));
     // finalizeSpawn: fully standing.
     reset_pose_to_full_stand(m);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Idle {
+    Stroll,
+    Walk,
+    Pose,
+    Pause,
+}
+
+/// `CamelAi.initIdleActivity`: one RunOne, only while there is no walk target.
+#[derive(Clone, Debug)]
+struct IdleMovement {
+    order: [Idle; 4],
+    random: LegacyRandom,
+    walk: WalkToLookTarget,
+    running: Idle,
+    pause_until: i64,
+}
+
+impl IdleMovement {
+    fn new(seed: i64) -> Self {
+        Self {
+            order: [Idle::Stroll, Idle::Walk, Idle::Pose, Idle::Pause],
+            random: LegacyRandom::new(seed),
+            walk: WalkToLookTarget { target_block: None },
+            running: Idle::Pause,
+            pause_until: 0,
+        }
+    }
+
+    /// `ShufflingList.shuffle`: all weights are one, so -pow(draw, 1)
+    /// sorts largest draw first. Draw in the previous order, even for
+    /// ineligible entries, from the list's own stream.
+    fn choose(&mut self, mut eligible: impl FnMut(Idle, &mut WalkToLookTarget) -> bool) -> Idle {
+        let mut ranked = self.order.map(|action| (action, self.random.next_float()));
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        self.order = ranked.map(|(action, _)| action);
+        self.order
+            .into_iter()
+            .find(|&action| eligible(action, &mut self.walk))
+            .expect("DoNothing can always start")
+    }
+}
+
+impl Goal for IdleMovement {
+    goal_clone!();
+    fn flags(&self) -> u8 {
+        MOVE
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        self.running = self.choose(|action, walk| match action {
+            Idle::Stroll => !refuse_to_move(m) && !super::riders::mob_controlled(m, cx.w),
+            Idle::Walk => walk.can_use(m, cx),
+            Idle::Pose => RandomSitting.can_use(m, cx),
+            Idle::Pause => true,
+        });
+        true
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        match self.running {
+            // RandomStroll.stroll succeeds even when it finds no position.
+            Idle::Stroll => {
+                if let Some(pos) = m.land_random_pos(cx.w, 10, 7) {
+                    m.nav_move_to(cx.w, pos, 2.0);
+                }
+            }
+            Idle::Walk => self.walk.start(m, cx),
+            Idle::Pose => RandomSitting.start(m, cx),
+            Idle::Pause => {
+                self.pause_until = i64::from(m.age)
+                    + 30
+                    + i64::from(cx.level.random().next_int_bound(31).unwrap_or(0));
+            }
+        }
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        match self.running {
+            Idle::Stroll => !m.ai.nav.is_done() && !super::riders::mob_controlled(m, cx.w),
+            Idle::Walk => self.walk.can_continue(m, cx),
+            Idle::Pose => false,
+            Idle::Pause => i64::from(m.age) <= self.pause_until,
+        }
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if self.running == Idle::Walk {
+            self.walk.tick(m, cx);
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        match self.running {
+            Idle::Stroll => m.nav_stop(),
+            Idle::Walk => self.walk.stop(m, cx),
+            _ => {}
+        }
+    }
 }
 /// `CamelAi.initIdleActivity`'s `FollowTemptation(camel -> 2.5F, camel ->
 /// camel.isBaby() ? 2.5 : 3.5)`: an adult camel stops 3.5 blocks from the
@@ -572,12 +664,13 @@ impl Goal for RandomSitting {
             && !super::equine::controlled(m)
             && !super::riders::mob_controlled(m, cx.w)
             && can_change_pose(m, cx.w)
-            && m.random.next_int_bound(4).unwrap_or(1) == 0
     }
     fn can_continue(&mut self, _m: &mut Mob, _cx: &mut Cx) -> bool {
         false
     }
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        // Behavior.tryStart draws even for a fixed duration.
+        let _ = cx.level.random().next_int_bound(1);
         if sitting(m) {
             stand_up(m, cx.events);
         } else if !super::goals::should_panic(m) {
@@ -774,6 +867,16 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
 
+    #[test]
+    fn idle_movement_shuffles_before_skipping_unavailable_choices() {
+        // Java Random(1), successive groups of four nextFloat draws.
+        let mut idle = IdleMovement::new(1);
+        assert_eq!(idle.choose(|_, _| true), Idle::Stroll);
+        assert_eq!(idle.choose(|_, _| true), Idle::Walk);
+        assert_eq!(idle.choose(|action, _| action != Idle::Walk), Idle::Pause);
+        assert_eq!(idle.choose(|action, _| action != Idle::Walk), Idle::Pose);
+    }
+
     /// `Camel.getPassengerAttachmentPoint`: the second of two passengers sits
     /// 0.7 behind the middle, 0.5 ahead for the driver, 0.2 more for an animal.
     #[test]
@@ -840,7 +943,7 @@ mod tests {
                         level,
                         events: &mut events,
                     };
-                    started = (0..64).any(|_| RandomSitting.can_use(&mut m, &mut cx));
+                    started = RandomSitting.can_use(&mut m, &mut cx);
                 }),
                 "vanilla data is missing"
             );
@@ -1646,15 +1749,12 @@ mod tests {
                     events: &mut events,
                 };
                 let mut goal = RandomSitting;
-                // The random gate fires within a few asks when it is reached.
-                for _ in 0..200 {
-                    assert!(
-                        !goal.can_use(&mut blocked, &mut cx),
-                        "a sitting camel stood up into the ceiling"
-                    );
-                }
                 assert!(
-                    (0..200).any(|_| goal.can_use(&mut open, &mut cx)),
+                    !goal.can_use(&mut blocked, &mut cx),
+                    "a sitting camel stood up into the ceiling"
+                );
+                assert!(
+                    goal.can_use(&mut open, &mut cx),
                     "with room to stand the goal should fire"
                 );
             },

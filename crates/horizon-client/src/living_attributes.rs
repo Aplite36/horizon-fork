@@ -573,6 +573,34 @@ impl LivingAttributes {
         true
     }
 
+    /// Puts a permanent modifier of another record (`finalize`'s) on a built map in place, or
+    /// with `None` takes the one with id `id` away: the item modifiers the map holds stay. A map
+    /// not built yet takes the modifier from its seed.
+    pub fn set_permanent(&mut self, name: &str, id: &str, modifier: Option<Modifier>) {
+        let Some(map) = self.map.get_mut() else {
+            return;
+        };
+        let Some(key) = map.key(name) else {
+            return;
+        };
+        let written = map.get_instance(Some(key)).and_then(|handle| {
+            let Some(handle) = handle else {
+                return Ok(());
+            };
+            map.edit(&handle, |value, observer| {
+                value.remove(id, observer)?;
+                if let Some(modifier) = modifier {
+                    value.add_permanent(modifier, observer)?;
+                }
+                Ok(())
+            })
+        });
+        // A map that refused the write is out of date: the next use builds it again.
+        if written.is_err() {
+            self.invalidate();
+        }
+    }
+
     /// Keeps a mod's transient modifier on `name` for the next build, or
     /// with `None` forgets the one with id `id`.
     pub fn keep_transient(&mut self, name: &str, id: &str, modifier: Option<Modifier>) {

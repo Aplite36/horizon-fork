@@ -136,7 +136,9 @@ def compare(a, b):
             print(f'== {dim}', flush=True)
             paths = []
             for side, parts in (('a', left), ('b', right)):
-                path = Path(tmp) / f'{side}-{dim.replace(":", "_")}.txt'
+                # Dimension identifiers can contain '/', which is not a filename.
+                # Each level is compared synchronously, so reuse two scratch paths.
+                path = Path(tmp) / f'{side}.txt'
                 path.write_text(parts.get(dim, ''))
                 paths.append(path)
             if dim not in left or dim not in right:

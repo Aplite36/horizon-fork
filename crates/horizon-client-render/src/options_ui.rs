@@ -96,6 +96,8 @@ fn mod_setting_label(setting: &crate::mod_list::NativeSetting) -> Text {
             Text::literal(shown.trim_end_matches('0').trim_end_matches('.'))
         }
         V::Color(rgb) => Text::literal(format!("#{rgb:06X}")).with_color(*rgb),
+        // Their rows are fields under the label, not a button that says the value.
+        V::Text { .. } | V::TextList { .. } => return tr(&setting.label),
     };
     Text::option_name_value(tr(&setting.label), value)
 }
@@ -1651,6 +1653,12 @@ pub(crate) enum Act {
     ResetModKey(usize, usize),
     /// Setting `.1` of native mod `.0`'s page clicked: a toggle, choice or colour steps on.
     NativeSetting(usize, usize),
+    /// Entry `.2` of the text or text list setting `.1` of native mod `.0`: its text field.
+    NativeField(usize, usize, usize),
+    /// A text list's add button.
+    NativeAdd(usize, usize),
+    /// A text list's button that removes entry `.2`.
+    NativeRemove(usize, usize, usize),
     /// Browse mods: the page of listing `.0` of `mod_browser`.
     ModProject(usize),
     /// The open project page's Install or Update.
@@ -1701,6 +1709,14 @@ enum WKind {
         selected: bool,
         code: String,
     },
+    /// A text field of a native mod's setting (`Act::NativeField`).
+    Field {
+        value: String,
+        max_len: usize,
+        act: Act,
+        /// What the narrator calls it.
+        message: String,
+    },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Widget {
@@ -1735,6 +1751,7 @@ fn focus_id(i: usize, wd: &Widget) -> FocusId {
         } => FocusId::Cycle(*opt),
         WKind::Button { act, .. } if *act != Act::None => FocusId::Act(act.clone()),
         WKind::LanguageRow { code, .. } => FocusId::Lang(code.clone()),
+        WKind::Field { act, .. } => FocusId::Act(act.clone()),
         _ => FocusId::Index(i),
     }
 }
@@ -1749,7 +1766,7 @@ fn matches_focus(id: &FocusId, i: usize, wd: &Widget) -> bool {
                 ..
             },
         ) => a == opt,
-        (FocusId::Act(a), WKind::Button { act, .. }) => a == act,
+        (FocusId::Act(a), WKind::Button { act, .. } | WKind::Field { act, .. }) => a == act,
         (FocusId::Lang(a), WKind::LanguageRow { code, .. }) => a == code,
         (FocusId::Index(idx), _) => *idx == i,
         _ => false,
@@ -1892,6 +1909,12 @@ pub struct OptionsUi {
     language_choice: Option<String>,
     language_search: ui::EditBox,
     pub(crate) settings_search: ui::EditBox,
+    /// The box of the mod text field last focused, by (mod, setting, entry).
+    native_box: Option<((usize, usize, usize), ui::EditBox)>,
+    /// That box holds typed text the setting doesn't have yet.
+    native_typed: bool,
+    /// The button is held since a press on a mod's field: moving the pointer selects.
+    native_drag: bool,
     /// Browse mods: the registry's projects, filled by the game.
     pub mod_browser: crate::mod_browser::ModBrowser,
     /// The project whose page is open (`Page::ModProject`).
@@ -2029,6 +2052,9 @@ impl Default for OptionsUi {
             language_choice: None,
             language_search: search,
             settings_search,
+            native_box: None,
+            native_typed: false,
+            native_drag: false,
             mod_browser: Default::default(),
             mod_project: String::new(),
             mods_note: None,
@@ -2154,6 +2180,13 @@ enum Row {
     /// A line of grey text (a path).
     Note(String),
     Buttons(Widget, Option<Widget>),
+    /// A text setting (its label, then its field) or a text list's entry (its field, then its
+    /// remove button).
+    Field {
+        label: Option<Text>,
+        field: Widget,
+        remove: Option<Widget>,
+    },
     /// A keybind row on a list page (label, change button, reset button).
     Key {
         label: Text,
@@ -2173,6 +2206,17 @@ fn directional_audio_tooltip(enabled: bool) -> &'static str {
 /// A widget's tooltip (`setTooltip`), unwrapped: drawn while hovered, and
 /// its narration's hint.
 fn tooltip_text(ui: &OptionsUi, s: &Settings, wd: &Widget) -> Option<Text> {
+    if let WKind::Field {
+        act: Act::NativeField(i, j, _),
+        ..
+    } = &wd.kind
+    {
+        let key = u16::try_from(*i)
+            .ok()
+            .zip(u16::try_from(*j).ok())
+            .map(|(i, j)| Opt::ModSetting(i, j).tooltip_key(s))?;
+        return lang::has(&key).then(|| tr(&key));
+    }
     let WKind::Button { act, .. } = &wd.kind else {
         let WKind::Slider { opt, .. } = &wd.kind else {
             return None;
@@ -2436,11 +2480,130 @@ impl OptionsUi {
                     .as_ref()
                     .is_some_and(|p| p.search_focused()),
                 Page::ControllerRadialName => self.radial_name_typing(),
+                Page::NativeMod(_) => self.focused_field().is_some(),
                 _ => match self.shell() {
                     Some(shell) => shell.typing(),
                     None => self.settings_search_active(),
                 },
             }
+    }
+    /// The mod text field with the focus, by (mod, setting, entry).
+    fn focused_field(&self) -> Option<(usize, usize, usize)> {
+        match (self.page(), &self.focus) {
+            (Page::NativeMod(_), Some(FocusId::Act(Act::NativeField(i, j, k)))) => {
+                Some((*i, *j, *k))
+            }
+            _ => None,
+        }
+    }
+    /// The box of the focused mod text field.
+    fn focused_box(&mut self) -> Option<&mut ui::EditBox> {
+        let at = self.focused_field()?;
+        self.native_box
+            .as_mut()
+            .filter(|(key, _)| *key == at)
+            .map(|(_, edit)| edit)
+    }
+    /// Makes the focused field's box, or makes it again when the setting changed elsewhere.
+    fn sync_field(&mut self, s: &Settings) {
+        use crate::mod_list::NativeSettingValue as V;
+        let Some(at @ (i, j, k)) = self.focused_field() else {
+            self.native_box = None;
+            return;
+        };
+        let setting = u16::try_from(i)
+            .ok()
+            .zip(u16::try_from(j).ok())
+            .and_then(|(i, j)| mod_setting(s, i, j));
+        let found = match setting.map(|m| &m.value) {
+            Some(V::Text { value, max_len }) => Some((value, *max_len)),
+            Some(V::TextList {
+                values, max_len, ..
+            }) => values.get(k).map(|value| (value, *max_len)),
+            _ => None,
+        };
+        let Some((value, max_len)) = found else {
+            self.native_box = None;
+            return;
+        };
+        if self
+            .native_box
+            .as_ref()
+            .is_none_or(|(key, edit)| *key != at || edit.value != *value)
+        {
+            let mut edit = ui::EditBox::new(0.0, 0.0, 150.0, 20.0);
+            edit.max_length = max_len;
+            // Set whole: typing's character filter would drop what the setting keeps.
+            edit.value.clone_from(value);
+            edit.move_cursor_to_end(false);
+            edit.focused = true;
+            self.native_box = Some((at, edit));
+        }
+    }
+    /// Puts text typed into a mod's field (`type_text`, `shortcut`, a key) into its setting,
+    /// answering with the event that has the game keep it.
+    pub fn take_typed(&mut self, s: &mut Settings) -> Vec<Event> {
+        use crate::mod_list::NativeSettingValue as V;
+        if !std::mem::take(&mut self.native_typed) {
+            return Vec::new();
+        }
+        let Some(((i, j, k), edit)) = &self.native_box else {
+            return Vec::new();
+        };
+        let (i, j, k, typed) = (*i, *j, *k, edit.value.clone());
+        let Some(setting) = s
+            .mods
+            .installed
+            .get_mut(i)
+            .and_then(|m| m.native.as_mut())
+            .and_then(|page| page.settings.get_mut(j))
+        else {
+            return Vec::new();
+        };
+        let value = match &mut setting.value {
+            V::Text { value, .. } => value,
+            V::TextList { values, .. } => match values.get_mut(k) {
+                Some(value) => value,
+                None => return Vec::new(),
+            },
+            _ => return Vec::new(),
+        };
+        if *value == typed {
+            return Vec::new();
+        }
+        *value = typed;
+        self.relayout();
+        vec![Event::NativeSetting(i, j)]
+    }
+    /// A text list's add or remove button. Adding focuses the new, empty entry.
+    fn change_list(&mut self, s: &mut Settings, act: &Act) -> Vec<Event> {
+        let (Act::NativeAdd(i, j) | Act::NativeRemove(i, j, _)) = *act else {
+            return Vec::new();
+        };
+        let Some(crate::mod_list::NativeSettingValue::TextList { values, most, .. }) = s
+            .mods
+            .installed
+            .get_mut(i)
+            .and_then(|m| m.native.as_mut())
+            .and_then(|page| page.settings.get_mut(j))
+            .map(|setting| &mut setting.value)
+        else {
+            return Vec::new();
+        };
+        self.native_box = None;
+        match *act {
+            Act::NativeRemove(_, _, k) if k < values.len() => {
+                values.remove(k);
+                self.focus = None;
+            }
+            Act::NativeAdd(..) if values.len() < *most => {
+                values.push(String::new());
+                self.focus = Some(FocusId::Act(Act::NativeField(i, j, values.len() - 1)));
+                self.sync_field(s);
+            }
+            _ => return Vec::new(),
+        }
+        vec![Event::NativeSetting(i, j)]
     }
     /// Jump straight to a page (control socket / tests).
     pub fn show(&mut self, page: Page) {
@@ -2918,6 +3081,60 @@ impl OptionsUi {
             for ((j, setting), &shown) in page.settings.iter().enumerate().zip(&visible) {
                 if !shown || setting.category.as_deref() != group {
                     continue;
+                }
+                let field = |k: usize, value: &str, max_len: usize, w: f32| Widget {
+                    x: 0.0,
+                    y: 0.0,
+                    w,
+                    h: 20.0,
+                    kind: WKind::Field {
+                        value: value.to_owned(),
+                        max_len,
+                        act: Act::NativeField(i, j, k),
+                        message: tr(&setting.label).plain(),
+                    },
+                    list: false,
+                    row: 0,
+                };
+                match &setting.value {
+                    crate::mod_list::NativeSettingValue::Text { value, max_len } => {
+                        rows.push(Row::Field {
+                            label: Some(tr(&setting.label)),
+                            field: field(0, value, *max_len, 150.0),
+                            remove: None,
+                        });
+                        continue;
+                    }
+                    crate::mod_list::NativeSettingValue::TextList {
+                        values,
+                        max_len,
+                        most,
+                    } => {
+                        rows.push(Row::Heading(setting.label.clone()));
+                        for (k, value) in values.iter().enumerate() {
+                            let remove = Text::literal("x");
+                            rows.push(Row::Field {
+                                label: None,
+                                field: field(k, value, *max_len, 285.0),
+                                remove: Some(button(
+                                    0.0,
+                                    0.0,
+                                    20.0,
+                                    remove,
+                                    Act::NativeRemove(i, j, k),
+                                )),
+                            });
+                        }
+                        let add = button(0.0, 0.0, 310.0, Text::literal("+"), Act::NativeAdd(i, j));
+                        let add = if values.len() < *most {
+                            add
+                        } else {
+                            inactive(add)
+                        };
+                        rows.push(Row::Buttons(add, None));
+                        continue;
+                    }
+                    _ => {}
                 }
                 let widget = match (&setting.value, u16::try_from(i), u16::try_from(j)) {
                     (crate::mod_list::NativeSettingValue::Range { .. }, Ok(i), Ok(j)) => Widget {
@@ -3573,6 +3790,12 @@ impl OptionsUi {
             }
         }
         if drag {
+            if self.native_drag
+                && let Some(edit) = self.focused_box()
+            {
+                edit.drag_to(atlas, x);
+                return events;
+            }
             if let Some(previous_y) = self.scrollbar_drag_y {
                 if let Some((_, thumb)) = ui::scrollbar_thumb(top, bottom, content, self.scroll) {
                     let max = content - (bottom - top);
@@ -3635,6 +3858,7 @@ impl OptionsUi {
             }
             // A click focuses the widget for its highlight only: vanilla's wheel
             // steps a keyboard-focused widget from anywhere, not a clicked one.
+            let had_focus = self.focus == Some(focus_id(wd_idx, wd));
             self.focus = Some(focus_id(wd_idx, wd));
             self.focus_from_keyboard = false;
             match &wd.kind {
@@ -3704,6 +3928,10 @@ impl OptionsUi {
                                 events.push(Event::Changed);
                             }
                         }
+                        Act::NativeAdd(..) | Act::NativeRemove(..) => {
+                            events.extend(self.change_list(s, act));
+                        }
+                        Act::NativeField(..) => {}
                         Act::NativeSetting(i, j) => {
                             let setting = s
                                 .mods
@@ -3751,6 +3979,23 @@ impl OptionsUi {
                     self.slider_value = Some((*opt, v, Instant::now()));
                     drag_slider(*opt, s, v, &mut events);
                 }
+                WKind::Field { .. } => {
+                    self.can_change_value = false;
+                    if !had_focus {
+                        self.native_box = None;
+                    }
+                    self.sync_field(s);
+                    let shift = self.shift;
+                    if let Some(edit) = self.focused_box() {
+                        [edit.x, edit.y, edit.width, edit.height] = [wd.x, wd.y, wd.w, wd.h];
+                        // An unfocused field shows its start: the press lands in what is shown.
+                        if !had_focus {
+                            edit.key(winit::keyboard::KeyCode::Home, false, false);
+                        }
+                        edit.click(atlas, x, shift, false);
+                        self.native_drag = true;
+                    }
+                }
                 WKind::LanguageRow { code, .. } => {
                     self.can_change_value = false;
                     if self.language_choice.as_deref() == Some(code.as_str()) {
@@ -3776,6 +4021,7 @@ impl OptionsUi {
     }
     pub fn release(&mut self) -> Vec<Event> {
         self.scrollbar_drag_y = None;
+        self.native_drag = false;
         if let Some(p) = &mut self.pack_screen {
             p.release();
         }
@@ -4201,7 +4447,10 @@ impl OptionsUi {
             p.type_text(&crate::screen_draw::Measure(&atlas.font), text);
             return;
         }
-        if self.page() == Page::Language {
+        if let Some(edit) = self.focused_box() {
+            edit.insert_text(text);
+            self.native_typed = true;
+        } else if self.page() == Page::Language {
             self.language_search.insert_text(text);
             self.scroll = 0.0;
             self.relayout();
@@ -4241,6 +4490,11 @@ impl OptionsUi {
         {
             let m = crate::screen_draw::Measure(&atlas.font);
             return p.shortcut(&m, shortcut, clipboard);
+        }
+        if let Some(edit) = self.focused_box() {
+            edit.shortcut(shortcut, clipboard);
+            self.native_typed = true;
+            return true;
         }
         if self.page() == Page::Language {
             if self.language_search.shortcut(shortcut, clipboard) {
@@ -4467,6 +4721,27 @@ impl OptionsUi {
             return self.back(s);
         }
 
+        // A focused mod text field takes every key but the ones that leave it.
+        if self.focused_field().is_some() && !matches!(key, K::Tab | K::ArrowUp | K::ArrowDown) {
+            if matches!(key, K::Enter | K::NumpadEnter) {
+                self.focus = None;
+                return Vec::new();
+            }
+            self.sync_field(s);
+            if let Some(edit) = self.focused_box() {
+                if !edit.key(key, false, shift)
+                    && let Some(t) = text
+                {
+                    let typed: String = t.chars().filter(|c| !c.is_control()).collect();
+                    if !typed.is_empty() {
+                        edit.insert_text(&typed);
+                    }
+                }
+                self.native_typed = true;
+            }
+            return self.take_typed(s);
+        }
+
         // Search field text entry when search box is focused
         if self.focus == Some(FocusId::Search) {
             if key != K::Tab && key != K::ArrowDown {
@@ -4533,7 +4808,8 @@ impl OptionsUi {
                 WKind::Button { active: true, .. }
                 | WKind::Slider { .. }
                 | WKind::Header { .. }
-                | WKind::LanguageRow { .. } => {
+                | WKind::LanguageRow { .. }
+                | WKind::Field { .. } => {
                     focusables.push((focus_id(i, wd), [wd.x, wd.y, wd.w, wd.h], wd.list));
                 }
                 _ => {}
@@ -4569,6 +4845,7 @@ impl OptionsUi {
             self.focus = Some(next_id.clone());
             self.focus_from_keyboard = true;
             self.can_change_value = matches!(next_id, FocusId::Slider(_));
+            self.sync_field(s);
             if *in_list {
                 if rect[1] < top {
                     self.scroll -= (top - rect[1]) + 4.0;
@@ -4623,6 +4900,7 @@ impl OptionsUi {
                 self.focus_from_keyboard = true;
                 self.can_change_value = false;
             }
+            self.sync_field(s);
             return Vec::new();
         }
 
@@ -4664,6 +4942,7 @@ impl OptionsUi {
                 self.focus_from_keyboard = true;
                 self.can_change_value = false;
             }
+            self.sync_field(s);
             return Vec::new();
         }
 
@@ -4762,6 +5041,11 @@ impl OptionsUi {
                                 events.push(Event::Changed);
                             }
                         }
+                        Act::NativeAdd(..) | Act::NativeRemove(..) => {
+                            events.extend(self.change_list(s, &act));
+                            self.relayout();
+                        }
+                        Act::NativeField(..) => {}
                         Act::NativeSetting(i, j) => {
                             let setting = s
                                 .mods
@@ -4829,6 +5113,106 @@ mod tests {
 
     /// A renderer whose destination offers nothing and whose display reports nothing.
     const NONE: EffectiveOutput = EffectiveOutput::NONE;
+
+    #[test]
+    fn a_mods_text_fields_take_typing_and_its_lists_add_and_remove_rows() {
+        use crate::mod_list::{NativeSetting, NativeSettingValue as V};
+        use winit::keyboard::KeyCode as K;
+        let setting = |key: &str, value: V| NativeSetting {
+            key: key.into(),
+            label: key.into(),
+            tooltip: None,
+            category: None,
+            value,
+            show_when: None,
+        };
+        let mut s = Settings::default();
+        s.mods.installed.push(crate::mod_list::Installed {
+            id: "native".into(),
+            title: "Native 1.0".into(),
+            description: String::new(),
+            problem: None,
+            dev: false,
+            native: Some(crate::mod_list::NativePage {
+                settings: vec![
+                    setting(
+                        "prefix",
+                        V::Text {
+                            value: "a".into(),
+                            max_len: 3,
+                        },
+                    ),
+                    setting(
+                        "skip",
+                        V::TextList {
+                            values: Vec::new(),
+                            max_len: 16,
+                            most: 2,
+                        },
+                    ),
+                ],
+                ..Default::default()
+            }),
+        });
+        let atlas = HudAtlas::build(&crate::resource_source::ResourceSource::directory(
+            std::path::PathBuf::from("/nonexistent/horizon-test-assets"),
+        ))
+        .unwrap();
+        let value = |s: &Settings, j: usize| {
+            s.mods.installed[0].native.as_ref().unwrap().settings[j]
+                .value
+                .clone()
+        };
+        let entries = |s: &Settings| match value(s, 1) {
+            V::TextList { values, .. } => values,
+            other => panic!("{other:?}"),
+        };
+        let mut ui = OptionsUi::default();
+        ui.show(Page::NativeMod(0));
+        assert!(!ui.typing());
+
+        ui.focus = Some(FocusId::Act(Act::NativeField(0, 0, 0)));
+        assert!(ui.typing());
+        let events = ui.key(&mut s, &atlas, K::KeyB, Some("b"));
+        assert_eq!(events, [Event::NativeSetting(0, 0)]);
+        ui.key(&mut s, &atlas, K::KeyC, Some("cd"));
+        ui.key(&mut s, &atlas, K::Backspace, None);
+        assert!(matches!(value(&s, 0), V::Text { value, .. } if value == "ab"));
+
+        ui.focus = Some(FocusId::Act(Act::NativeAdd(0, 1)));
+        let events = ui.key(&mut s, &atlas, K::Enter, None);
+        assert!(events.contains(&Event::NativeSetting(0, 1)), "{events:?}");
+        ui.type_text(&atlas, "stone");
+        assert_eq!(ui.take_typed(&mut s), [Event::NativeSetting(0, 1)]);
+        assert_eq!(entries(&s), ["stone"]);
+
+        for _ in 0..2 {
+            ui.focus = Some(FocusId::Act(Act::NativeAdd(0, 1)));
+            ui.key(&mut s, &atlas, K::Enter, None);
+        }
+        assert_eq!(entries(&s), ["stone", ""], "the list stops at its most");
+
+        ui.focus = Some(FocusId::Act(Act::NativeRemove(0, 1, 0)));
+        ui.key(&mut s, &atlas, K::Enter, None);
+        assert_eq!(entries(&s), [""]);
+
+        // An arrow that reaches a field readies it for pasted and composed text.
+        ui.focus = Some(FocusId::Act(Act::NativeAdd(0, 1)));
+        ui.key(&mut s, &atlas, K::ArrowUp, None);
+        assert!(ui.focused_field().is_some());
+        assert!(ui.focused_box().is_some());
+
+        // A character typing cannot enter stays through focus and a cursor key.
+        let V::Text { value: held, .. } =
+            &mut s.mods.installed[0].native.as_mut().unwrap().settings[0].value
+        else {
+            panic!("a text setting");
+        };
+        *held = "\u{a7}a".into();
+        ui.focus = Some(FocusId::Act(Act::NativeField(0, 0, 0)));
+        ui.key(&mut s, &atlas, K::ArrowLeft, None);
+        assert!(matches!(value(&s, 0), V::Text { value, .. } if value == "\u{a7}a"));
+    }
 
     #[test]
     fn pack_options_leave_with_a_change_and_with_nothing_after_its_undo() {

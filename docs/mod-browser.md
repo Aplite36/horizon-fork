@@ -95,7 +95,17 @@ the panel is closed, what is picked stays in view as chips under **Filters**, ea
 **Clear filters**. A project's page shows its categories. A Java instance's tabs always search Modrinth for its version and
 loader, with the version and loader filters. A Horizon instance searching Modrinth's Java mods sees them all, each
 marked **Works**, **Partly** or **Doesn't run in Horizon** once its jar is checked; **Show everything** adds what was
-made for other Minecraft versions. Each result is an index row: its summary, author,
+made for other Minecraft versions.
+
+**A project by its name.** Searching Modrinth for `#slug` or `#id` (`#pvc-plus`, `#oKsOeGEg`) asks for that one
+project (`GET /project/{id|slug}`), as Prism Launcher does: Modrinth's search leaves unlisted projects out. It is
+listed when it is of the tab's kind, whatever the filters and **Show everything** say, with how well it runs;
+which of its files is installed follows the usual rules. Only its listed versions are offered: Modrinth's
+version list leaves unlisted ones out, and archived ones were withdrawn. A name Modrinth doesn't have finds nothing. The CLI
+(`mods search '#pvc-plus'`), MCP and the game's own **Select Resource Packs** → **Add** browser
+(`crates/horizon-client-render/src/pack_browser.rs`) read `#` the same way.
+
+Each result is an index row: its summary, author,
 downloads, source and licence, how well it runs (and why), **Page** (the project's page on its source) and
 **Install** (**Import** for a modpack). A registry result says **from Horizon** only when Horizon made it (author
 Horizon, source under github.com/horizon-rust: the site's "Official"); a contributor's reads **by <author>** alone. The Modpacks tab lists the imported packs first, with their coverage

@@ -705,9 +705,11 @@ impl Component {
                 color,
                 rest,
             } => {
+                // A potion an older client lacks goes out as none.
+                let potion = potion.and_then(ids::potion_down);
                 w.bool(potion.is_some());
                 if let Some(id) = potion {
-                    w.varint(*id);
+                    w.varint(id);
                 }
                 w.bool(color.is_some());
                 if let Some(color) = color {
@@ -2916,6 +2918,35 @@ mod tests {
                 }
             )]
         );
+    }
+
+    /// 26.3's `Potions` ends at `infested` (45); 26.4's `freezing` (46) and `long_freezing` (47) follow it.
+    #[test]
+    fn a_potion_an_older_client_lacks_is_written_as_no_potion() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        let written = |version: ServerVersion, potion: i32| {
+            let _down = ids::renumbering(version.ids().unwrap(), Way::Down);
+            let contents = Component::Potion {
+                potion: Some(potion),
+                color: None,
+                rest: Vec::new(),
+            };
+            let mut w = Writer::new();
+            write_value(component::POTION_CONTENTS, &contents, &mut w);
+            w.data
+        };
+        // Potion, colour, custom effects, and the custom name 1.21.1 has no field for.
+        for lacked in [46, 47] {
+            assert_eq!(written(ServerVersion::V26_3, lacked), [0, 0, 0, 0]);
+            assert_eq!(written(ServerVersion::V1_21_8, lacked), [0, 0, 0, 0]);
+            assert_eq!(written(ServerVersion::V1_21_1, lacked), [0, 0, 0]);
+        }
+        assert_eq!(written(ServerVersion::V26_3, 45), [1, 45, 0, 0, 0]);
+        assert_eq!(written(ServerVersion::V1_21_1, 45), [1, 45, 0, 0]);
+        assert_eq!(written(ServerVersion::V26_4, 46), [1, 46, 0, 0, 0]);
     }
 
     #[test]

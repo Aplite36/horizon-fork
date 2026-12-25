@@ -6222,9 +6222,12 @@ fn a_failed_record_leaves_the_written_chunks_with_their_poi() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("4,5"), "{error}");
-    // The writer keeps only the snapshot of the chunk it could not write.
-    let pending: Vec<_> = save.pending.lock().unwrap().keys().copied().collect();
-    assert_eq!(pending, [(Folder::Region, bad.0, bad.1)]);
+    // Only the failed chunk and its skipped POI remain pending.
+    let pending: HashSet<_> = save.pending.lock().unwrap().keys().copied().collect();
+    assert_eq!(
+        pending,
+        HashSet::from([(Folder::Region, bad.0, bad.1), (Folder::Poi, bad.0, bad.1)])
+    );
     // A fresh folder reads the disk only: the failed chunk's snapshot stays
     // readable in `save`.
     let on_disk = SaveDir::new(dir.clone(), LevelShape::OVERWORLD);
@@ -6236,6 +6239,48 @@ fn a_failed_record_leaves_the_written_chunks_with_their_poi() {
         assert_eq!(on_disk.read_record("poi", key.0, key.1).is_some(), written);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_skipped_poi_snapshot_stays_pending_until_the_pair_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || SaveDir::new(dir.path().into(), LevelShape::OVERWORLD);
+    let save = open();
+    let record = |value| {
+        Record::Tag(Arc::new(NamedTag {
+            name: "".into(),
+            tag: Tag::compound([("version", value)]),
+        }))
+    };
+    let write = |terrain, poi| {
+        save.queue_with_poi(
+            Folder::Region,
+            vec![((3, 5), record(terrain))],
+            vec![record(Tag::Int(poi))],
+            true,
+        )
+    };
+    let read = |source: &SaveDir, folder| {
+        source
+            .try_read_record_raw(folder, 3, 5)
+            .unwrap()
+            .unwrap()
+            .tag
+            .get("version")
+            .unwrap()
+            .clone()
+    };
+    write(Tag::Int(1), 1).unwrap();
+    assert!(write(Tag::List(vec![Tag::End]), 2).is_err());
+    let disk = open();
+    assert_eq!(read(&disk, "region"), Tag::Int(1));
+    assert_eq!(read(&disk, "poi"), Tag::Int(1));
+    assert_eq!(read(&save, "poi"), Tag::Int(2));
+    write(Tag::Int(2), 2).unwrap();
+    save.flush_durable().unwrap();
+    let disk = open();
+    assert_eq!(read(&disk, "region"), Tag::Int(2));
+    assert_eq!(read(&disk, "poi"), Tag::Int(2));
 }
 
 #[test]
@@ -6528,6 +6573,28 @@ fn a_chunk_from_before_1_17_loads_the_entities_it_keeps() {
     assert_eq!(ids, [Some("minecraft:minecart".to_owned())]);
     // There is no `entities/` record for it: these are all it has.
     assert!(save.load_entities(0, 0).is_empty());
+    // A damaged separate record must not displace the inline minecart at admission.
+    write_old_record(
+        &save,
+        "entities",
+        Tag::compound([("DataVersion", Tag::Int(WORLD_DATA_VERSION))]),
+    );
+    let save = Arc::new(save);
+    let mut chunk = chunk;
+    save.read_chunk_entities(&mut chunk);
+    assert!(chunk.entity_read == crate::chunk::EntityRead::Damaged);
+    super::backend_tests::streaming(save.clone()).save_finished(chunk);
+    save.flush().unwrap();
+    let reopened = SaveDir::new(save.root.clone(), LevelShape::OVERWORLD);
+    assert_eq!(
+        reopened
+            .try_load_entities(0, 0)
+            .unwrap()
+            .iter()
+            .map(id)
+            .collect::<Vec<_>>(),
+        ids
+    );
     let _ = std::fs::remove_dir_all(&world);
 }
 
@@ -7265,9 +7332,7 @@ fn failed_entity_erase_stays_eligible_for_retry_until_persisted() {
     assert_eq!(backend.delete_attempts.load(Ordering::SeqCst), 2);
 }
 
-/// `try_load_entities` distinguishes a genuinely absent record (`Ok(vec![])`) from one that this
-/// version cannot read (`Err`), keeps that record protected in `failed_entity_reads`,
-/// and clears the failure mark once a subsequent read succeeds.
+/// A failed read protects just that column. The next load can use a repaired record.
 #[test]
 fn try_load_entities_distinguishes_missing_from_read_failure() {
     let tmp = tempfile::tempdir().unwrap();
@@ -7296,11 +7361,15 @@ fn try_load_entities_distinguishes_missing_from_read_failure() {
         "an entity record of unknown compression must return Err, not Ok(empty)"
     );
     // Writing an empty list must not clobber the protected record.
-    save.save_entities(vec![((0, 0), Vec::new())]).unwrap();
+    let save = Arc::new(save);
+    let mut chunk = Chunk::empty(0, 0);
+    save.read_chunk_entities(&mut chunk);
+    super::backend_tests::streaming(save.clone()).save_finished(chunk);
+    save.flush().unwrap();
     assert_eq!(std::fs::read(&region_path).unwrap(), unknown);
 
     // Once the file is removed and its cached handle evicted, a fresh read succeeds
-    // and clears `failed_entity_reads`, allowing subsequent writes to persist.
+    // and its own snapshot can be written.
     std::fs::remove_file(&region_path).unwrap();
     save.entity_regions.lock().unwrap().regions.clear();
     assert!(save.try_load_entities(0, 0).unwrap().is_empty());
@@ -7311,6 +7380,52 @@ fn try_load_entities_distinguishes_missing_from_read_failure() {
     save.save_entities(vec![((0, 0), vec![cow.clone()])])
         .unwrap();
     assert_eq!(save.try_load_entities(0, 0).unwrap(), vec![cow]);
+}
+
+/// Only a record that an earlier build wrote marks its mobs' effects for the load to repair.
+#[test]
+fn effects_are_marked_in_an_entity_record_an_earlier_build_wrote() {
+    let tmp = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(tmp.path().to_path_buf(), LevelShape::OVERWORLD);
+    let pig = || {
+        Tag::compound([
+            ("id", string("minecraft:pig")),
+            ("active_effects", Tag::List(Vec::new())),
+        ])
+    };
+    let ridden = Tag::compound([
+        ("id", string("minecraft:boat")),
+        ("Passengers", Tag::List(vec![pig()])),
+    ]);
+    save.save_entities(vec![((0, 0), vec![ridden.clone()])])
+        .unwrap();
+    assert_eq!(save.load_entities(0, 0), vec![ridden.clone()]);
+
+    let mut old = save.read_record("entities", 0, 0).unwrap();
+    let Tag::Compound(root) = &mut old.tag else {
+        panic!("no record");
+    };
+    root.remove(&EFFECT_MODIFIERS_SAVED.into()).unwrap();
+    save.write_records_fenced(
+        "entities",
+        vec![((1, 0), Some(old))],
+        writes::Wait::All,
+        None,
+    )
+    .unwrap();
+    let mut marked = pig();
+    let Tag::Compound(map) = &mut marked else {
+        unreachable!();
+    };
+    map.insert(
+        crate::entity_nbt::EFFECTS_WITHOUT_MODIFIERS.into(),
+        Tag::Byte(1),
+    );
+    let expected = Tag::compound([
+        ("id", string("minecraft:boat")),
+        ("Passengers", Tag::List(vec![marked])),
+    ]);
+    assert_eq!(save.load_entities(1, 0), vec![expected]);
 }
 
 #[test]
@@ -7535,4 +7650,39 @@ fn saved_chunk_positions_reads_anvil_region_headers_across_positive_and_negative
         .collect();
     let want: BTreeSet<(i32, i32)> = expected.into_iter().map(|p| (p.x, p.z)).collect();
     assert_eq!(got, want);
+}
+
+#[test]
+fn dropping_an_accepted_terrain_batch_reports_a_stopped_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = Arc::new(SaveDir::new(dir.path().into(), LevelShape::OVERWORLD));
+    let (send, receive) = std::sync::mpsc::channel();
+    *save.writer.lock().unwrap() = Some(writes::Writer {
+        send,
+        thread: std::thread::spawn(|| {}),
+    });
+    save.queue(Folder::Region, vec![((3, 5), Record::Delete)], false)
+        .unwrap();
+    assert!(!save.writes_finished().unwrap());
+    assert_eq!(save.active_chunk_writes(), 1);
+    let (waiting, started) = mpsc::channel();
+    save.outstanding.before_flush_wait.set(waiting).unwrap();
+    let (done, result) = mpsc::channel();
+    let reader = save.clone();
+    let waiter = std::thread::spawn(move || {
+        done.send(reader.flush().map_err(|e| e.to_string()))
+            .unwrap();
+    });
+    let limit = std::time::Duration::from_secs(5);
+    // The signal is sent with the count locked. Dropping the receipt
+    // cannot take that lock until the waiter enters the condition wait.
+    started.recv_timeout(limit).unwrap();
+    drop(receive);
+    assert_eq!(
+        result.recv_timeout(limit).unwrap().unwrap_err(),
+        "the region writer stopped"
+    );
+    waiter.join().unwrap();
+    assert_eq!(save.active_chunk_writes(), 0);
+    assert!(save.writes_finished().is_err());
 }

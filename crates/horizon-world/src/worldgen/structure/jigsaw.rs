@@ -367,9 +367,9 @@ fn template_jigsaws<'a>(
         .jigsaws(palette, &|state| resources.jigsaw_horizontal(state))
         .iter()
         .map(|j| {
-            let relative = StructureTemplate::transform(j.info.pos, Mirror::None, rotation, [0; 3]);
+            let relative = StructureTemplate::transform(j.pos, Mirror::None, rotation, [0; 3]);
             let pos = std::array::from_fn(|i| relative[i] + position[i]);
-            let state = resources.transforms.rotate(j.info.state, rotation);
+            let state = resources.transforms.rotate(j.state, rotation);
             let orientation = resources
                 .registry
                 .state(state)

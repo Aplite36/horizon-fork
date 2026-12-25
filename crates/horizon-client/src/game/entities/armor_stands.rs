@@ -1483,7 +1483,16 @@ impl Game<'_> {
             }
             return Ok(());
         }
+        // `Entity.rideTick`: a passenger ticks from rest, then its vehicle
+        // seats it (`position_riders`). Before the mods hear of the tick: a
+        // velocity they set in it counts.
+        // A stand whose vehicle is gone rides nothing (`ServerLevel.tick`).
         let id = self.armor_stands[i].id;
+        let vehicle = self.armor_stands[i].vehicle;
+        let riding = vehicle.is_some_and(|v| self.passenger_object_present(v));
+        if riding && self.armor_stands[i].velocity != Vec3::ZERO {
+            self.armor_stands[i].velocity = Vec3::ZERO;
+        }
         let ticks = self.native_tick_pre_one(round, id, "minecraft:armor_stand");
         // The Pre hook had `&mut self` and may have added or moved an
         // obstacle: the pass's grid and rest answer predate it, so drop
@@ -1651,9 +1660,8 @@ impl Game<'_> {
         // ArmorStand.travel: a marker or a NoGravity stand does not move.
         // The pass's grid holds the boxes that stop a stand's move (a
         // living shulker, a boat, a happy ghast held still), gathered at
-        // the first stand that travels; a server's stand rides nothing
-        // (`vehicle` is set on a server's client only), but mobs can ride
-        // it (`/ride`): `isPassengerOfSameVehicle` leaves those riders out.
+        // the first stand that travels; mobs can ride it (`/ride`):
+        // `isPassengerOfSameVehicle` leaves those riders out.
         let travels = !self.armor_stands[i].marker && !self.armor_stands[i].no_gravity;
         if travels && pass.obstacles.is_none() {
             pass.obstacles = Some(self.stand_entity_collisions());
@@ -1666,7 +1674,7 @@ impl Game<'_> {
                 .get_or_insert_with(|| !self.stand_obstacles_exist());
             self.stand_rest_key(i, free)
         };
-        if rest_key.is_some() && rest_key == self.armor_stands[i].rest {
+        if !riding && rest_key.is_some() && rest_key == self.armor_stands[i].rest {
             {
                 let a = &self.armor_stands[i];
                 if a.previous != a.position || a.previous_yaw != a.yaw || !a.speed_instance {
@@ -1802,7 +1810,8 @@ impl Game<'_> {
         self.armor_stands[i].apply_honey_slide(&self.world, self.res.facts());
         self.armor_stands[i].stick_in_blocks(&self.world, self.res.facts());
         let a = &mut self.armor_stands[i];
-        if in_water {
+        // `LivingEntity.rideTick` forgets the fall after the tick.
+        if in_water || riding {
             a.enchantment_fall_distance = 0.0;
         } else {
             a.enchantment_fall_distance += (a.previous.y - a.position.y).max(0.0);
@@ -5612,3 +5621,7 @@ mod stand_shulker_join_order_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "armor_stands/riding_tests.rs"]
+mod riding_tests;

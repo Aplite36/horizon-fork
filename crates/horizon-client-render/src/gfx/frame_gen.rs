@@ -534,6 +534,50 @@ impl FrameGen {
 }
 
 impl super::Renderer {
+    /// A native pack's post chain on the world just drawn, with and without frame generation. Under
+    /// `[frame] antialiasing = "engine"` TAA, while it is on, resolves the picture the last pass
+    /// drew; else that pass draws the picture as without the key.
+    pub(super) fn run_native_post(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        world: (&wgpu::TextureView, &wgpu::TextureView),
+        window: [u32; 2],
+        camera: glam::DVec3,
+        motion: Option<&wgpu::TextureView>,
+    ) {
+        let Some(native) = &mut self.external else {
+            return;
+        };
+        let taa = (self.executor.is_some_and(|c| c.chain_resolve))
+            .then(|| self.world_post.taa_output())
+            .flatten();
+        native.run_post(external::WorldPost {
+            device: &self.device,
+            encoder,
+            world,
+            size: self.world_post.size().unwrap_or([1, 1]),
+            display: self.world_post.resolved_size().unwrap_or([1, 1]),
+            window,
+            scene: self.ray_scene.as_ref().map(|s| (s, camera)),
+            motion,
+            taa,
+        });
+        if let Some((drawn, picture)) = taa.and_then(|_| native.taa_source()) {
+            self.world_post.set_taa_source(&self.device, &drawn);
+            self.world_post.resolve_taa_onto(
+                &self.device,
+                &self.queue,
+                &mut self.uploads,
+                encoder,
+                picture.texture(),
+                self.own_timing.as_mut(),
+            );
+        } else if taa.is_some() {
+            // No video memory for the pack's targets: the history skips this frame, so it starts again.
+            self.world_post.forget_history();
+        }
+    }
+
     /// Frame generation's part of a frame once the world is drawn (`scaled`): the world at the
     /// screen's size becomes the real frame's on `view_target` (`target`'s), and the made
     /// frame is drawn onto `generated`, the hand and HUD over it (`overlay`) as over the real

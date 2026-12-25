@@ -42,6 +42,7 @@ pub mod prepared_files;
 pub mod provenance;
 pub mod random;
 pub mod release;
+pub mod room;
 pub mod run;
 pub mod settings_file;
 pub mod storage;

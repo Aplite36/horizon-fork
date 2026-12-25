@@ -105,16 +105,18 @@ impl Game<'_> {
         player: mod_api::PlayerRef,
         input: PlayerInput,
     ) -> Option<SimulatedMove> {
-        let body = self.native_bot_tick(player, input)?;
+        let body = self.native_bot_tick(player, input, false)?;
         Some(simulated_move(&body))
     }
 
     /// One tick of `input` on `player`'s body, from where it stands, as the client's own
-    /// movement code plays it. Nothing is written: the body comes back for the caller.
+    /// movement code plays it. `held_up` (`PlayerRef::hold_up`): it doesn't fall in this tick, nor
+    /// is a landing one. Nothing is written: the body comes back for the caller.
     fn native_bot_tick(
         &mut self,
         player: mod_api::PlayerRef,
         input: PlayerInput,
+        held_up: bool,
     ) -> Option<PlayerMotion> {
         if !self.native_authoritative() || !(input.yaw.is_finite() && input.pitch.is_finite()) {
             return None;
@@ -131,6 +133,10 @@ impl Game<'_> {
         body.pitch = input.pitch.clamp(-90.0, 90.0);
         if let Some([x, y, z]) = input.velocity {
             body.velocity = Vec3::new(x, y, z);
+        }
+        if held_up {
+            // Further below zero than one tick can fall: a landing in it has fallen nothing.
+            body.fall_distance = -1.0E6;
         }
         // Game.sync_player_body's part that depends on the blocks, as the replay does.
         body.nudge = crate::game::closest_space_nudge(&body, &self.world, self.mob_suffocation());
@@ -149,6 +155,9 @@ impl Game<'_> {
         }
         .replayed_tick(keys, sprints(&input))
         .ok()?;
+        if held_up {
+            body.fall_distance = 0.0;
+        }
         Some(body)
     }
 
@@ -165,7 +174,9 @@ impl Game<'_> {
             return None;
         }
         let index = self.fake_guest_index(player)?;
-        let body = self.native_bot_tick(player, input)?;
+        let hub = &self.lan.as_ref()?.hub;
+        let held_up = hub.held_up(&hub.guests[index]);
+        let body = self.native_bot_tick(player, input, held_up)?;
         let result = simulated_move(&body);
         // The tick's own state, as the guest record keeps it for the next call and for the
         // server's tick: a shift input, a double jump's flight, and a glide that started or
@@ -631,6 +642,53 @@ mod tests {
                 game.player_apply_move(player, turned).is_none(),
                 "a real player's client owns its movement"
             );
+            // It falls, unless a mod holds it up (`PlayerRef::hold_up`).
+            edit_guest(game, conn, |guest| {
+                guest.abilities.flying = false;
+                guest.position = [8.5, 100.0, 8.5];
+            });
+            let chunk = horizon_client::chunk::Chunk::empty(0, 0);
+            game.streaming.insert_remote(&mut game.world, chunk);
+            let mut fallen = |held: bool| {
+                if held {
+                    assert!(game.player_hold_up(fake));
+                }
+                for _ in 0..2 {
+                    game.player_apply_move(fake, input(0.0, 0.0)).unwrap();
+                }
+                let guest = game.lan.as_ref().unwrap().hub.guest(conn).unwrap();
+                guest.motion.as_ref().unwrap().fall_distance
+            };
+            let fell = fallen(false);
+            assert!(fell > 0.0, "{fell}");
+            assert_eq!(fallen(true), 0.0);
+            // Nor does a landing hurt it, even one that falls the whole way in its one tick.
+            let stone = game.pack.assets.registry.default_state("minecraft:stone");
+            game.world.set(8, 63, 8, stone.unwrap()).unwrap();
+            let mut lands = |held: bool| {
+                game.lan.as_mut().unwrap().hub.ticks += 40;
+                edit_guest(game, conn, |guest| {
+                    guest.game_mode = 0;
+                    guest.position = [8.5, 80.0, 8.5];
+                    guest.on_ground = false;
+                    guest.motion.as_mut().unwrap().fall_distance = 0.0;
+                });
+                if held {
+                    assert!(game.player_hold_up(fake));
+                }
+                let health = |game: &Game<'_>| {
+                    let guest = game.lan.as_ref().unwrap().hub.guest(conn).unwrap();
+                    guest.motion.as_ref().unwrap().health.health()
+                };
+                let before = health(game);
+                let mut dive = input(0.0, 0.0);
+                dive.velocity = Some([0.0, -20.0, 0.0]);
+                assert!(game.player_apply_move(fake, dive).unwrap().on_ground);
+                before - health(game)
+            };
+            assert_eq!(lands(true), 0.0);
+            let hurt = lands(false);
+            assert!(hurt > 0.0, "{hurt}");
             assert!(game.player_remove_fake(fake));
             assert!(game.player_apply_move(fake, turned).is_none());
             assert!(game.player_simulate_move(fake, turned).is_none());

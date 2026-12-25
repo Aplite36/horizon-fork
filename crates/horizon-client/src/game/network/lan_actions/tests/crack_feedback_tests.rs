@@ -951,3 +951,129 @@ fn a_guest_turning_creative_mid_dig_keeps_started_dig_until_stop() {
         },
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn substituted_snow_bricks_break_on_start_alone() {
+    #[derive(Clone, Default)]
+    struct Snow(std::sync::Arc<std::sync::Mutex<Events>>);
+    #[derive(Default)]
+    struct Events {
+        harvest: Vec<u32>,
+        speed: Vec<u32>,
+        vanilla: Vec<f32>,
+        slow: bool,
+    }
+    #[mod_api::horizon_part]
+    impl mod_api::BlockPart for Snow {
+        fn destroy_progress(
+            &self,
+            _: mod_api::HostSide<'_>,
+            event: &mut mod_api::DestroyProgressEvent,
+        ) -> Option<f32> {
+            self.0.lock().unwrap().vanilla.push(event.vanilla);
+            None
+        }
+    }
+    struct SnowMod(Snow);
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for SnowMod {
+        fn player_harvest_check(
+            &self,
+            _: mod_api::HostSide<'_>,
+            event: &mut mod_api::PlayerHarvestCheckEvent,
+        ) {
+            self.0.0.lock().unwrap().harvest.push(event.state);
+        }
+        fn player_break_speed(
+            &self,
+            _: mod_api::HostSide<'_>,
+            event: &mut mod_api::PlayerBreakSpeedEvent,
+        ) -> mod_api::Flow {
+            let mut events = self.0.0.lock().unwrap();
+            events.speed.push(event.state);
+            if events.slow {
+                event.new_speed = 2.0;
+            }
+            mod_api::Flow::Continue
+        }
+        fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+            let key = r.block_key("minecraft:snow_bricks");
+            r.block_part(key, self.0.clone());
+        }
+    }
+    let snow_part = Snow::default();
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+        "snow-progress",
+        Box::new(SnowMod(snow_part.clone())),
+    )]
+    .into();
+    crate::entry::install_client_hooks();
+    crate::game::api_values::install_parts(&mods).unwrap();
+    mod_platform::testing::with_mods(mods, || {
+        with_dig_game(
+            "snow-bricks",
+            &[([0.5, 101.0, 0.5], "minecraft:overworld")],
+            |game, _, pos, _| {
+                crate::game::native_entity_refs::tests::resolve_parts(game).unwrap();
+                // The fixture inserted guest 1 directly. Reserve its id before loot spawns.
+                game.next_entity = game.next_entity.max(2);
+                let snow = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:snow_bricks")
+                    .unwrap();
+                let wall = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:snow_brick_wall")
+                    .unwrap();
+                game.world.set(0, 100, 0, snow).unwrap();
+                game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                    g.inventory[g.selected] = Some(horizon_client::items::ItemStack::new(
+                        "minecraft:diamond_shovel",
+                        1,
+                    ));
+                });
+                game.tick_guests();
+                // The same shovel cannot instantly mine real snow bricks or the
+                // diorite wall shown in place of a snow brick wall.
+                let real = game.as_guest(1, |g| g.destroy_progress(pos)).unwrap();
+                assert!(real < 1.0);
+                game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                    g.sender.older_client = Some(horizon_protocol::adapter::ServerVersion::V26_3);
+                });
+                game.world.set(0, 100, 0, wall).unwrap();
+                assert!(game.as_guest(1, |g| g.destroy_progress(pos)).unwrap() < 1.0);
+                game.world.set(0, 100, 0, snow).unwrap();
+                *snow_part.0.lock().unwrap() = Events {
+                    slow: true,
+                    ..Default::default()
+                };
+                let slowed = game.as_guest(1, |g| g.destroy_progress(pos)).unwrap();
+                {
+                    let mut events = snow_part.0.lock().unwrap();
+                    assert_eq!(events.harvest, [snow.0]);
+                    assert_eq!(events.speed, [snow.0]);
+                    assert_eq!(events.vanilla, [2.0 / 0.6 / 30.0]);
+                    assert_eq!(slowed, 2.0 / 0.2 / 30.0);
+                    *events = Events::default();
+                }
+                game.lan_guest_packet(
+                    1,
+                    S::PlayerAction(play::PlayerAction {
+                        action: 0,
+                        pos,
+                        direction: 1,
+                        sequence: 1,
+                    }),
+                );
+                game.tick_guests();
+                assert_eq!(snow_part.0.lock().unwrap().vanilla.last(), Some(&real));
+                assert!(game.res.facts().is_air(game.world.block(0, 100, 0)));
+            },
+        );
+    });
+}
