@@ -517,9 +517,10 @@ impl Game<'_> {
             }
             if !rocket {
                 // AbstractArrow's constructor evaluates piercing for this arrow,
-                // its loaded stack as the ammo.
+                // with one of the loaded stack as the ammo (`ArrowItem.createArrow`).
+                let one = Self::one_of(ammo);
                 let ctx = EffectContext {
-                    tool: Some(ammo),
+                    tool: Some(&one),
                     items: Some(world_items!(self)),
                     ..Default::default()
                 };
@@ -1135,7 +1136,7 @@ mod tests {
         );
     }
 
-    /// `AbstractArrow`'s constructor hands the loaded arrow to the crossbow's
+    /// `AbstractArrow`'s constructor hands one of the loaded stack to the crossbow's
     /// `projectile_piercing` requirements.
     #[test]
     #[ignore = "daily"]
@@ -1143,12 +1144,12 @@ mod tests {
         let named = serde_json::json!({"minecraft:projectile_piercing": [{
             "effect": {"type": "minecraft:add", "value": 4},
             "requirements": {"type": "minecraft:match_tool", "predicate": {
-                "items": "minecraft:arrow", "components": {"minecraft:custom_name": "Keep"}}},
+                "items": "minecraft:arrow", "count": 1, "components": {"minecraft:custom_name": "Keep"}}},
         }]});
         with_ammo_enchantments(&[("named", &named)], |game| {
-            for (name, pierce) in [("Keep", 4), ("Other", 0)] {
+            for (name, count, pierce) in [("Keep", 1, 4), ("Keep", 2, 4), ("Other", 1, 0)] {
                 let arrow = serde_json::json!({
-                    "id": ARROW, "components": {"minecraft:custom_name": name}});
+                    "id": ARROW, "count": count, "components": {"minecraft:custom_name": name}});
                 let mut crossbow = ItemStack::new(CROSSBOW, 1);
                 crossbow.enchant("ammo_test:named", 1);
                 crossbow.data_mut().charged =
@@ -1157,7 +1158,11 @@ mod tests {
                 let before = game.creatures.projectiles.len();
                 game.shoot_crossbow();
                 let arrow = game.creatures.projectiles[before..].first().unwrap();
-                assert_eq!(arrow.arrow.as_ref().unwrap().pierce, pierce, "{name}");
+                assert_eq!(
+                    arrow.arrow.as_ref().unwrap().pierce,
+                    pierce,
+                    "{name} {count}"
+                );
             }
         });
     }

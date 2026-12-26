@@ -13,8 +13,9 @@ small/large removal paths and their seam, negative/zero/large amounts and
 several random seeds. `--no-mending` leaves out Mending's XP repair and
 reproduces the Unbreaking corpus exactly.
 
-The requirement cases give an enchantment one `match_tool` requirement on each of the four
+The requirement cases give an enchantment one `match_tool` requirement on each of four
 effects that see an item (`item_damage`, `repair_with_xp`, `ammo_use`, `projectile_piercing`).
+The fifth, `block_experience`, is not covered.
 Vanilla must accept some of the stacks and refuse others for each requirement (#29078).
 """
 import argparse

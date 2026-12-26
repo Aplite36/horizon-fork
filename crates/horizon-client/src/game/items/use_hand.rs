@@ -1056,8 +1056,8 @@ impl Game<'_> {
                 intangible,
             );
             // AbstractArrow's constructor asks the weapon for its piercing count,
-            // with the drawn arrow as the ammo.
-            let pierce = self.bow_pierce(stack, &drawn);
+            // with one of the drawn arrows as the ammo (`ArrowItem.createArrow`).
+            let pierce = self.bow_pierce(stack, &Self::one_of(&drawn));
             if let Some(a) = arrow.arrow.as_mut() {
                 a.set_item(&drawn);
                 a.set_owner(Some(horizon_client::mobs::Who::Player));

@@ -117,7 +117,8 @@ fn a_piercing_bow_shoots_arrows_that_pierce_their_level() {
 }
 
 /// `AbstractArrow`'s constructor hands the drawn arrow to the weapon's
-/// `projectile_piercing` requirements: one arrow, not the stack it came from.
+/// `projectile_piercing` requirements: one arrow, not the stack it came from,
+/// also when the shot uses two.
 #[test]
 #[ignore = "daily"]
 fn a_bows_piercing_requirement_sees_the_drawn_arrow() {
@@ -128,8 +129,16 @@ fn a_bows_piercing_requirement_sees_the_drawn_arrow() {
         }]})
     };
     let (one, four) = (effects(1), effects(4));
-    with_ammo_enchantments(&[("one", &one), ("four", &four)], |game| {
-        for (enchantment, pierce) in [("ammo_test:one", 4), ("ammo_test:four", 0)] {
+    let mut two_used = effects(1);
+    two_used["minecraft:ammo_use"] =
+        serde_json::json!([{"effect": {"type": "minecraft:set", "value": 2}}]);
+    let defs = [("one", &one), ("four", &four), ("two_used", &two_used)];
+    with_ammo_enchantments(&defs, |game| {
+        for (enchantment, pierce) in [
+            ("ammo_test:one", 4),
+            ("ammo_test:four", 0),
+            ("ammo_test:two_used", 4),
+        ] {
             let mut bow = ItemStack::new("minecraft:bow", 1);
             bow.enchant(enchantment, 1);
             *game.held_mut() = Some(bow.clone());

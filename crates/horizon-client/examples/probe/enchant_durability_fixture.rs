@@ -88,7 +88,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// One of the four effects that see an item, whose enchantment `id` requires something of `tool`.
+/// One of four effects that see an item, whose enchantment `id` requires something of `tool`.
 fn requirement_value(
     enchantments: &Enchantments,
     items: &Items,
