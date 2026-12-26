@@ -199,7 +199,7 @@ use winit::{
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
-    window::{CursorGrabMode, Window, WindowId},
+    window::{CursorGrabMode, CustomCursor, Window, WindowId},
 };
 use {
     horizon_core::dimension::Dimension as LevelDimension,
@@ -1377,6 +1377,9 @@ struct Game<'a> {
     cursor: GuiPointer,
     /// The cursor icon the window shows (`widgets::take_cursor` each frame).
     cursor_icon: horizon_client::widgets::Cursor,
+    /// A transparent one-pixel cursor used while the pointer is captured. Keeping an actual
+    /// cursor selected prevents Windows from drawing a stale system cursor after reconnects.
+    hidden_cursor: Option<CustomCursor>,
     captured: bool,
     /// Native grab mode used by winit. Linux window managers can drop the
     /// grab without a focus event, leaving `captured` true but stale.
@@ -12174,6 +12177,7 @@ impl<'a> Game<'a> {
             legacy_block_suppressed: None,
             cursor: GuiPointer::default(),
             cursor_icon: horizon_client::widgets::Cursor::Arrow,
+            hidden_cursor: None,
             captured: false,
             capture_mode: None,
             regrab_on_refocus: false,

@@ -368,6 +368,33 @@ impl Game<'_> {
         };
         mob_passengers + guest_passengers + host_passenger
     }
+    /// What `Horse`, `AbstractChestedHorse` and `ZombieHorse.mobInteract` read
+    /// from the player before the hand is looked at: whether the player
+    /// sneaks (`Player.isSecondaryUseActive`) and whether the hand in use or
+    /// the off hand holds a golden dandelion.
+    fn mount_hand(&self) -> (bool, bool) {
+        let sneaking =
+            self.keys.held(Action::Sneak) || self.keys.raw(&winit::keyboard::KeyCode::ShiftRight);
+        let dandelion = [self.held(), self.offhand.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|s| &*s.item == "minecraft:golden_dandelion");
+        (sneaking, dandelion)
+    }
+    /// Whether a click with `item` ends at the mount's own feeding without the
+    /// mount eating. `Horse`, `AbstractChestedHorse` and `ZombieHorse.mobInteract`
+    /// return `fedFood`'s result, which is `PASS` then: no swing, the food
+    /// stays. A mount with a passenger (`isVehicle`) never reaches `fedFood`:
+    /// `AbstractHorse.mobInteract` hands the click to `Animal.mobInteract`,
+    /// which feeds it like any other animal.
+    pub(super) fn food_offered_to_mount(&self, index: usize, item: &str) -> bool {
+        let m = &self.mobs[index];
+        if m.rider.is_some() || self.mount_passenger_count(m.id) > 0 {
+            return false;
+        }
+        let (sneaking, dandelion) = self.mount_hand();
+        equine::offers_food(m, item, sneaking, dandelion)
+    }
     /// `AbstractHorse.mobInteract`. Returns whether the click was used.
     pub(super) fn interact_mount(&mut self, index: usize, item: &str) -> bool {
         let m = &self.mobs[index];
@@ -403,14 +430,9 @@ impl Game<'_> {
         if species == Species::SkeletonHorse && !m.extra.tame {
             return false;
         }
-        let sneaking =
-            self.keys.held(Action::Sneak) || self.keys.raw(&winit::keyboard::KeyCode::ShiftRight);
+        let (sneaking, dandelion) = self.mount_hand();
         // Horse / ZombieHorse.mobInteract: food is fed, and anything else in
         // hand makes an untamed one mad instead of seating the player.
-        let dandelion = [self.held(), self.offhand.as_ref()]
-            .into_iter()
-            .flatten()
-            .any(|s| &*s.item == "minecraft:golden_dandelion");
         let mut events = Vec::new();
         match equine::held_item(
             &mut self.mobs[index],
@@ -2716,6 +2738,79 @@ mod tests {
         assert!(game.interact_mob(target).unwrap(), "the saddle is used");
         assert!(game.mobs[0].extra.saddled(), "the saddle went on");
         assert!(game.mobs[0].persistent, "a clicked camel husk stays");
+    }
+
+    /// `Horse.mobInteract` returns `fedFood`'s result, which is `PASS` unless
+    /// the mount ate: a whole tamed adult horse offered wheat is not put in
+    /// love, is not mounted, keeps the wheat in the hand, and the arm does not
+    /// swing.
+    #[test]
+    #[ignore = "daily"]
+    fn a_whole_tamed_horse_offered_wheat_neither_loves_nor_mounts() {
+        let mut resources = None;
+        let Some(mut game) = server_game(&mut resources) else {
+            return;
+        };
+        mount(&mut game, "minecraft:horse", 7, [1.5, 64.0, -2.5], 7);
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:wheat", 2));
+        let swings = game.swings_started;
+        let click = || {
+            Some(crate::game::InteractTarget {
+                id: 7,
+                location: [0.0; 3],
+            })
+        };
+        assert!(
+            game.interact_mob(click()).unwrap(),
+            "the click ends at the horse's own food branch"
+        );
+        assert_eq!(
+            game.mobs[0].extra.in_love,
+            0,
+            "wheat does not put a whole horse in love"
+        );
+        assert_eq!(
+            game.inventory[game.selected].as_ref().map(|s| s.count),
+            Some(2),
+            "and stays in the hand"
+        );
+        assert_eq!(game.riding, None, "nobody is seated");
+        assert_eq!(game.swings_started, swings, "PASS: the arm does not swing");
+    }
+
+    /// A horse with a passenger is `isVehicle()`: `Horse.mobInteract` hands the
+    /// click to `Animal.mobInteract`, which breeds an adult with its food.
+    #[test]
+    #[ignore = "daily"]
+    fn wheat_offered_to_a_ridden_horse_still_puts_it_in_love() {
+        let mut resources = None;
+        let Some(mut game) = server_game(&mut resources) else {
+            return;
+        };
+        mount(&mut game, "minecraft:horse", 7, [1.5, 64.0, -2.5], 7);
+        let kind = game.res.mob_types().get("minecraft:horse").unwrap().clone();
+        let mut passenger =
+            horizon_client::mobs::Mob::new(8, kind, Vec3::new(1.5, 64.0, -2.5), 0.0);
+        passenger.extra.mount = Some(7);
+        game.mobs.push(passenger);
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:wheat", 2));
+        assert!(
+            game.interact_mob(Some(crate::game::InteractTarget {
+                id: 7,
+                location: [0.0; 3],
+            }))
+            .unwrap()
+        );
+        assert_eq!(
+            game.mobs[0].extra.in_love,
+            600,
+            "Animal.mobInteract breeds it"
+        );
+        assert_eq!(
+            game.inventory[game.selected].as_ref().map(|s| s.count),
+            Some(1),
+            "and takes one"
+        );
     }
 }
 

@@ -8488,6 +8488,12 @@ impl Game<'_> {
             self.swing_arm();
             return Ok(true);
         }
+        // Horse, AbstractChestedHorse and ZombieHorse.mobInteract return
+        // `fedFood`'s result: offered its food, the click ends there whether
+        // the mount ate or not.
+        if self.food_offered_to_mount(index, &item) {
+            return Ok(true);
+        }
         // PiglinAi.mobInteract: hand over barter currency to admire.
         if self.mobs[index].alive() && held.as_ref().is_some_and(|h| self.give_piglin(index, h)) {
             self.swing_arm();

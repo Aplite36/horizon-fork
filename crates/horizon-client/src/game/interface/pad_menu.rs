@@ -2162,6 +2162,7 @@ impl Game<'_> {
             return;
         }
         if let Some(window) = &self.window {
+            self.apply_native_cursor(window);
             window.set_cursor_visible(show && !self.captured);
         }
     }

@@ -634,6 +634,23 @@ pub fn held_item(
     dandelion: bool,
     events: &mut Vec<MobEvent>,
 ) -> Option<HeldItem> {
+    match hand_item(m, item, sneaking, dandelion) {
+        Some(HeldItem::Refused) => {
+            make_mad(m, events);
+            Some(HeldItem::Refused)
+        }
+        answer => answer,
+    }
+}
+
+/// Whether [`held_item`] answers [`HeldItem::Feed`] for the click: the hand
+/// holds the mount's food and nothing keeps the click from the food branch.
+pub fn offers_food(m: &Mob, item: &str, sneaking: bool, dandelion: bool) -> bool {
+    hand_item(m, item, sneaking, dandelion) == Some(HeldItem::Feed)
+}
+
+/// [`held_item`]'s answer, without the sound of a mount made mad.
+fn hand_item(m: &Mob, item: &str, sneaking: bool, dandelion: bool) -> Option<HeldItem> {
     let species = m.species();
     let checks_dandelion = match species {
         Species::Horse | Species::Donkey | Species::Mule => true,
@@ -661,7 +678,6 @@ pub fn held_item(
     if m.extra.tame {
         return None;
     }
-    make_mad(m, events);
     Some(HeldItem::Refused)
 }
 /// `RandomStandGoal`.
