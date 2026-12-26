@@ -2983,13 +2983,10 @@ impl<R: RandomSource> LootContext<'_, R> {
     /// `ItemPredicate.test`: `items` (an id, a tag or a list), `count`, exact
     /// `components` and the component `predicates`.
     fn item_matches(&self, p: &Value, stack: &ItemStack) -> bool {
-        // MinMaxBounds.Ints: a number is an exact bound.
-        let within = |bounds: &Value, n: u32| match bounds.as_i64() {
-            Some(exact) => i64::from(n) == exact,
-            None => {
-                bounds["min"].as_i64().is_none_or(|m| i64::from(n) >= m)
-                    && bounds["max"].as_i64().is_none_or(|m| i64::from(n) <= m)
-            }
+        let within = |bounds: &Value, n: u32| {
+            let tag = horizon_client_core::scoreboard::json_to_tag;
+            bounds.is_null()
+                || horizon_world::item_predicate::matches_int_bounds(n.into(), &tag(bounds))
         };
         let named = |id: &str| match id.strip_prefix('#') {
             Some(tag) => self.items.item_in_tag(tag, &stack.item),
@@ -3003,8 +3000,12 @@ impl<R: RandomSource> LootContext<'_, R> {
         };
         // EnchantmentsPredicate: each entry needs one of its enchantments (any
         // at all when it names none) at a level in range. Read here, as gameplay
-        // sees the levels: a mod may change them.
+        // sees the levels: a mod may change them. The component must exist.
         let enchants_ok = |entries: &Value| {
+            let removed = "!minecraft:enchantments";
+            if stack.data().is_some_and(|d| d.other(removed).is_some()) {
+                return false;
+            }
             entries.as_array().into_iter().flatten().all(|e| {
                 Self::enchant_pool(&self.items.enchantments, &e["enchantments"])
                     .iter()

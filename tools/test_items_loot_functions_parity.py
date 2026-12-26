@@ -135,7 +135,7 @@ PREDICATES = {
     'gravel': {'items': ['minecraft:shears']},
     'clay': {'items': '#minecraft:axes'},
     'coal': {'count': 1},
-    'flint': {'count': {'min': 2}},
+    'flint': {'count': {'min': 2.0}},
     'stick': enchanted(),
     'bone': enchanted(levels={'min': 3}),
     'string': enchanted(levels=2),
@@ -181,7 +181,11 @@ COMPONENT_PREDICATES = {
     'emerald': {'max_damage': {}},
     'quartz': {'unbreakable': {}},
     'diamond': {'custom_data': '{a:1}', 'damage': {'damage': 100}},
-    'apple': {'enchantments': [{'enchantments': 'minecraft:sharpness'}]},
+    'apple': {'enchantments': [{'enchantments': 'minecraft:sharpness', 'levels': {'min': 3.0}}]},
+    'bread': {'enchantments': []},
+    # A nested number keeps the smallest type that holds it.
+    'melon_slice': {'container': {'items': {'contains': [{'predicates': {'minecraft:custom_data': {'h': 1}}}]}}},
+    'carrot': {'bundle_contents': {'items': {'contains': [{'count': 3.0}]}}},
 }
 COMPONENT_TOOLS = [
     'stick', 'iron_axe', 'iron_axe[damage=100]', 'iron_axe[damage=220]', 'iron_axe[!damage]',
@@ -199,7 +203,10 @@ COMPONENT_TOOLS = [
     'written_book[written_book_content={title:"T",author:"Ada",generation:1}]',
     'written_book[written_book_content={title:"T",author:"Ada"}]',
     'music_disc_13', 'music_disc_cat', 'villager_spawn_egg[villager/variant="desert"]',
-    'villager_spawn_egg[villager/variant="plains"]', 'iron_axe[unbreakable={}]']
+    'villager_spawn_egg[villager/variant="plains"]', 'iron_axe[unbreakable={}]',
+    'iron_axe[enchantments={sharpness:2}]', 'iron_axe[!enchantments]',
+    'chest[container=[{slot:0,item:{id:"stick",components:{custom_data:{h:1b}}}}]]',
+    'chest[container=[{slot:0,item:{id:"stick",components:{custom_data:{h:1}}}}]]']
 PACK_FILES = {
     **shared.PACK_FILES,
     'item_modifier/lf_drop.json': DISCARD,

@@ -2,7 +2,6 @@
 //! (`horizon_world::loot`), and the map search an `exploration_map` leaves to the game.
 use super::*;
 use horizon_core::nbt::{Compound, JavaString, Tag};
-use horizon_world::item_predicate::eval_sub_predicate;
 use horizon_world::loot::{ExplorationMap, LootData, LootStack, nesting};
 use std::sync::{RwLock, Weak};
 
@@ -187,9 +186,8 @@ impl<R: RandomSource> LootContext<'_, R> {
         let Some(data) = self.items.loot_data() else {
             return false;
         };
-        let want = horizon_client_core::scoreboard::json_to_tag(want);
-        to_loot(&data, stack, &None)
-            .is_some_and(|stack| eval_sub_predicate(&*data, &stack, id, &want, 0))
+        let predicate = serde_json::json!({ "predicates": { id: want } });
+        to_loot(&data, stack, &None).is_some_and(|stack| data.item_matches(&predicate, &stack))
     }
 
     /// `FilteredFunction.run`.
