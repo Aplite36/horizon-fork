@@ -125,7 +125,8 @@ fn a_bows_piercing_requirement_sees_the_drawn_arrow() {
     let effects = |count: u32| {
         serde_json::json!({"minecraft:projectile_piercing": [{
             "effect": {"type": "minecraft:add", "value": 4},
-            "requirements": {"type": "minecraft:match_tool", "predicate": {"count": count}},
+            "requirements": {"type": "minecraft:match_tool", "predicate": {
+                "items": "minecraft:arrow", "count": count}},
         }]})
     };
     let (one, four) = (effects(1), effects(4));
