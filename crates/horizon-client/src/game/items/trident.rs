@@ -465,7 +465,7 @@ impl Game<'_> {
         // (`EnchantmentHelper.getPiercingCount`, `Math.max(0, count.intValue())`)
         // becomes the pierce level when above 0, cast to a byte.
         let ctx = horizon_client::enchant::EffectContext {
-            tool: Some(&one.item),
+            tool: Some(&one),
             items: Some(world_items!(self)),
             ..Default::default()
         };

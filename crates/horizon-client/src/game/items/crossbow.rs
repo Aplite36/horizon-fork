@@ -392,7 +392,7 @@ impl Game<'_> {
             let ammo_use = if self.creative {
                 0
             } else {
-                self.process_ammo_use(stack, &ammo.stack.item)
+                self.process_ammo_use(stack, &ammo.stack)
             };
             let ammo_count = i32::try_from(ammo.stack.count).unwrap_or(i32::MAX);
             let first_empty = ammo_use < 0 || ammo_use > ammo_count;
@@ -516,12 +516,18 @@ impl Game<'_> {
                 });
             }
             if !rocket {
-                // AbstractArrow's constructor evaluates piercing for this arrow.
+                // AbstractArrow's constructor evaluates piercing for this arrow,
+                // its loaded stack as the ammo.
+                let ctx = EffectContext {
+                    tool: Some(ammo),
+                    items: Some(world_items!(self)),
+                    ..Default::default()
+                };
                 let pierce = enchantments
                     .modify_value(
                         Some(&weapon),
                         "minecraft:projectile_piercing",
-                        &EffectContext::default(),
+                        &ctx,
                         &mut self.world.random,
                         0.0,
                     )
@@ -1127,6 +1133,33 @@ mod tests {
                 .is_none_or(|d| d.other(horizon_client::arrows::INTANGIBLE).is_none()),
             "the loaded arrow is tangible"
         );
+    }
+
+    /// `AbstractArrow`'s constructor hands the loaded arrow to the crossbow's
+    /// `projectile_piercing` requirements.
+    #[test]
+    #[ignore = "daily"]
+    fn a_crossbows_piercing_requirement_sees_the_loaded_arrow() {
+        let named = serde_json::json!({"minecraft:projectile_piercing": [{
+            "effect": {"type": "minecraft:add", "value": 4},
+            "requirements": {"type": "minecraft:match_tool", "predicate": {
+                "items": "minecraft:arrow", "components": {"minecraft:custom_name": "Keep"}}},
+        }]});
+        with_ammo_enchantments(&[("named", &named)], |game| {
+            for (name, pierce) in [("Keep", 4), ("Other", 0)] {
+                let arrow = serde_json::json!({
+                    "id": ARROW, "components": {"minecraft:custom_name": name}});
+                let mut crossbow = ItemStack::new(CROSSBOW, 1);
+                crossbow.enchant("ammo_test:named", 1);
+                crossbow.data_mut().charged =
+                    vec![horizon_client::item_data::stack_from_hover(&arrow).unwrap()];
+                *game.held_mut() = Some(crossbow);
+                let before = game.creatures.projectiles.len();
+                game.shoot_crossbow();
+                let arrow = game.creatures.projectiles[before..].first().unwrap();
+                assert_eq!(arrow.arrow.as_ref().unwrap().pierce, pierce, "{name}");
+            }
+        });
     }
 
     /// `ProjectileWeaponItem.useAmmo`'s `split(amount)` at load: an

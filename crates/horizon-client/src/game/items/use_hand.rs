@@ -993,7 +993,7 @@ impl Game<'_> {
         let ammo_use = if self.creative || count == 0 {
             0
         } else {
-            self.process_ammo_use(stack, &ammo.item)
+            self.process_ammo_use(stack, &ammo)
         };
         let ammo_count = i32::try_from(ammo.count).unwrap_or(i32::MAX);
         let first_empty = ammo_use < 0 || ammo_use > ammo_count;
@@ -1041,8 +1041,6 @@ impl Game<'_> {
                 p,
                 Some(horizon_client::mobs::Who::Player),
             );
-            // AbstractArrow's constructor asks the weapon for its piercing count.
-            let pierce = self.bow_pierce(stack, &ammo);
             // ProjectileWeaponItem.useAmmo: an amount of 0 (creative, or
             // Infinity's `ammo_use` set 0 for this ammo) draws the arrow
             // intangible, so it is CREATIVE_ONLY; the extra arrows of a
@@ -1057,6 +1055,9 @@ impl Game<'_> {
                 },
                 intangible,
             );
+            // AbstractArrow's constructor asks the weapon for its piercing count,
+            // with the drawn arrow as the ammo.
+            let pierce = self.bow_pierce(stack, &drawn);
             if let Some(a) = arrow.arrow.as_mut() {
                 a.set_item(&drawn);
                 a.set_owner(Some(horizon_client::mobs::Who::Player));
@@ -1185,7 +1186,7 @@ impl Game<'_> {
     /// `projectile_piercing` (Piercing, one entity per level).
     fn bow_pierce(&mut self, weapon: &ItemStack, ammo: &ItemStack) -> u8 {
         let ctx = horizon_client::enchant::EffectContext {
-            tool: Some(&ammo.item),
+            tool: Some(ammo),
             items: Some(world_items!(self)),
             ..Default::default()
         };

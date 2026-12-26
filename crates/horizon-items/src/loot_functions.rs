@@ -2,6 +2,7 @@
 //! (`horizon_world::loot`), and the map search an `exploration_map` leaves to the game.
 use super::*;
 use horizon_core::nbt::{Compound, JavaString, Tag};
+use horizon_core::random::LegacyRandom;
 use horizon_world::loot::{ExplorationMap, LootData, LootStack, nesting};
 use std::sync::{RwLock, Weak};
 
@@ -137,6 +138,91 @@ impl Items {
             .unwrap_or_else(|e| e.into_inner())
             .upgrade()
     }
+
+    /// `ItemPredicate.test`: `items` (an id, a tag or a list), `count`, exact
+    /// `components` and the component `predicates`.
+    pub(crate) fn item_matches(&self, p: &Value, stack: &ItemStack) -> bool {
+        let within = |bounds: &Value, n: u32| {
+            let tag = horizon_client_core::scoreboard::json_to_tag;
+            bounds.is_null()
+                || horizon_world::item_predicate::matches_int_bounds(
+                    n.into(),
+                    &tag(&without_nulls(bounds)),
+                )
+        };
+        let named = |id: &str| match id.strip_prefix('#') {
+            Some(tag) => self.item_in_tag(tag, &stack.item),
+            None => loot_namespaced(id) == *stack.item,
+        };
+        let items_ok = match &p["items"] {
+            Value::Null => true,
+            Value::String(id) => named(id),
+            Value::Array(ids) => ids.iter().filter_map(Value::as_str).any(named),
+            _ => false,
+        };
+        // EnchantmentsPredicate: each entry needs one of its enchantments (any
+        // at all when it names none) at a level in range. Read here, as gameplay
+        // sees the levels: a mod may change them. The component must exist.
+        let enchants_ok = |entries: &Value| {
+            let removed = "!minecraft:enchantments";
+            if stack.data().is_some_and(|d| d.other(removed).is_some()) {
+                return false;
+            }
+            entries.as_array().into_iter().flatten().all(|e| {
+                LootContext::<LegacyRandom>::enchant_pool(&self.enchantments, &e["enchantments"])
+                    .iter()
+                    .map(|id| stack.enchantment_level(id))
+                    .chain(
+                        stack
+                            .enchantments()
+                            .iter()
+                            .filter(|_| e["enchantments"].is_null())
+                            .map(|(_, level)| *level),
+                    )
+                    .any(|level| level > 0 && within(&e["levels"], level))
+            })
+        };
+        let predicates_ok = p["predicates"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .all(|(id, want)| match &*loot_namespaced(id) {
+                "minecraft:enchantments" => enchants_ok(want),
+                "minecraft:custom_data" => {
+                    horizon_world::loot::custom_data_matches(want, stack.custom_data())
+                }
+                id => self.component_matches(id, want, stack),
+            });
+        // DataComponentExactPredicate: the stack's value, or its item's, equals each.
+        let components_ok = p["components"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .all(|(id, want)| {
+                let id = loot_namespaced(id);
+                let wants = if id == "minecraft:custom_data" {
+                    custom_data_tags(want).unwrap_or_default()
+                } else {
+                    vec![horizon_client_core::scoreboard::json_to_tag(want)]
+                };
+                stack.component(&id, self).is_some_and(|have| {
+                    wants
+                        .iter()
+                        .any(|want| crate::item_data::same_component_value(&id, &have, want))
+                })
+            });
+        items_ok && within(&p["count"], stack.count) && components_ok && predicates_ok
+    }
+
+    /// `DataComponentPredicate.matches` of the predicate `id`, by the world's evaluator.
+    /// False without its loot data.
+    fn component_matches(&self, id: &str, want: &Value, stack: &ItemStack) -> bool {
+        let Some(data) = self.loot_data() else {
+            return false;
+        };
+        let predicate = serde_json::json!({ "predicates": { id: without_nulls(want) } });
+        to_loot(&data, stack, &None).is_some_and(|stack| data.item_matches(&predicate, &stack))
+    }
 }
 
 /// `stack` as the world's loot engine holds it, from its saved form ([`loot_of`] keeps only
@@ -178,16 +264,6 @@ impl<R: RandomSource> LootContext<'_, R> {
                     .is_some_and(|_active| self.modifiers(f, stack, map, random))
             })
         })
-    }
-
-    /// `DataComponentPredicate.matches` of the predicate `id`, by the world's evaluator.
-    /// False without its loot data.
-    pub(super) fn component_matches(&self, id: &str, want: &Value, stack: &ItemStack) -> bool {
-        let Some(data) = self.items.loot_data() else {
-            return false;
-        };
-        let predicate = serde_json::json!({ "predicates": { id: without_nulls(want) } });
-        to_loot(&data, stack, &None).is_some_and(|stack| data.item_matches(&predicate, &stack))
     }
 
     /// `FilteredFunction.run`.

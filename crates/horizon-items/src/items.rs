@@ -2891,7 +2891,7 @@ impl<R: RandomSource> LootContext<'_, R> {
                 .matches_block_state(c, self.block, self.properties),
             "minecraft:match_tool" => self
                 .held
-                .is_some_and(|held| self.item_matches(&c["predicate"], held)),
+                .is_some_and(|held| self.items.item_matches(&c["predicate"], held)),
             // `EnchantmentActiveCheck.test`: the ENCHANTMENT_ACTIVE
             // parameter, absent from every loot context vanilla builds
             // (only `Enchantment.locationContext` sets it), and absent
@@ -2987,80 +2987,6 @@ impl<R: RandomSource> LootContext<'_, R> {
             }
             _ => false,
         }
-    }
-    /// `ItemPredicate.test`: `items` (an id, a tag or a list), `count`, exact
-    /// `components` and the component `predicates`.
-    fn item_matches(&self, p: &Value, stack: &ItemStack) -> bool {
-        let within = |bounds: &Value, n: u32| {
-            let tag = horizon_client_core::scoreboard::json_to_tag;
-            bounds.is_null()
-                || horizon_world::item_predicate::matches_int_bounds(
-                    n.into(),
-                    &tag(&without_nulls(bounds)),
-                )
-        };
-        let named = |id: &str| match id.strip_prefix('#') {
-            Some(tag) => self.items.item_in_tag(tag, &stack.item),
-            None => loot_namespaced(id) == *stack.item,
-        };
-        let items_ok = match &p["items"] {
-            Value::Null => true,
-            Value::String(id) => named(id),
-            Value::Array(ids) => ids.iter().filter_map(Value::as_str).any(named),
-            _ => false,
-        };
-        // EnchantmentsPredicate: each entry needs one of its enchantments (any
-        // at all when it names none) at a level in range. Read here, as gameplay
-        // sees the levels: a mod may change them. The component must exist.
-        let enchants_ok = |entries: &Value| {
-            let removed = "!minecraft:enchantments";
-            if stack.data().is_some_and(|d| d.other(removed).is_some()) {
-                return false;
-            }
-            entries.as_array().into_iter().flatten().all(|e| {
-                Self::enchant_pool(&self.items.enchantments, &e["enchantments"])
-                    .iter()
-                    .map(|id| stack.enchantment_level(id))
-                    .chain(
-                        stack
-                            .enchantments()
-                            .iter()
-                            .filter(|_| e["enchantments"].is_null())
-                            .map(|(_, level)| *level),
-                    )
-                    .any(|level| level > 0 && within(&e["levels"], level))
-            })
-        };
-        let predicates_ok = p["predicates"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .all(|(id, want)| match &*loot_namespaced(id) {
-                "minecraft:enchantments" => enchants_ok(want),
-                "minecraft:custom_data" => {
-                    horizon_world::loot::custom_data_matches(want, stack.custom_data())
-                }
-                id => self.component_matches(id, want, stack),
-            });
-        // DataComponentExactPredicate: the stack's value, or its item's, equals each.
-        let components_ok = p["components"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .all(|(id, want)| {
-                let id = loot_namespaced(id);
-                let wants = if id == "minecraft:custom_data" {
-                    custom_data_tags(want).unwrap_or_default()
-                } else {
-                    vec![horizon_client_core::scoreboard::json_to_tag(want)]
-                };
-                stack.component(&id, self.items).is_some_and(|have| {
-                    wants
-                        .iter()
-                        .any(|want| crate::item_data::same_component_value(&id, &have, want))
-                })
-            });
-        items_ok && within(&p["count"], stack.count) && components_ok && predicates_ok
     }
     /// `EntryBase.getWeight`: `max(floor(weight + quality * luck), 0)`. The
     /// pool consumer keeps a candidate iff this is positive, so expansion

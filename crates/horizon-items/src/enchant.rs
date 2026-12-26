@@ -1347,8 +1347,8 @@ impl Enchantments {
     pub fn process_ammo_use(
         &self,
         weapon: &ItemStack,
-        ammo: &str,
-        items: Option<&Items>,
+        ammo: &ItemStack,
+        items: &Items,
         random: &mut LegacyRandom,
         amount: i32,
     ) -> i32 {
@@ -1357,7 +1357,7 @@ impl Enchantments {
         }
         let ctx = EffectContext {
             tool: Some(ammo),
-            items,
+            items: Some(items),
             ..Default::default()
         };
         self.modify_value(
@@ -1559,21 +1559,10 @@ impl Enchantments {
                 .into_iter()
                 .flatten()
                 .any(|t| self.condition(t, level, ctx, random)),
-            "minecraft:match_tool" => {
-                let Some(tool) = ctx.tool else { return false };
-                let items = &c["predicate"]["items"];
-                if items.is_null() {
-                    return true;
-                }
-                string_list(items)
-                    .iter()
-                    .any(|s| match s.strip_prefix('#') {
-                        Some(tag) => ctx.items.is_some_and(|i| {
-                            i.item_tags.get(tag).is_some_and(|t| t.contains(tool))
-                        }),
-                        None => s == tool,
-                    })
-            }
+            "minecraft:match_tool" => ctx
+                .tool
+                .zip(ctx.items)
+                .is_some_and(|(tool, items)| items.item_matches(&c["predicate"], tool)),
             "minecraft:damage_source_properties" => {
                 let p = &c["predicate"];
                 if let Some(direct) = p["is_direct"].as_bool()
@@ -1704,8 +1693,9 @@ fn location_holder_set(items: Option<&Items>, registry: &str, value: &Value) -> 
 #[derive(Clone, Copy, Default)]
 pub struct EffectContext<'a> {
     pub items: Option<&'a Items>,
-    /// The tool for `match_tool` (the enchanted item, or the ammo for ammo_use).
-    pub tool: Option<&'a str>,
+    /// The tool for `match_tool`, which also needs `items`: the enchanted
+    /// item, or the ammo for `ammo_use` and `projectile_piercing`.
+    pub tool: Option<&'a ItemStack>,
     /// Damage type id (e.g. `minecraft:fall`).
     pub damage_type: Option<&'a str>,
     pub is_direct: bool,
@@ -2046,10 +2036,13 @@ pub mod tests {
             ])
             .unwrap()
             .unwrap();
+        let items = Items::empty();
+        let arrow = ItemStack::new("minecraft:arrow", 1);
+        let spectral = ItemStack::new("minecraft:spectral_arrow", 1);
         let mut random = LegacyRandom::new(42);
         let mut bow = ItemStack::new("minecraft:bow", 1);
         assert_eq!(
-            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            enchantments.process_ammo_use(&bow, &arrow, &items, &mut random, 1),
             1,
             "no ammo_use enchantment uses the amount"
         );
@@ -2057,26 +2050,26 @@ pub mod tests {
             .enchantments
             .push(("test:free_plain".into(), 1));
         assert_eq!(
-            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            enchantments.process_ammo_use(&bow, &arrow, &items, &mut random, 1),
             0,
             "Infinity frees the plain arrow it names"
         );
         assert_eq!(
-            enchantments.process_ammo_use(&bow, "minecraft:spectral_arrow", None, &mut random, 1),
+            enchantments.process_ammo_use(&bow, &spectral, &items, &mut random, 1),
             1,
             "another arrow kind still uses one"
         );
         bow.data_mut().enchantments.clear();
         bow.data_mut().enchantments.push(("test:half".into(), 1));
         assert_eq!(
-            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            enchantments.process_ammo_use(&bow, &arrow, &items, &mut random, 1),
             0,
             "0.5 truncates to using none"
         );
         bow.data_mut().enchantments.clear();
         bow.data_mut().enchantments.push(("test:two".into(), 1));
         assert_eq!(
-            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            enchantments.process_ammo_use(&bow, &arrow, &items, &mut random, 1),
             2
         );
         bow.data_mut().enchantments.clear();
@@ -2084,7 +2077,7 @@ pub mod tests {
             .enchantments
             .push(("test:negative".into(), 1));
         assert_eq!(
-            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            enchantments.process_ammo_use(&bow, &arrow, &items, &mut random, 1),
             -2,
             "a negative amount stays negative, for split to grow the stack"
         );
@@ -2093,7 +2086,7 @@ pub mod tests {
             .enchantments
             .push(("test:negative_half".into(), 1));
         assert_eq!(
-            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            enchantments.process_ammo_use(&bow, &arrow, &items, &mut random, 1),
             0,
             "-0.5 truncates toward zero, like intValue"
         );
