@@ -8,7 +8,7 @@ to 0.1 to the side.
 
 Then, with a full inventory, she milks mobs, fills bowls, buckets, bottles, maps and compasses, and feeds and drinks what
 leaves a container. `ItemUtils.createFilledResult` and `Player.drop` throw what doesn't fit along the view, and a creative
-player drops nothing. After each click the held stack and the results in the inventory are counted.
+player drops nothing. After each click the held stack, the results in the inventory and the thrown item are read.
 
 The motion to the side is random, so only its kind is compared (still, pop, other), with the place the item started
 from; `check` pins that every case drops its items that way in vanilla. Horizon announces an item after its first tick,
@@ -90,20 +90,24 @@ HOPS = [name for name, _, _ in CASES]
 
 
 def full(name, held, result, mob=None, data='', *, throw='z+', look='0 0', creative=False, free=False, offhand='air',
-         block=None, use=None, clicks=1):
-    """Alice holds `held`, and stone in every other slot (one is empty with `free`), and clicks `mob`, the block at
-    0 -60 2 (`use='on'`) or the air at the pitch `use`."""
+         block=None, use=None, clicks=1, off=False, keep=False):
+    """Alice holds `held` (in the offhand with `off`), and stone in every other slot, and clicks `mob`, the block at
+    0 -60 2 (`use='on'`) or the air at the pitch `use`. `free` empties one slot; `keep` leaves what the case before put
+    there, and empties the next one."""
     setup = [*([f'setblock {block}'] if block else []), f'tp @s 0.5 -60 0.5 {look}',
-             f'gamemode {"creative" if creative else "survival"} @s', f'item replace entity @s hotbar.0 with {held}',
-             f'item replace entity @s hotbar.1 with minecraft:{"air" if free else "stone 64"}',
-             f'item replace entity @s weapon.offhand with minecraft:{offhand}']
+             f'gamemode {"creative" if creative else "survival"} @s', f'item replace entity @s hotbar.0 with {"minecraft:stone 64" if off else held}',
+             *([] if keep else [f'item replace entity @s hotbar.1 with minecraft:{"air" if free else "stone 64"}']),
+             f'item replace entity @s hotbar.2 with minecraft:{"air" if keep else "stone 64"}',
+             f'item replace entity @s weapon.offhand with {held if off else f"minecraft:{offhand}"}']
     if mob:
         setup.append(f'summon minecraft:{mob} 0.5 -60 2.5 {{NoAI:1b,Silent:1b{data}}}')
-    click = f'click-entity Alice minecraft:{mob}' if mob else 'use-on Alice 0 -60 2' if use == 'on' else f'use Alice {use}'
+    click = f'click-entity{"-off" if off else ""} Alice minecraft:{mob}' if mob else 'use-on Alice 0 -60 2' if use == 'on' else f'use Alice {use}'
     CASES.append((name, setup, [click] * clicks))
-    THROWS[name] = None if creative or free or throw is None else throw
-    READS[name] = ['data get entity @s Inventory[{Slot:0b}].count', 'data get entity @s Inventory[{Slot:0b}].id',
-                   f'execute if items entity @s container.* minecraft:{result}']
+    THROWS[name] = None if creative or free else throw
+    stack = 'equipment.offhand' if off else 'Inventory[{Slot:0b}]'
+    READS[name] = [f'data get entity @s {stack}.count', f'data get entity @s {stack}.id',
+                   f'execute if items entity @s container.* minecraft:{result}',
+                   *(f'data get entity @e[type=minecraft:item,limit=1] {path}' for path in ('Item', 'Thrower'))]
 
 
 FULL = [f'hotbar.{i}' for i in range(1, 9)] + [f'inventory.{i}' for i in range(27)]
@@ -111,6 +115,7 @@ MILK, STEW, STACKS = 'milk_bucket', 'mushroom_stew', '[minecraft:max_stack_size=
 full('milk-cow', 'minecraft:bucket 3', MILK, 'cow')
 full('milk-cow-look-left-up', 'minecraft:bucket 3', MILK, 'cow', look='90 -45', throw='x-')
 full('milk-cow-last-bucket', 'minecraft:bucket 1', MILK, 'cow', throw=None)
+full('milk-cow-offhand', 'minecraft:bucket 3', MILK, 'cow', off=True)
 full('milk-calf', 'minecraft:bucket 3', MILK, 'cow', ',Age:-24000', throw=None)
 full('milk-goat', 'minecraft:bucket 3', MILK, 'goat')
 full('milk-mooshroom', 'minecraft:bucket 3', MILK, 'mooshroom')
@@ -124,6 +129,7 @@ full('stew-creative', 'minecraft:bowl 3', STEW, 'mooshroom', creative=True)
 full('stew-creative-has-one', 'minecraft:bowl 3', STEW, 'mooshroom', creative=True, free=True, offhand=STEW)
 full('bucket-axolotl-creative', 'minecraft:water_bucket 1', 'axolotl_bucket', 'axolotl', creative=True)
 full('bucket-axolotl-creative-free', 'minecraft:water_bucket 1', 'axolotl_bucket', 'axolotl', creative=True, free=True)
+full('bucket-axolotl-creative-second', 'minecraft:water_bucket 1', 'axolotl_bucket', 'axolotl', creative=True, keep=True)
 full('bucket-axolotl-stack', f'minecraft:water_bucket{STACKS}', 'axolotl_bucket', 'axolotl')
 full('feed-axolotl-stack', f'minecraft:tropical_fish_bucket{STACKS}', 'water_bucket', 'axolotl')
 full('feed-axolotl-creative', 'minecraft:tropical_fish_bucket 1', 'water_bucket', 'axolotl', creative=True)
@@ -134,7 +140,11 @@ full('feed-nautilus-stack', f'minecraft:pufferfish_bucket{STACKS}', 'water_bucke
 full('feed-nautilus-last', 'minecraft:pufferfish_bucket 1', 'water_bucket', 'nautilus', throw=None)
 full('feed-nautilus-creative', 'minecraft:pufferfish_bucket 1', 'water_bucket', 'nautilus', creative=True)
 full('feed-nautilus-creative-free', 'minecraft:pufferfish_bucket 1', 'water_bucket', 'nautilus', creative=True, free=True)
-full('bucket-sulfur-cube', 'minecraft:bucket 3', 'sulfur_cube_bucket', 'sulfur_cube', ',Size:0')
+CUBE = ('minecraft:bucket 3', 'sulfur_cube_bucket', 'sulfur_cube', ',Size:0')
+full('bucket-sulfur-cube', *CUBE)
+full('bucket-sulfur-cube-creative', *CUBE, creative=True)
+full('bucket-sulfur-cube-creative-free', *CUBE, creative=True, free=True)
+full('bucket-sulfur-cube-creative-second', *CUBE, creative=True, keep=True)
 full('map', 'minecraft:map 3', 'filled_map', use=0)
 full('map-creative', 'minecraft:map 3', 'filled_map', use=0, creative=True)
 full('map-creative-free', 'minecraft:map 3', 'filled_map', use=0, creative=True, free=True)
@@ -143,6 +153,8 @@ full('compass', 'minecraft:compass 3', 'compass', use='on', block=LODESTONE)
 full('compass-creative', 'minecraft:compass 3', 'compass', use='on', block=LODESTONE, creative=True)
 full('drink-stack', 'minecraft:potion[minecraft:max_stack_size=16,minecraft:potion_contents={potion:"minecraft:water"},'
      'minecraft:consumable={consume_seconds:0.1,animation:"drink"}] 3', 'glass_bottle', use=0)
+full('drink-honey', 'minecraft:honey_bottle[minecraft:consumable={consume_seconds:0.1,animation:"drink"}] 3',
+     'glass_bottle', use=0)
 full('bottle-cauldron', 'minecraft:glass_bottle 3', 'potion', use='on', block='0 -60 2 minecraft:water_cauldron[level=3]')
 full('bottle-water', 'minecraft:glass_bottle 3', 'potion', use=90, block='0 -61 0 minecraft:water', look='0 90', throw='down')
 full('bottle-creative-has-one', 'minecraft:glass_bottle 3', 'potion', use='on', creative=True, free=True,
@@ -191,8 +203,8 @@ def shown(lines):
         if ':read chat' in line:
             # A value of `data get`, or how many `execute if items` found.
             found = re.search(r'conditional\.pass_count","with":\[(\d+)', line)
-            told = (found.group(1) if found else 'none' if 'conditional.fail' in line
-                    else ''.join(re.findall(r'"text":"([^"]+)"', line.split('"insertion":"Alice"', 1)[-1])))
+            told = (found.group(1) if found else 'none' if line.endswith('"color":"red"}')
+                    else ' '.join(re.findall(r'"text":"([^"]+)"', re.split(r'"insertion":"[^"]*"', line)[-1])))
             out.append(f'{line.split(" ")[1].removeprefix("step=")} {told}')
             continue
         match = ITEM.match(line)
@@ -226,7 +238,9 @@ def check(vanilla, vanilla_all):
     for case, throw in THROWS.items():
         drops = [line.split(' ', 1)[1] for line in vanilla if line.startswith(f'{case} drop')]
         reads = [line for line in vanilla if line.startswith(f'{case}:read')]
-        if drops != ([f'drop {throw}'] if throw else []) or len(reads) != len(READS[case]):
+        result = READS[case][2].split()[-1]
+        if (drops != ([f'drop {throw}'] if throw else []) or len(reads) != len(READS[case])
+                or (result in reads[3]) != bool(throw)):
             return f'{case} does not leave what it should: {drops} {reads}'
     for case in HOPS:
         drops = [line for line in vanilla if line.startswith(f'{case} from')]

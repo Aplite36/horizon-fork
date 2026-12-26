@@ -1151,19 +1151,7 @@ impl Game<'_> {
     /// `ItemUtils.createFilledResult`: replace one of the held stack.
     pub(super) fn fill_held(&mut self, filled: ItemStack) {
         if self.creative {
-            // Creative keeps its bottle and gains the filled copy only when
-            // it carries none like it (`Inventory.contains`: same item and
-            // components).
-            let contains = self
-                .inventory
-                .iter()
-                .flatten()
-                .chain(self.offhand.iter())
-                .chain(self.armor.iter().flatten())
-                .any(|s| s.same_item_same_components(&filled));
-            if !contains {
-                let _ = self.add_stack_to_inventory(filled);
-            }
+            self.filled_result(filled);
             return;
         }
         self.consume_held();

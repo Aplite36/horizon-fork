@@ -9209,7 +9209,6 @@ impl Game<'_> {
                 at: feet,
             }])?;
         }
-        self.swing_arm();
         match sound {
             // Sheep.shear: level.playSound(null, this, SHEEP_SHEAR, PLAYERS, 1, 1).
             // DyeItem.interactLivingEntity: level.playSound(player, sheep,
@@ -9276,6 +9275,8 @@ impl Game<'_> {
                 self.native_player_milk_entity(player, &name, mob.0 as i32, &mob.1);
             }
         }
+        // After the drops above, whose own swing it replaces (`SwingState.startIfAble`).
+        self.swing_arm();
         if let Some(stack) = armor_drop {
             // Mob.shearItem: PLAYER_SHEARED_EQUIPMENT with the armor and the wolf.
             let target = self.mob_entity(&self.mobs[index]);
