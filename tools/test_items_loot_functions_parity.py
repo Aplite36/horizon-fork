@@ -151,7 +151,8 @@ PREDICATES = {
 TOOLS = ['stick', 'shears', 'iron_axe', 'iron_axe[custom_name="Keep"]', 'iron_axe[custom_name="Other"]',
          'iron_axe[enchantments={sharpness:3}]', 'iron_axe[enchantments={smite:2}]',
          'iron_axe[enchantments={unbreaking:2,sharpness:1},custom_name="Keep"]', 'iron_axe[lore=["x"]]',
-         'enchanted_book[stored_enchantments={sharpness:3}]']
+         'enchanted_book[stored_enchantments={sharpness:3}]', 'mainhand']
+
 
 def has_stick(count):
     return {'items': {'contains': [{'items': 'minecraft:stick', 'count': count}]}}
@@ -270,12 +271,14 @@ def program():
         cmd(f'/setblock {at} air destroy', f'{color}: break', 1)
         cmd(f'/data get entity {drops} Item', f'{color}: drop', admission=False)
         cmd(f'/kill {drops}', f'{color}: clear', admission=False)
+    # The tool `mainhand` names: a stack, for `count`.
+    cmd('/item replace entity @s weapon.mainhand with stick 3', 'tools: hold', 1)
     cmd('/setblock 14 207 14 brown_wool', 'tools: place', 1)
     for i, tool in enumerate(TOOLS):
         at = f'{1 + 2 * (i % 7)} 207 {9 + 2 * (i // 7)}'
         cmd(f'/setblock {at} chest', f'{tool}: place', 1)
         cmd(f'/loot replace block {at} container.0 27 mine 14 207 14 {tool}', f'{tool}: roll', admission=False)
-        cmd(f'/data get block {at}', f'{tool}: chest', admission=False)
+        cmd(f'/data get block {at}', f'{tool}: tool', admission=False)
     cmd('/setblock 14 211 30 black_wool', 'components: place', 1)
     for i, tool in enumerate(COMPONENT_TOOLS):
         at = f'{1 + 2 * (i % 7)} 211 {1 + 2 * (i // 7)}'
@@ -295,15 +298,20 @@ def main():
     shared.install_pack_files(PACK_FILES)
     sys.argv.append('--allow-gaps')
     driver.main()
-    drops = []
+    chests = {'tool': (PREDICATES, TOOLS, []), 'components': (COMPONENT_PREDICATES, COMPONENT_TOOLS, [])}
 
     def dropped(side, op, text):
-        if side == 'Java' and op['label'].endswith(': components'):
-            drops.append({drop for drop in COMPONENT_PREDICATES if f'"minecraft:{drop}"' in text.replace('\\', '')})
+        tool, _, kind = op['label'].rpartition(': ')
+        if side == 'Java' and kind in chests and tool in chests[kind][1]:
+            predicates, _, drops = chests[kind]
+            drops.append({drop for drop in predicates if f'"minecraft:{drop}"' in text.replace('\\', '')})
     shared.compare(build, recorded, dropped)
-    for drop, predicates in COMPONENT_PREDICATES.items():
-        held = sum(drop in found for found in drops)
-        assert 0 < held < len(COMPONENT_TOOLS), ('vanilla must pass and fail it', predicates, held)
+    for predicates, tools, drops in chests.values():
+        assert len(drops) == len(tools)
+        for drop, predicate in predicates.items():
+            held = sum(drop in found for found in drops)
+            # An empty predicate holds for every tool.
+            assert 0 < held < len(tools) or not predicate, ('vanilla must pass and fail it', predicate, held)
 
 
 if __name__ == '__main__':
