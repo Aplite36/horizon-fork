@@ -8433,13 +8433,7 @@ impl Game<'_> {
             // Leashable.dropLeash, then discard.
             self.break_leash(id as u32, true, false);
             self.mobs[index].removed = true;
-            if self.creative {
-                if let Some(rest) = self.add_stack_to_inventory(filled) {
-                    self.spawn_item(rest, self.eye_position().unwrap_or([0.0; 3]), [0.0; 3], 40);
-                }
-            } else {
-                *self.held_mut() = Some(filled);
-            }
+            self.filled_result_in(self.held_slot(), filled, false);
             if let (Some(player), Some(name)) = (self.lan_acting_uuid, self.lan_acting_name.clone())
             {
                 self.native_player_bucket_entity(player, &name, id, &species);
@@ -9137,16 +9131,7 @@ impl Game<'_> {
                         // emptied into a water bucket in its place.
                         if species == Species::Axolotl && &*item == "minecraft:tropical_fish_bucket"
                         {
-                            // ItemUtils.createFilledResult: in creative the
-                            // result is only given when none is already held.
-                            let has_bucket = self
-                                .inventory
-                                .iter()
-                                .flatten()
-                                .any(|s| &*s.item == "minecraft:water_bucket");
-                            if !self.creative || !has_bucket {
-                                give = Some("minecraft:water_bucket");
-                            }
+                            give = Some("minecraft:water_bucket");
                         }
                         // Animal.setInLove: entity event 18 (a baby that
                         // only grew is not in love).
@@ -9257,7 +9242,9 @@ impl Game<'_> {
                     .play_on(mob_source.index(), &name, Some(feet), volume, pitch);
             }
         }
+        // `give` uses the item up itself.
         if (consume || fed)
+            && give.is_none()
             && !creative
             && let Some(stack) = self.stack_in_mut(selected).as_mut()
         {
@@ -9278,12 +9265,9 @@ impl Game<'_> {
             if let Some(effects) = give_stew {
                 stack.data_mut().stew_effects = effects;
             }
-            if self.stack_in(selected).is_none() {
-                *self.stack_in_mut(selected) = Some(stack);
-            } else if let Some(rest) = self.add_stack_to_inventory(stack) {
-                let at = self.eye_position().unwrap_or(center);
-                self.spawn_item(rest, at, [0.0, 0.0, 0.0], 40);
-            }
+            // MushroomCow.mobInteract gives a creative player every stew.
+            let limit_creative = g == "minecraft:milk_bucket" || g == "minecraft:water_bucket";
+            self.filled_result_in(selected, stack, limit_creative);
             // The milk bucket is given: a cow, mooshroom or goat was milked.
             if g == "minecraft:milk_bucket"
                 && let (Some(player), Some(name)) =
