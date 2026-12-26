@@ -89,7 +89,7 @@ CASES.append(('villager-cured', [], [
 HOPS = [name for name, _, _ in CASES]
 
 
-def full(name, held, result, mob=None, data='', *, throw='z+', look='0 0', creative=False, free=False, offhand='air',
+def full(name, held, result, mob=None, data='', *, at='0.5 -60 2.5', throw='z+', look='0 0', creative=False, free=False, offhand='air',
          block=None, use=None, clicks=1, off=False, keep=False):
     """Alice holds `held` (in the offhand with `off`), and stone in every other slot, and clicks `mob`, the block at
     0 -60 2 (`use='on'`) or the air at the pitch `use`. `free` empties one slot; `keep` leaves what the case before put
@@ -100,7 +100,7 @@ def full(name, held, result, mob=None, data='', *, throw='z+', look='0 0', creat
              f'item replace entity @s hotbar.2 with minecraft:{"air" if keep else "stone 64"}',
              f'item replace entity @s weapon.offhand with {held if off else f"minecraft:{offhand}"}']
     if mob:
-        setup.append(f'summon minecraft:{mob} 0.5 -60 2.5 {{NoAI:1b,Silent:1b{data}}}')
+        setup.append(f'summon minecraft:{mob} {at} {{NoAI:1b,Silent:1b{data}}}')
     click = f'click-entity{"-off" if off else ""} Alice minecraft:{mob}' if mob else 'use-on Alice 0 -60 2' if use == 'on' else f'use Alice {use}'
     CASES.append((name, setup, [click] * clicks))
     THROWS[name] = None if creative or free else throw
@@ -113,7 +113,7 @@ def full(name, held, result, mob=None, data='', *, throw='z+', look='0 0', creat
 FULL = [f'hotbar.{i}' for i in range(1, 9)] + [f'inventory.{i}' for i in range(27)]
 MILK, STEW, STACKS = 'milk_bucket', 'mushroom_stew', '[minecraft:max_stack_size=16] 3'
 full('milk-cow', 'minecraft:bucket 3', MILK, 'cow')
-full('milk-cow-look-left-up', 'minecraft:bucket 3', MILK, 'cow', look='90 -45', throw='x-')
+full('milk-cow-left', 'minecraft:bucket 3', MILK, 'cow', at='-1.5 -60 0.5', look='90 20', throw='x-')
 full('milk-cow-last-bucket', 'minecraft:bucket 1', MILK, 'cow', throw=None)
 full('milk-cow-offhand', 'minecraft:bucket 3', MILK, 'cow', off=True)
 full('milk-calf', 'minecraft:bucket 3', MILK, 'cow', ',Age:-24000', throw=None)
@@ -146,6 +146,7 @@ full('bucket-sulfur-cube-creative', *CUBE, creative=True)
 full('bucket-sulfur-cube-creative-free', *CUBE, creative=True, free=True)
 full('bucket-sulfur-cube-creative-second', *CUBE, creative=True, keep=True)
 full('map', 'minecraft:map 3', 'filled_map', use=0)
+full('map-look-left-up', 'minecraft:map 3', 'filled_map', use=-45, look='90 -45', throw='x-')
 full('map-creative', 'minecraft:map 3', 'filled_map', use=0, creative=True)
 full('map-creative-free', 'minecraft:map 3', 'filled_map', use=0, creative=True, free=True)
 LODESTONE = '0 -60 2 minecraft:lodestone'
@@ -201,10 +202,11 @@ def shown(lines):
     out = []
     for line in lines:
         if ':read chat' in line:
-            # A value of `data get`, or how many `execute if items` found.
+            # A value of `data get`, or how many `execute if items` found. The words of an item's data are sorted: only
+            # the order of its components in the message, and how it nests their quotes, differ in Horizon.
             found = re.search(r'conditional\.pass_count","with":\[(\d+)', line)
             told = (found.group(1) if found else 'none' if line.endswith('"color":"red"}')
-                    else ' '.join(re.findall(r'"text":"([^"]+)"', re.split(r'"insertion":"[^"]*"', line)[-1])))
+                    else ' '.join(sorted(re.findall(r'"text":"([^"\\]+)"', re.split(r'"insertion":"[^"]*"', line)[-1]))))
             out.append(f'{line.split(" ")[1].removeprefix("step=")} {told}')
             continue
         match = ITEM.match(line)
