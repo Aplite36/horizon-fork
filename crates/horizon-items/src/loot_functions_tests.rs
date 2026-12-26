@@ -8,6 +8,15 @@ use std::{fs, sync::Arc};
 
 /// What `item` becomes under `modifier`, and the random after the roll. `None` when nothing is left.
 fn rolled(name: &str, item: &str, modifier: Value) -> (Option<ItemStack>, LegacyRandom) {
+    let (items, _loot) = loaded(name, item, modifier);
+    let mut random = LegacyRandom::new(1);
+    let mut drops = items.loot_table("minecraft:test", false, None, &mut random);
+    assert!(drops.len() < 2);
+    (drops.pop(), random)
+}
+
+/// The items with a world's loot data, which must outlive them, and a table that rolls `item`.
+fn loaded(name: &str, item: &str, modifier: Value) -> (Items, Arc<LootData>) {
     let root = std::env::temp_dir().join(format!("items-loot-fn-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let four = json!({"type": "minecraft:set_count", "count": 4});
@@ -53,10 +62,7 @@ fn rolled(name: &str, item: &str, modifier: Value) -> (Option<ItemStack>, Legacy
     // A copy made before the world loads its loot data reads it too.
     let copy = items.clone();
     items.set_loot_data(&loot);
-    let mut random = LegacyRandom::new(1);
-    let mut drops = copy.loot_table("minecraft:test", false, None, &mut random);
-    assert!(drops.len() < 2);
-    (drops.pop(), random)
+    (copy, loot)
 }
 
 fn stack(value: Value) -> Option<ItemStack> {
@@ -244,4 +250,54 @@ fn a_map_search_waits_for_the_game() {
     assert!(!has_pending_map(&removed.unwrap()));
     let (other, _) = rolled("map-item", "map", json!([map, stick]));
     assert!(has_pending_map(&other.unwrap()));
+}
+
+/// `match_tool` reads every component predicate, by a bare id too (#29030).
+#[test]
+fn match_tool_tests_each_component_predicate() {
+    let (items, _loot) = loaded("match-tool", "diamond", json!([]));
+    let tool =
+        |id: &str, components: Value| stack(json!({"id": id, "components": components})).unwrap();
+    let worn = json!({"max_damage": 250, "damage": 220});
+    let durability = |max: i32| json!({"minecraft:damage": {"durability": {"max": max}}});
+    let healing = json!({"potion_contents": {"potions": "minecraft:healing"}});
+    let stored = json!({"minecraft:stored_enchantments": [{}]});
+    let trim = json!({"trim": {"material": "minecraft:gold"}});
+    let trimmed = |material: &str| {
+        let trim = json!({"trim": {"material": material, "pattern": "minecraft:coast"}});
+        tool("iron_chestplate", trim)
+    };
+    for (predicates, tool, holds) in [
+        (durability(50), tool("iron_axe", worn.clone()), true),
+        (durability(20), tool("iron_axe", worn), false),
+        (durability(50), tool("stick", json!({})), false),
+        (
+            healing.clone(),
+            tool("potion", json!({"potion_contents": "healing"})),
+            true,
+        ),
+        (
+            healing,
+            tool("potion", json!({"potion_contents": "swiftness"})),
+            false,
+        ),
+        (
+            stored.clone(),
+            tool(
+                "enchanted_book",
+                json!({"stored_enchantments": {"mending": 1}}),
+            ),
+            true,
+        ),
+        (stored, tool("stick", json!({})), false),
+        (trim.clone(), trimmed("minecraft:gold"), true),
+        (trim, trimmed("minecraft:iron"), false),
+    ] {
+        let table = json!({"pools": [{"rolls": 1,
+            "condition": {"type": "minecraft:match_tool", "predicate": {"predicates": predicates}},
+            "entries": [{"type": "minecraft:item", "name": "minecraft:diamond"}]}]});
+        let drops =
+            items.inline_loot_table_with_tool(&table, Some(&tool), &mut LegacyRandom::new(1));
+        assert_eq!(!drops.is_empty(), holds, "{predicates} {tool:?}");
+    }
 }
