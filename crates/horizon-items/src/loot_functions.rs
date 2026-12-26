@@ -186,7 +186,7 @@ impl<R: RandomSource> LootContext<'_, R> {
         let Some(data) = self.items.loot_data() else {
             return false;
         };
-        let predicate = serde_json::json!({ "predicates": { id: want } });
+        let predicate = serde_json::json!({ "predicates": { id: without_nulls(want) } });
         to_loot(&data, stack, &None).is_some_and(|stack| data.item_matches(&predicate, &stack))
     }
 

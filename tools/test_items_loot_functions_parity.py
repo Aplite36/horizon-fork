@@ -146,6 +146,9 @@ PREDICATES = {
     'sugar': {'components': {'custom_name': 'Other'}},
     'wheat': {'components': {'minecraft:max_damage': 250}},
     'egg': {'components': {'minecraft:lore': ['x']}},
+    # An optional field written as `null` is absent.
+    'potato': {'count': {'min': 2, 'max': None}},
+    'beef': enchanted(levels={'min': 3, 'max': None}),
     'slime_ball': {'items': 'minecraft:iron_axe', **enchanted(enchantments='minecraft:sharpness')},
 }
 TOOLS = ['stick', 'shears', 'iron_axe', 'iron_axe[custom_name="Keep"]', 'iron_axe[custom_name="Other"]',
@@ -186,6 +189,7 @@ COMPONENT_PREDICATES = {
     'bread': {'enchantments': []},
     # A nested number keeps the smallest type that holds it.
     'melon_slice': {'container': {'items': {'contains': [{'predicates': {'minecraft:custom_data': {'h': 1}}}]}}},
+    'cod': {'damage': {'durability': {'max': 50}, 'damage': None}},
     'carrot': {'bundle_contents': {'items': {'contains': [{'count': 3.0}]}}},
 }
 COMPONENT_TOOLS = [

@@ -2986,7 +2986,10 @@ impl<R: RandomSource> LootContext<'_, R> {
         let within = |bounds: &Value, n: u32| {
             let tag = horizon_client_core::scoreboard::json_to_tag;
             bounds.is_null()
-                || horizon_world::item_predicate::matches_int_bounds(n.into(), &tag(bounds))
+                || horizon_world::item_predicate::matches_int_bounds(
+                    n.into(),
+                    &tag(&without_nulls(bounds)),
+                )
         };
         let named = |id: &str| match id.strip_prefix('#') {
             Some(tag) => self.items.item_in_tag(tag, &stack.item),
@@ -4175,6 +4178,19 @@ impl<R: RandomSource> LootContext<'_, R> {
 /// default a bare or empty-namespace name to.
 fn loot_namespaced(id: &str) -> String {
     horizon_world::datafix::dynamic::namespaced(id)
+}
+
+/// `value` as `OptionalFieldCodec` reads it: a field written as `null` is absent.
+fn without_nulls(value: &Value) -> Value {
+    match value {
+        Value::Object(fields) => fields
+            .iter()
+            .filter(|(_, v)| !v.is_null())
+            .map(|(k, v)| (k.clone(), without_nulls(v)))
+            .collect(),
+        Value::Array(values) => values.iter().map(without_nulls).collect(),
+        _ => value.clone(),
+    }
 }
 
 /// `SetComponentsFunction.run`: `ItemStack.applyComponentsAndValidate` with
