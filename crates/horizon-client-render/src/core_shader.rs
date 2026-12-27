@@ -501,7 +501,11 @@ pub(crate) fn vanilla_refusal(
     let include = |id: &str| include(id).map(|text| mark_imports(&text));
     let stage = |name: &str, text: &str| {
         let expanded = expand(&mark_imports(text), "minecraft:shaders/core/", &include).ok()?;
-        let line = first_refused(&strip_null_directives(&expanded), version(text), defines)?;
+        let expanded = strip_null_directives(&expanded);
+        let version = version(&strip_comments(text));
+        // The preprocessor recurses: on the stack sized for it.
+        let line = horizon_shaders::on_glsl_stack(|| first_refused(&expanded, version, defines))
+            .ok()??;
         Some(format!("{name} shader: vanilla refuses `{line}`"))
     };
     stage("vertex", vertex).or_else(|| stage("fragment", fragment))
@@ -511,7 +515,7 @@ pub(crate) fn vanilla_refusal(
 const MOJ_IMPORT: &str = "hz_moj_import;";
 
 /// The number of a shader's `#version` line, which [`expand`] drops.
-fn version(text: &str) -> &str {
+fn version(text: &str) -> u32 {
     text.lines()
         .filter_map(|line| {
             line.trim_start()
@@ -519,24 +523,30 @@ fn version(text: &str) -> &str {
                 .trim_start()
                 .strip_prefix("version")
         })
-        .find_map(|rest| rest.split_whitespace().next())
-        .unwrap_or("110")
+        .find_map(|rest| rest.split_whitespace().next()?.parse().ok())
+        .unwrap_or(110)
 }
 
 /// The line of the first declaration or name in `text` that vanilla refuses. It reads what the
 /// preprocessor leaves, so only active code counts and macros are resolved.
-fn first_refused(text: &str, version: &str, defines: &[&str]) -> Option<String> {
+fn first_refused(text: &str, version: u32, defines: &[&str]) -> Option<String> {
     let mut tokens = Preprocessor::new(text);
-    // The compiler's own, as far as a pack may ask for them.
+    // The compiler's own. It has a macro for each extension it knows: here any `GL_ARB_` name.
+    let version = version.to_string();
     let own = [
-        ("__VERSION__", version),
+        ("__VERSION__", version.as_str()),
         ("VULKAN", "100"),
         ("GL_core_profile", "1"),
-        ("GL_ARB_separate_shader_objects", "1"),
         (ZERO_TO_ONE_DEPTH, ""),
     ];
+    let extensions: HashSet<&str> = (text.split(|c| !is_ident(c)))
+        .filter(|name| name.starts_with("GL_ARB_"))
+        .collect();
     let defines = (defines.iter()).map(|d| d.split_once(' ').unwrap_or((d, "")));
-    for (name, value) in own.into_iter().chain(defines) {
+    for (name, value) in (own.into_iter())
+        .chain(extensions.into_iter().map(|name| (name, "1")))
+        .chain(defines)
+    {
         tokens.add_define(name, value).ok()?;
     }
     let mut statement = Vec::new();
@@ -553,8 +563,9 @@ fn first_refused(text: &str, version: &str, defines: &[&str]) -> Option<String> 
             _ => false,
         };
         if refused {
+            // A token of a macro defined above has no place in `text`.
             let at = token.location.start as usize;
-            let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+            let start = text.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
             let line = text[start..].lines().next().unwrap_or_default().trim();
             return Some(line.replace(MOJ_IMPORT, "#moj_import"));
         }
@@ -1315,6 +1326,7 @@ mod tests {
             "#define ID gl_VertexID",
             "#if __VERSION__ < 330\nin vec4 c;\n#endif",
             "#ifndef GL_ARB_separate_shader_objects\nin vec4 c;\n#endif",
+            "#ifndef GL_ARB_explicit_attrib_location\nin vec4 c;\n#endif",
             "#ifndef GL_core_profile\nin vec4 c;\n#endif",
             "// in vec4 c;\n/* in vec4 d;\n#moj_import <old.glsl>\n*/",
             "#ifdef IS_GUI\nin vec4 c;\n#moj_import <old.glsl>\n#endif",
@@ -1325,6 +1337,21 @@ mod tests {
             "void f(in vec4 a,\nout vec4 b) { b = a; }",
         ] {
             assert_eq!(refused(code, code), None, "{code}");
+        }
+        // The number is the shader's own, not a comment's, and only a number.
+        for (header, vanilla_takes) in [
+            ("#version 450", true),
+            ("/*\n#version 120\n*/\n#version 450", true),
+            ("#version 330", false),
+            (
+                "#version ++++++++++++++++++++++++++++++++++++++++gl_VertexID",
+                false,
+            ),
+        ] {
+            let code =
+                format!("{header}\n__VERSION__;\n#if __VERSION__ < 450\nin vec4 c;\n#endif\n");
+            let refusal = vanilla_refusal(&code, "", &[], &include);
+            assert_eq!(refusal.is_none(), vanilla_takes, "{header}");
         }
         let renamed = "#define gl_VertexID gl_VertexIndex\nint id() { return gl_VertexID; }";
         assert_eq!(refused(renamed, ""), None);
