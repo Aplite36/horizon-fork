@@ -71,6 +71,7 @@ use horizon_client::{
         ai::{eating_sound, eating_sound_is_bound, feed_animal_with_love_decision, takes_food},
         entity_sounds::full_id,
         finalize::Group,
+        sheep_dye::Answer,
         spawning::{self, BiomeFacts},
     },
     particles::{ParticleOptions, ParticleType},
@@ -8486,15 +8487,21 @@ impl Game<'_> {
             self.swing_arm();
             return Ok(true);
         }
-        if !self.mobs[index].kind.food.contains(&item)
-            && self.interact_sheep_dye(index, self.hand, false)
-        {
+        let sheep = if self.mobs[index].kind.food.contains(&item) {
+            Answer::Passed
+        } else {
+            self.interact_sheep(index, self.hand, shears, false)
+        };
+        if sheep != Answer::Passed {
             // PlayerInteractTrigger: the dye as it was before it coloured the sheep.
             if let Some(stack) = &held {
                 let target = self.mob_entity(&self.mobs[index]);
                 self.trigger_item_entity("minecraft:player_interacted_with_entity", stack, &target);
             }
-            self.swing_arm();
+            // CONSUME ends the click without a swing.
+            if sheep != Answer::Consumed {
+                self.swing_arm();
+            }
             return Ok(true);
         }
         if self.interact_allay(index, held.as_ref()) {
@@ -8717,7 +8724,8 @@ impl Game<'_> {
                     stew_particles = Some(true);
                 }
             }
-            Species::Sheep if shears && !m.extra.sheared && !m.is_baby() => {
+            // `interact_sheep` answered for a shorn one and a lamb.
+            Species::Sheep if shears => {
                 self.audio.play_bound(
                     "minecraft:entity.sheep.shear",
                     7,

@@ -1,28 +1,30 @@
 use super::Game;
-use horizon_client::{first_person::Hand, mobs::sheep_dye};
+use horizon_client::{
+    first_person::Hand,
+    mobs::sheep_dye::{self, Answer},
+};
 
 impl Game<'_> {
-    /// Whether `interact_sheep_dye` would act on a client, on a copy of the sheep.
-    pub(super) fn sheep_would_take_dye(&mut self, index: usize, hand: Hand) -> bool {
+    /// `Sheep.mobInteract`'s answer to `hand`, and its dyeing: PLAYERS, fixed
+    /// pitch, excluding the actor on the server because that client's item
+    /// interaction plays it. A server's shearing is the caller's.
+    pub(super) fn interact_sheep(
+        &mut self,
+        index: usize,
+        hand: Hand,
+        shears: bool,
+        client: bool,
+    ) -> Answer {
         let Some(mut stack) = self.with_hand(hand, |g| g.held().cloned()) else {
-            return false;
+            return Answer::Passed;
         };
-        sheep_dye::interact(&mut self.mobs[index].clone(), &mut stack, true)
-    }
-
-    /// `Sheep.mobInteract`'s dyeing: PLAYERS, fixed pitch, excluding the
-    /// actor on the server because that client's item interaction plays it.
-    pub(super) fn interact_sheep_dye(&mut self, index: usize, hand: Hand, client: bool) -> bool {
-        let Some(mut stack) = self.with_hand(hand, |g| g.held().cloned()) else {
-            return false;
-        };
-        if !sheep_dye::interact(&mut self.mobs[index], &mut stack, client) {
-            return false;
+        let answer = sheep_dye::interact(&mut self.mobs[index], &mut stack, shears, client);
+        if let Answer::Dyed(_) = answer {
+            self.play_mob_bound_sound(index, "minecraft:item.dye.use", 7, 1.0, 1.0, !client);
+            if !client && !self.creative {
+                self.with_hand(hand, |g| *g.held_mut() = (stack.count > 0).then_some(stack));
+            }
         }
-        self.play_mob_bound_sound(index, "minecraft:item.dye.use", 7, 1.0, 1.0, !client);
-        if !client && !self.creative {
-            self.with_hand(hand, |g| *g.held_mut() = (stack.count > 0).then_some(stack));
-        }
-        true
+        answer
     }
 }
