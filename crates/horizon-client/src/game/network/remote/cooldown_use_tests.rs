@@ -131,12 +131,15 @@ fn a_click_that_the_sheep_takes_gives_the_off_hand_no_turn() {
             let swings = game.swings_started;
             game.remote_use(mod_api::InteractionAttempt::Press);
             let packets = sent(&mut reader);
-            let count = |f: fn(&S) -> bool| packets.iter().filter(|p| f(p)).count();
-            let interacts = count(|p| matches!(p, S::Interact(_)));
-            assert_eq!(interacts, if ends { 1 } else { 2 }, "{main} + {off}");
+            let clicks = clicks(&packets);
             if ends {
-                assert_eq!(count(|p| matches!(p, S::UseItem(_))), 0, "{main} + {off}");
+                assert_eq!(clicks, [("Interact", 0, Some(42))], "{main} + {off}");
                 assert_eq!(game.swings_started, swings, "{main} + {off}");
+            } else {
+                assert!(
+                    clicks.contains(&("Interact", 1, Some(42))),
+                    "{main} + {off}: {clicks:?}"
+                );
             }
         }
     });

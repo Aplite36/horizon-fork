@@ -8489,13 +8489,14 @@ impl Game<'_> {
         }
         let sheep = self.interact_sheep_dye(index);
         if sheep != Answer::Passed {
+            // For the trigger below: a mod's event hook may take the mob away before it.
+            let target = self.mob_entity(&self.mobs[index]);
             // `Mob.interact`: any taken click, also one that changed nothing.
             let at = self.mobs[index].position;
             let ctx = self.who_context(Some(Who::Player), None);
             self.post_game_event("minecraft:entity_interact", [at.x, at.y, at.z], ctx);
             // PlayerInteractTrigger: the dye as it was before it coloured the sheep.
             if let Some(stack) = &held {
-                let target = self.mob_entity(&self.mobs[index]);
                 self.trigger_item_entity("minecraft:player_interacted_with_entity", stack, &target);
             }
             // CONSUME ends the click without a swing.

@@ -52,11 +52,18 @@ mod tests {
         mobs::{Mob, Who},
         motion::PlayerMotion,
     };
-    use horizon_core::geometry::Vec3;
+    use horizon_core::{geometry::Vec3, nbt::Tag};
+    use std::sync::Arc;
 
     fn sheep(game: &Game<'_>) -> Mob {
         let kind = game.res.mob_types().get("minecraft:sheep").unwrap().clone();
         Mob::new(7, kind, Vec3::new(2.5, 64.0, 2.5), 0.0)
+    }
+
+    /// `#sheep_food` with shears, as a mod may have it: the sheep answers before its food does.
+    fn eats_shears(sheep: &mut Mob) {
+        let kind = Arc::make_mut(&mut sheep.kind);
+        kind.food = ["minecraft:shears".to_owned()].into();
     }
 
     /// `Sheep.mobInteract` on a client: shears and the dye of its own colour are
@@ -97,6 +104,31 @@ mod tests {
                     assert_eq!(g.remote_mob_swings(0, Hand::Main), swings, "{case}");
                 }
             }
+            g.mobs[0].extra.color = 14;
+            g.mobs[0].extra.sheared = false;
+            g.mobs[0].extra.age = 0;
+            // The stack's own `minecraft:dye` decides the colour: (item, component, ends, swings)
+            let blue = ("minecraft:dye", Tag::String("blue".into()));
+            let removed = ("!minecraft:dye", Tag::Compound(Default::default()));
+            for (item, (key, value), ends, swings) in [
+                ("minecraft:red_dye", blue.clone(), true, true),
+                ("minecraft:red_dye", removed, true, false),
+                ("minecraft:stone", blue, false, false),
+            ] {
+                let mut stack = ItemStack::new(item, 1);
+                stack.data_mut().set_other(key, Some(value));
+                g.inventory[g.selected] = Some(stack);
+                assert_eq!(g.remote_mob_takes(0, Hand::Main), ends, "{item} {key}");
+                if ends {
+                    assert_eq!(g.remote_mob_swings(0, Hand::Main), swings, "{item} {key}");
+                }
+            }
+            // A baby's food is SUCCESS, shears are not.
+            g.mobs[0].extra.age = -24_000;
+            eats_shears(&mut g.mobs[0]);
+            g.inventory[g.selected] = Some(ItemStack::new("minecraft:shears", 1));
+            assert!(g.remote_mob_takes(0, Hand::Main));
+            assert!(!g.remote_mob_swings(0, Hand::Main));
             // The server's `#sheep_wool_dyes` decides what is a dye; an older server sends none.
             let (red, stick) = ("minecraft:red_dye", "minecraft:stick");
             for (tag, red_ends, stick_ends) in [
@@ -169,6 +201,7 @@ mod tests {
                 game.mobs[0].extra.color = 14;
                 game.mobs[0].extra.sheared = sheared;
                 game.mobs[0].extra.age = age;
+                eats_shears(&mut game.mobs[0]);
                 game.inventory[0] = Some(ItemStack::new(item, 1));
                 game.run_command("advancement revoke @s only sheep:click");
                 assert!(!game.adv.progress.has("sheep:click", "used"));

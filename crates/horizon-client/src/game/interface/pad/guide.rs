@@ -12,7 +12,7 @@ use horizon_client::{
     hud_kit::hint::{self, HintRow, Look, Side},
     hud_kit::plate::Plate,
     items::ItemStack,
-    mobs::{Species, equine, llama, sheep_dye},
+    mobs::{Species, equine, llama},
 };
 use serde_json::{Value, json};
 
@@ -573,12 +573,6 @@ impl Game<'_> {
         };
         let item = stack.map_or("", |s| &*s.item);
         let species = m.species();
-        // The click ends at the sheep, but its server would do nothing.
-        if stack.is_some_and(|s| {
-            sheep_dye::answer(m, self.sheep_held(s), false) == sheep_dye::Answer::Consumed
-        }) {
-            return None;
-        }
         Some(if m.kind.food.iter().any(|f| f.as_str() == item) {
             Verb::Feed
         } else if matches!(species, Species::Villager | Species::WanderingTrader) {
