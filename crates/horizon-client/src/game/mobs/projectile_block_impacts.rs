@@ -34,14 +34,18 @@ impl Game<'_> {
     }
 
     /// `onProjectileHit` of TNT, campfires and candles: the burning `p` lights the block at `pos`.
-    pub(super) fn burning_projectile_hit(&mut self, p: &ProjectileHitter, pos: [i32; 3]) {
+    pub(super) fn burning_projectile_hit(
+        &mut self,
+        p: &ProjectileHitter,
+        owner_uuid: Option<[i32; 4]>,
+        pos: [i32; 3],
+    ) {
         let state = self.world.block(pos[0], pos[1], pos[2]);
         let Some(reaction) = burning_reaction(self.pack.assets.registry, state) else {
             return;
         };
         let pos = BlockPos::new(pos[0], pos[1], pos[2]);
-        if let Some(event) =
-            self.projectile_reaction((p.owner, p.guest, p.owner_uuid), pos, reaction)
+        if let Some(event) = self.projectile_reaction((p.owner, p.guest, owner_uuid), pos, reaction)
         {
             self.arrow_event(p.position, event);
         }

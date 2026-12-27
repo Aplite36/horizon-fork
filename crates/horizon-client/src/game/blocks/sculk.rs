@@ -2966,6 +2966,20 @@ impl Game<'_> {
         self.projectile_landed_event(id, owner, at);
         self.sculk.thrower = outer;
     }
+    /// [`Self::projectile_landed_by`] on the block at `pos`: posted at its
+    /// centre with the state left there, so nothing hears it on wool
+    /// (`Context.of(this, state)`).
+    pub(in crate::game) fn projectile_landed_on(
+        &mut self,
+        id: u32,
+        owner: Option<Who>,
+        guest: Option<u32>,
+        pos: [i32; 3],
+    ) {
+        if !self.state_dampens(Some(self.world.block(pos[0], pos[1], pos[2]))) {
+            self.projectile_landed_by(id, owner, guest, pos.map(|v| f64::from(v) + 0.5));
+        }
+    }
     /// A projectile's own event (`gameEvent(event)`, `Context.of(this, state)`):
     /// its owner as the projectile's owner, `state` the affected state. A
     /// guest's projectile posts as theirs, or with no owner once they have left

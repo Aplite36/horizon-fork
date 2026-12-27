@@ -65,9 +65,10 @@ block('target-mob-in-front', 'target', [rocket('0.5 -57.5 1.7', '0.0,0.0,0.5', s
       'setblock 0 -59 3 minecraft:stone', 'summon minecraft:pig 0.5 -58 3.0 {NoAI:1b,Silent:1b}')
 CROSSBOW = ('item replace entity @s hotbar.0 with minecraft:crossbow[charged_projectiles='
             '[{id:"minecraft:firework_rocket",count:1%s}]]')
+SHOT = 'execute if score @s shots matches 1..'
 for label, extra in [('plain', ''), ('star', ',' + STAR)]:
     CASES.append((f'crossbow-{label}', ['setblock 0 -59 4 minecraft:target', DROPPER.replace('1 -58 4', '1 -59 4'),
-                                        CROSSBOW % extra], ['use Alice 0'], [FIRED.replace('1 -58 4', '1 -59 4')]))
+                                        CROSSBOW % extra], ['use Alice 0'], [FIRED.replace('1 -58 4', '1 -59 4'), SHOT]))
 block('bell-side', 'bell[attachment=ceiling,facing=north]', [rocket(*SIDE)], [], 'setblock 0 -57 4 minecraft:stone')
 block('bell-below', 'bell[attachment=ceiling,facing=north]', [rocket('0.5 -59.5 4.5', '0.0,0.4,0.0')], [],
       'setblock 0 -57 4 minecraft:stone')
@@ -108,6 +109,17 @@ for mode in ('survival', 'adventure'):
         block(f'{name}-alice-{mode}', state,
               [rocket(*SIDE).replace('Silent:1b', f'Silent:1b,LeftOwner:1b,Owner:{alice()}{fire}')],
               [is_block(state)], f'gamemode {mode} @s')
+# The shooter gets the credit, also one that only the saved UUID names.
+ALICES = rocket(*SIDE, star=True).replace('Silent:1b', f'Silent:1b,LeftOwner:1b,Owner:{alice()}')
+block('target-alice', 'target', [ALICES], [SHOT])
+block('target-nobodys', 'target', [rocket(*SIDE, star=True)], [SHOT])
+block('bell-alice', 'bell[attachment=ceiling,facing=north]', [ALICES], ['execute if score @s rings matches 1..'],
+      'setblock 0 -57 4 minecraft:stone')
+# A star takes the rocket away, so nothing hits the target again. The read comes a few ticks after the late hit
+# (off its centre), and more than 8 but fewer than 20 ticks after the early one.
+block('target-power', 'target', [rocket('0.79 -57.5 0.0', '0.0,0.0,0.5', star=True)], [is_block('target[power=7]')])
+block('target-pulse', 'target', [rocket('0.79 -57.5 3.4', '0.0,0.0,0.8', star=True)], [is_block('target[power=0]'), FIRED],
+      DROPPER)
 # Each pig has its own UUID: the last one is still dying when the next one comes.
 for number, (name, state, entity, fire, rule) in enumerate([
         (name, state, entity, fire, rule) for rule in ('true', 'false') for name, state, entity, fire in [
@@ -126,13 +138,21 @@ block('sensor-nothing', 'stone', [], [is_block('sculk_sensor[sculk_sensor_phase=
 for label, thrown in [('rocket', 'firework_rocket'), ('snowball', 'snowball')]:
     block(f'sensor-{label}', 'stone', [rocket(*SIDE, entity=thrown).replace('Silent:1b', 'Silent:1b,HasBeenShot:1b')],
           [is_block('sculk_sensor[sculk_sensor_phase=inactive]', '1 -58 4')], SENSOR)
+# Carpet swallows the vibration, and unlike wool does not also block its way.
+block('sensor-carpet', 'white_carpet',
+      [rocket('0.5 -56.5 4.5', '0.0,-0.4,0.0').replace('Silent:1b', 'Silent:1b,HasBeenShot:1b')],
+      [is_block('sculk_sensor[sculk_sensor_phase=inactive]', '1 -58 4')],
+      'setblock 0 -59 4 minecraft:stone', 'setblock 0 -58 4 minecraft:white_carpet', SENSOR)
 
 
 def script():
     steps = [('prepare', ['chat on', 'sounds on', cmd('gamerule minecraft:spawn_mobs false'), cmd(HOME),
-                          cmd('gamemode survival @s')])]
+                          cmd('gamemode survival @s'),
+                          cmd('scoreboard objectives add shots minecraft.custom:minecraft.target_hit'),
+                          cmd('scoreboard objectives add rings minecraft.custom:minecraft.bell_ring')])]
     for name, setup, actions, reads in CASES:
         clean = ['gamerule minecraft:projectiles_can_break_blocks true', 'gamerule minecraft:mob_griefing true',
+                 'scoreboard players set @s shots 0', 'scoreboard players set @s rings 0',
                  'fill -2 -60 2 3 -55 5 minecraft:air', 'defaultgamemode survival', 'gamemode survival @s',
                  'kill @e[type=!minecraft:player]',
                  'item replace entity @s hotbar.0 with minecraft:air', HOME]
@@ -170,10 +190,12 @@ def shown(lines):
 
 
 def check(vanilla, _):
-    wanted = ['target-side conditional_pass', 'target-nothing conditional_fail', 'target-snowball conditional_pass',
-              'bell-side heard minecraft:block.bell.use', 'dripleaf heard tilt', 'pot conditional_fail']
+    wanted = ['target-side pass', 'target-nothing fail', 'target-snowball pass', 'crossbow-plain pass',
+              'crossbow-star pass', 'target-dispensed pass', 'target-power pass', 'target-pulse pass',
+              'bell-side heard minecraft:block.bell.use', 'pot fail', 'pot-shot-adventure pass', 'sensor-rocket fail',
+              'dripleaf heard minecraft:block.big_dripleaf.tilt_down']
     wanted = [w for w in wanted if any(c[0] == w.split(' ')[0] for c in CASES)]
-    missing = [w for w in wanted if not any(l.startswith(w.split(' ')[0] + ' ') for l in vanilla)]
+    missing = [w for w in wanted if not any(l.startswith(w) for l in vanilla)]
     return f'no answer for {missing}: {vanilla[:12]}' if missing else None
 
 

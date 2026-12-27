@@ -11,9 +11,9 @@ mod breeding;
 mod combat_adaptations;
 mod conversion_identity;
 mod death_tail;
-pub(in crate::game) mod distant_mobs;
 mod hoglin_target;
 mod invisible_pass;
+pub(in crate::game) mod distant_mobs;
 mod mob_bodies;
 #[path = "../../creatures/mob_conversion.rs"]
 mod mob_conversion;
@@ -521,8 +521,6 @@ pub(super) struct ProjectileHitter {
     pub(super) owner: Option<Who>,
     /// On a server, the guest (by connection) who owns it.
     pub(super) guest: Option<u32>,
-    /// The saved `Owner`, for one `owner` can't name.
-    pub(super) owner_uuid: Option<[i32; 4]>,
     /// An `AbstractArrow` (a target block resets after 20 ticks, not 8).
     pub(super) arrow: bool,
     /// Its entity type, for `target_hit`'s projectile predicate.
@@ -535,7 +533,6 @@ impl ProjectileHitter {
             id: p.id,
             owner: p.owner,
             guest: p.guest,
-            owner_uuid: p.owner_uuid,
             arrow: p.arrow.is_some(),
             kind: p.entity_type(),
             position: p.position,
@@ -5247,10 +5244,9 @@ impl Game<'_> {
         // record_combat consumes the attacker on RecordedDamage or, for a
         // fully absorbed or blocked hit, the criterion alone. A hit ignored
         // during cooldown emits neither.
-        let recorded = self
-            .player
-            .as_ref()
-            .is_some_and(|p| super::combat::hit_recorded(p.events.get(events_before..), source_id));
+        let recorded = self.player.as_ref().is_some_and(|p| {
+            super::combat::hit_recorded(p.events.get(events_before..), source_id)
+        });
         self.combat.finish_hit(damage_type, !refused && recorded);
         if let Ok(o) = damage_outcome
             && let Some(player) = self.player.as_mut()
@@ -5328,7 +5324,8 @@ impl Game<'_> {
             // `/damage ... by` a projectile alone makes it the causing entity too.
             // `AbstractArrow.onHitEntity`: so is an arrow or a trident whose owner is
             // none or gone (`getOwner() != null ? owner : this`).
-            let ownerless = source.is_none() && (attacker.or(owner).is_some() || causing == 0);
+            let ownerless =
+                source.is_none() && (attacker.or(owner).is_some() || causing == 0);
             let own_cause = struck_by.is_some()
                 && (attack.projectile == Some(causing)
                     || (attack.projectile_is_arrow && attack.direct.is_none() && ownerless));
@@ -5427,10 +5424,9 @@ impl Game<'_> {
         {
             let _ = self.hurt_player_equipment(id, amount, None, false, 0, false, &attack, None);
         }
-        let recorded = self
-            .player
-            .as_ref()
-            .is_some_and(|p| super::combat::hit_recorded(p.events.get(events_before..), source));
+        let recorded = self.player.as_ref().is_some_and(|p| {
+            super::combat::hit_recorded(p.events.get(events_before..), source)
+        });
         self.combat.finish_hit(damage_type, recorded);
     }
     /// `Player.aiStep` touching arrows in its box grown by (1, 0.5, 1):
@@ -6642,7 +6638,8 @@ impl Game<'_> {
     /// `projectiles_can_break_blocks` rule and a shooter that may break blocks
     /// (`Projectile.ownerCanBreakBlock`): a mob needs mob_griefing, a player
     /// in adventure mode the projectile's own `can_break` predicate matching,
-    /// and so does one without an owner where new players start in it. A pot is cracked first (flags 260).
+    /// and so does one without an owner where new players start in it. A pot
+    /// is cracked first (flags 260).
     pub(in crate::game) fn projectile_breaks_block(&mut self, p: &Projectile, pos: [i32; 3]) {
         let impact = matches!(
             p.kind,
@@ -6666,19 +6663,27 @@ impl Game<'_> {
             _ => None,
         };
         let hitter = ProjectileHitter::of(p);
-        self.impact_breaks_block(&hitter, p.can_break.as_ref(), trident_speed, pos);
+        self.impact_breaks_block(
+            &hitter,
+            p.owner_uuid,
+            p.can_break.as_ref(),
+            trident_speed,
+            pos,
+        );
     }
-    /// The game mode of the player who shot `p`, survival without one.
+    /// The game mode of the player who shot a projectile, by `owner` or by its
+    /// saved `Owner`; survival without one.
     pub(in crate::game) fn shooter_mode(
         &self,
-        p: &ProjectileHitter,
+        owner: Option<Who>,
+        owner_uuid: Option<[i32; 4]>,
     ) -> horizon_client::command::args::GameMode {
         // A present shooter's hit runs as them; another level or region holds the rest.
-        if p.owner == Some(Who::Player) {
+        if owner == Some(Who::Player) {
             return self.mode;
         }
-        let uuid = p.owner_uuid.map(horizon_client::lan::playerdata::ints_uuid);
-        (uuid.filter(|_| p.owner.is_none()))
+        let uuid = owner_uuid.map(horizon_client::lan::playerdata::ints_uuid);
+        (uuid.filter(|_| owner.is_none()))
             .and_then(|u| self.online_player_mode(u))
             .map_or(
                 horizon_client::command::args::GameMode::Survival,
@@ -6690,6 +6695,7 @@ impl Game<'_> {
     pub(in crate::game) fn impact_breaks_block(
         &mut self,
         p: &ProjectileHitter,
+        owner_uuid: Option<[i32; 4]>,
         can_break: Option<&horizon_core::nbt::Tag>,
         trident_speed: Option<f64>,
         pos: [i32; 3],
@@ -6716,19 +6722,20 @@ impl Game<'_> {
                 single => entry_allows(single),
             }
         };
-        let griefing = (self.ui.rules).bool_at(horizon_client::gamerules::vanilla::MOB_GRIEFING);
         let shooter_may_break = match p.owner {
-            Some(Who::Mob(_)) => griefing,
+            Some(Who::Mob(id)) => self.can_entity_grief(Some(id)),
             owner => {
                 let at = BlockPos::new(pos[0], pos[1], pos[2]);
-                match self.player_shot_may_interact(owner, p.guest, p.owner_uuid, at) {
+                match self.player_shot_may_interact(owner, p.guest, owner_uuid, at) {
                     // ServerPlayer.mayInteract, then Player.mayBreak's adventure-mode refusal,
                     // which the projectile's own predicate can still answer.
                     Some(may_interact) => {
-                        let mode = self.shooter_mode(p);
+                        let mode = self.shooter_mode(owner, owner_uuid);
                         may_interact && (mode != GameMode::Adventure || predicate_allows(self))
                     }
-                    None if p.owner_uuid.is_some_and(|u| self.non_player_entity(u)) => griefing,
+                    None if owner_uuid.is_some_and(|u| self.non_player_entity(u)) => {
+                        self.can_entity_grief(None)
+                    }
                     None => {
                         let mode = (self.lan.as_ref()).map(|h| h.hub.config.default_game_mode);
                         mode.map(super::game_mode::mode_from_id) != Some(GameMode::Adventure)
@@ -7119,7 +7126,7 @@ impl Game<'_> {
             self.projectile_breaks_block(p, pos);
             // An arrow's own tick lights what it hits (`ArrowEvent::Block`).
             if p.arrow.is_none() && p.on_fire() && p.fire_ticks > 0 {
-                self.burning_projectile_hit(&ProjectileHitter::of(p), pos);
+                self.burning_projectile_hit(&ProjectileHitter::of(p), p.owner_uuid, pos);
             }
         }
         self.combat.projectile_owner = match p.owner {
@@ -8754,7 +8761,12 @@ impl Game<'_> {
                 drops_table = format!("minecraft:shearing/sheep/{color}");
                 let place = shear_place.unwrap_or_default();
                 let stacks = horizon_world::loot::with_native_loot_place(place, || {
-                    world_items!(self).loot_table(&drops_table, false, None, &mut self.world.random)
+                    world_items!(self).loot_table(
+                        &drops_table,
+                        false,
+                        None,
+                        &mut self.world.random,
+                    )
                 });
                 drops.extend(stacks.into_iter().map(|s| (s.item.to_string(), s.count)));
                 wool = true;
@@ -10249,8 +10261,7 @@ impl Game<'_> {
             // A far mob's hands are left empty.
             let mut held_drawn = distant && horizon_client::mobs::held::only_hands(mob);
             // Between the frames a far mob is posed in, its last pose again.
-            let reuses =
-                distant && mob_bodies::reuses_pose(mob) && !want_parts && !mob_packs.has_cem();
+            let reuses = distant && mob_bodies::reuses_pose(mob) && !want_parts && !mob_packs.has_cem();
             let dynamic_skin = mob
                 .skin
                 .as_deref()
@@ -10392,10 +10403,7 @@ impl Game<'_> {
                 if !invisible && !horizon_client::mobs::render::hides_cape(mob, &hidden) {
                     self.player_cape_geometry(mob, chest, camera, alpha as f32, packed, out);
                 }
-                if !invisible
-                    && !distant
-                    && let Some(name) = self.remote_player_name(mob.id)
-                {
+                if !invisible && !distant && let Some(name) = self.remote_player_name(mob.id) {
                     self.player_ears_geometry(mob, name, camera, alpha as f32, packed, out);
                 }
                 self.player_elytra_geometry(mob, chest, camera, alpha as f32, packed, out);

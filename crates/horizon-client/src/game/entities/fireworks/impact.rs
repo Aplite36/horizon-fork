@@ -4,31 +4,38 @@ use super::*;
 use horizon_client::arrows::{BlockReaction, burning_reaction};
 use horizon_client::command::args::GameMode;
 
-/// What a block's reaction reads of the rocket that struck it.
+/// What a hit reads of the rocket that struck.
 pub(super) struct RocketShot {
-    hitter: ProjectileHitter,
+    pub(super) hitter: ProjectileHitter,
+    /// The saved `Owner`.
+    owner_uuid: Option<[i32; 4]>,
     can_break: Option<horizon_core::nbt::Tag>,
     burning: bool,
 }
-impl RocketShot {
-    pub(super) fn of(r: &Rocket) -> Self {
-        Self {
+
+impl Game<'_> {
+    /// `r` as it hits, with its shooter (`Projectile.getOwner`): a player that
+    /// only the saved UUID names is found by it, and one who left is nobody.
+    pub(super) fn rocket_shot(&self, r: &Rocket) -> RocketShot {
+        let (owner, guest) = match self.rocket_player(r) {
+            Some(Some(conn)) if self.guest_index(conn).is_none() => (None, None),
+            Some(conn) => (Some(Who::Player), conn),
+            None => (r.owner, None),
+        };
+        RocketShot {
             hitter: ProjectileHitter {
                 id: r.id,
-                owner: r.owner,
-                guest: r.guest,
-                owner_uuid: r.owner_uuid,
+                owner,
+                guest,
                 arrow: false,
                 kind: "minecraft:firework_rocket",
                 position: r.position,
             },
+            owner_uuid: r.owner_uuid,
             can_break: r.can_break.clone(),
             burning: r.fire_ticks > 0,
         }
     }
-}
-
-impl Game<'_> {
     /// Let listeners inspect and remove the live rocket, preserving its identity
     /// across the temporary tick extraction. Refuse a stale hit after writes.
     pub(super) fn rocket_impact(
@@ -87,23 +94,21 @@ impl Game<'_> {
         at: Vec3,
         face: [i32; 3],
     ) {
-        let (owner, guest) = (shot.hitter.owner, shot.hitter.guest);
         let mut hitter = shot.hitter;
-        hitter.guest = guest.filter(|_| owner == Some(Who::Player));
         let react = |g: &mut Self, hitter: &ProjectileHitter| {
             if let Err(error) = g.projectile_block_impact(hitter, pos, at, face) {
                 log::error!("rocket block impact: {error}");
             }
-            g.impact_breaks_block(hitter, shot.can_break.as_ref(), None, pos);
+            g.impact_breaks_block(hitter, shot.owner_uuid, shot.can_break.as_ref(), None, pos);
             // `TntBlock.prime` with no item: a player in adventure mode lights none.
             let state = g.world.block(pos[0], pos[1], pos[2]);
-            let refused = g.shooter_mode(hitter) == GameMode::Adventure
+            let refused = g.shooter_mode(hitter.owner, shot.owner_uuid) == GameMode::Adventure
                 && matches!(
                     burning_reaction(g.pack.assets.registry, state),
                     Some(BlockReaction::PrimeTnt)
                 );
             if shot.burning && !refused {
-                g.burning_projectile_hit(hitter, pos);
+                g.burning_projectile_hit(hitter, shot.owner_uuid, pos);
             }
             g.target_block_hit(hitter, |g| nbt(g), pos, at, face);
         };
@@ -111,13 +116,12 @@ impl Game<'_> {
             (hitter.guest).and_then(|conn| self.as_guest_here(conn, |g| react(g, &hitter)));
         if as_guest.is_none() {
             if hitter.guest.is_some() {
-                // They have left: it hits without a live owner (`guest_projectile_hit`).
+                // Their turn can't run: it hits without a live owner (`guest_projectile_hit`).
                 (hitter.owner, hitter.guest) = (None, None);
             }
             react(self, &hitter);
         }
-        let center = pos.map(|v| f64::from(v) + 0.5);
-        self.projectile_landed_by(shot.hitter.id, owner, guest, center);
+        self.projectile_landed_on(hitter.id, hitter.owner, hitter.guest, pos);
     }
 }
 
