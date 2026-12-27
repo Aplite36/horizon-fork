@@ -6702,7 +6702,7 @@ impl Game<'_> {
     ) {
         use horizon_client::arrows::OwnerLookup;
         use horizon_client::command::args::GameMode;
-        // `Projectile.canBreakBlockInAdventureMode`'s predicate arm: the
+        // `Projectile.ownerCanBreakBlock`'s predicate arm: the
         // projectile's own decoded `can_break`, whichever kind carries it.
         // List entries are alternatives, so each supported entry may match
         // independently; an unsupported entry never matches, and a list
@@ -13249,8 +13249,8 @@ mod loaded_mob_arrow_permission_tests {
             let mut missing = Vec::new();
             for (n, predicate, griefing, breaks) in [
                 (1, Some("chorus_flower"), true, true),
-                (2, Some("stone"), true, false),
-                (3, None, true, false),
+                (2, Some("stone"), true, true),
+                (3, None, true, true),
                 (4, Some("chorus_flower"), false, false),
                 (5, Some("stone"), false, false),
                 (6, None, false, false),
@@ -13373,10 +13373,9 @@ mod loaded_mob_arrow_permission_tests {
         });
     }
 
-    /// `Projectile.canBreakBlockInAdventureMode` is the base class's, not
-    /// an arrow's: a mob's snowball carrying a matching `can_break` breaks
-    /// the chorus flower under `mob_griefing`, and neither a mismatched
-    /// predicate nor griefing off lets it through.
+    /// `Projectile.ownerCanBreakBlock` is the base class's, not an arrow's: a
+    /// mob's snowball breaks the chorus flower under `mob_griefing`, whatever
+    /// its `can_break`, and a matching one doesn't help with griefing off.
     #[test]
     #[ignore = "daily"]
     fn loaded_mob_snowball_predicate_controls_actual_block_hit() {
@@ -13410,7 +13409,7 @@ mod loaded_mob_arrow_permission_tests {
                 .id;
             for (n, predicate, griefing, breaks) in [
                 (1, "chorus_flower", true, true),
-                (2, "stone", true, false),
+                (2, "stone", true, true),
                 (3, "chorus_flower", false, false),
             ] {
                 let x = if n <= 2 { 3 } else { 11 };
