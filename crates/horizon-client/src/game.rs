@@ -11913,7 +11913,6 @@ impl Game<'_> {
                                     ms(r.last_wait),
                                 );
                             }
-                            self.gpu_utilization.frame(&r.gpu_times, presented_elapsed);
                             let settled =
                                 self.screen == Screen::Playing && !self.streaming.terrain_loading();
                             if !exporting && let Some(presented) = presented_elapsed {
@@ -11967,6 +11966,9 @@ impl Game<'_> {
                             }
                         }
                         self.frame_stats.record_gpu(&r.gpu_times);
+                        // An export's interval is the video's step, not the time the frame took.
+                        self.gpu_utilization
+                            .frame(&r.gpu_times, presented_elapsed.filter(|_| !exporting));
                         r.gpu_times.clear();
                     }
                     if !exporting {

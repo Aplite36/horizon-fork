@@ -110,10 +110,10 @@ pub struct GpuUtilization {
     percent: f64,
 }
 impl GpuUtilization {
-    /// One presented frame: the GPU times that arrived in it, oldest first, and the time since
-    /// the last presented frame, waits for the frame limit and the display included. With no
-    /// GPU time, or no interval (`PresentedClock::on_presented` after a minimized window), the
-    /// last answer stays.
+    /// `TimerQuery.get` over the frame's duration. One pass: the GPU times that arrived in it,
+    /// oldest first, and the time since the last presented frame, waits for the frame limit and
+    /// the display included. With no GPU time, or no interval (nothing presented, or the first
+    /// frame after a minimized window), the last answer stays.
     pub fn frame(&mut self, gpu_ms: &[f32], presented: Option<Duration>) {
         for &ms in gpu_ms {
             self.gpu_ms[self.next] = ms;
