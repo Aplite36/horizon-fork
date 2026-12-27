@@ -531,12 +531,13 @@ fn version(text: &str) -> u32 {
 /// preprocessor leaves, so only active code counts and macros are resolved.
 fn first_refused(text: &str, version: u32, defines: &[&str]) -> Option<String> {
     let mut tokens = Preprocessor::new(text);
-    // The compiler's own. It has a macro for each extension it knows: here any `GL_ARB_` name.
+    // The compiler's own. It has a macro for most `GL_ARB_` extensions: here for each one named.
     let version = version.to_string();
     let own = [
         ("__VERSION__", version.as_str()),
         ("VULKAN", "100"),
         ("GL_core_profile", "1"),
+        ("GL_GOOGLE_include_directive", "1"),
         (ZERO_TO_ONE_DEPTH, ""),
     ];
     let extensions: HashSet<&str> = (text.split(|c| !is_ident(c)))
@@ -1328,6 +1329,7 @@ mod tests {
             "#ifndef GL_ARB_separate_shader_objects\nin vec4 c;\n#endif",
             "#ifndef GL_ARB_explicit_attrib_location\nin vec4 c;\n#endif",
             "#ifndef GL_core_profile\nin vec4 c;\n#endif",
+            "#ifndef GL_GOOGLE_include_directive\n#moj_import <old.glsl>\n#endif",
             "// in vec4 c;\n/* in vec4 d;\n#moj_import <old.glsl>\n*/",
             "#ifdef IS_GUI\nin vec4 c;\n#moj_import <old.glsl>\n#endif",
             "#ifndef VULKAN\nin vec4 c;\n#endif",
@@ -1338,21 +1340,20 @@ mod tests {
         ] {
             assert_eq!(refused(code, code), None, "{code}");
         }
-        // The number is the shader's own, not a comment's, and only a number.
+        // The number is the shader's own, not a comment's.
         for (header, vanilla_takes) in [
             ("#version 450", true),
             ("/*\n#version 120\n*/\n#version 450", true),
             ("#version 330", false),
-            (
-                "#version ++++++++++++++++++++++++++++++++++++++++gl_VertexID",
-                false,
-            ),
         ] {
             let code =
-                format!("{header}\n__VERSION__;\n#if __VERSION__ < 450\nin vec4 c;\n#endif\n");
+                format!("{header}\n#if __VERSION__ < 450\nin vec4 c;\n#endif\nvoid main() {{}}\n");
             let refusal = vanilla_refusal(&code, "", &[], &include);
             assert_eq!(refusal.is_none(), vanilla_takes, "{header}");
         }
+        // Only a number: a name in its place would be found outside the text.
+        let hostile = format!("#version {}gl_VertexID\n__VERSION__;\n", "+".repeat(500));
+        assert_eq!(vanilla_refusal(&hostile, "", &[], &include), None);
         let renamed = "#define gl_VertexID gl_VertexIndex\nint id() { return gl_VertexID; }";
         assert_eq!(refused(renamed, ""), None);
         assert_eq!(
