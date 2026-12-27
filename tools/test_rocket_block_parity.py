@@ -115,11 +115,16 @@ block('target-alice', 'target', [ALICES], [SHOT])
 block('target-nobodys', 'target', [rocket(*SIDE, star=True)], [SHOT])
 block('bell-alice', 'bell[attachment=ceiling,facing=north]', [ALICES], ['execute if score @s rings matches 1..'],
       'setblock 0 -57 4 minecraft:stone')
-# A star takes the rocket away, so nothing hits the target again. The read comes a few ticks after the late hit
-# (off its centre), and more than 8 but fewer than 20 ticks after the early one.
-block('target-power', 'target', [rocket('0.79 -57.5 0.0', '0.0,0.0,0.5', star=True)], [is_block('target[power=7]')])
-block('target-pulse', 'target', [rocket('0.79 -57.5 3.4', '0.0,0.0,0.8', star=True)], [is_block('target[power=0]'), FIRED],
-      DROPPER)
+# A star takes the rocket away, so nothing hits the target again. Off its centre the signal is 7: it runs 7 dust
+# far, and not 8.
+for dust in (7, 8):
+    end = f'{-dust - 1} -58 4'
+    block(f'target-dust-{dust}', 'target', [rocket('0.79 -57.5 2.5', '0.0,0.0,0.5', star=True)],
+          [FIRED.replace('1 -58 4', end)], DROPPER.replace('1 -58 4', end), f'fill {-dust} -59 4 -1 -59 4 minecraft:stone',
+          f'fill {-dust} -58 4 -1 -58 4 minecraft:redstone_wire')
+# The read comes more than 8 but fewer than 20 ticks after the hit.
+block('target-pulse', 'target', [rocket('0.79 -57.5 3.4', '0.0,0.0,0.8', star=True)],
+      [is_block('target[power=0]'), FIRED], DROPPER)
 # Each pig has its own UUID: the last one is still dying when the next one comes.
 for number, (name, state, entity, fire, rule) in enumerate([
         (name, state, entity, fire, rule) for rule in ('true', 'false') for name, state, entity, fire in [
@@ -153,7 +158,8 @@ def script():
     for name, setup, actions, reads in CASES:
         clean = ['gamerule minecraft:projectiles_can_break_blocks true', 'gamerule minecraft:mob_griefing true',
                  'scoreboard players set @s shots 0', 'scoreboard players set @s rings 0',
-                 'fill -2 -60 2 3 -55 5 minecraft:air', 'defaultgamemode survival', 'gamemode survival @s',
+                 'fill -9 -60 4 -3 -58 4 minecraft:air', 'fill -2 -60 2 3 -55 5 minecraft:air',
+                 'effect give @s minecraft:instant_health 1 4 true', 'defaultgamemode survival', 'gamemode survival @s',
                  'kill @e[type=!minecraft:player]',
                  'item replace entity @s hotbar.0 with minecraft:air', HOME]
         steps.append((f'{name}:setup', [cmd(c) for c in clean + setup]))
@@ -191,7 +197,7 @@ def shown(lines):
 
 def check(vanilla, _):
     wanted = ['target-side pass', 'target-nothing fail', 'target-snowball pass', 'crossbow-plain pass',
-              'crossbow-star pass', 'target-dispensed pass', 'target-power pass', 'target-pulse pass',
+              'crossbow-star pass', 'target-dispensed pass', 'target-dust-7 pass', 'target-dust-8 fail', 'target-pulse pass',
               'bell-side heard minecraft:block.bell.use', 'pot fail', 'pot-shot-adventure pass', 'sensor-rocket fail',
               'dripleaf heard minecraft:block.big_dripleaf.tilt_down']
     wanted = [w for w in wanted if any(c[0] == w.split(' ')[0] for c in CASES)]
