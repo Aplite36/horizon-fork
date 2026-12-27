@@ -4,6 +4,12 @@ use horizon_client::{
     mobs::sheep_dye::{self, Answer, Held},
 };
 
+/// `ItemStack.is(SHEEP_WOOL_DYES)`; `tagged` is `None` without that tag. An older
+/// server has none, and dyes with the dye items themselves.
+fn is_wool_dye(tagged: Option<bool>, older_server: bool, dye_item: bool) -> bool {
+    tagged.unwrap_or(older_server && dye_item)
+}
+
 impl Game<'_> {
     /// What `stack` is to a sheep, by this level's tags and the item abilities.
     pub(super) fn sheep_held(&self, stack: &ItemStack) -> Held {
@@ -28,8 +34,11 @@ impl Game<'_> {
             let tag = items.item_tags.get(key);
             tag.map(|members| members.contains(&*stack.item))
         });
-        // An older server sends no such tag, and dyes with the dye items themselves.
-        if !tagged.unwrap_or(default.is_some()) {
+        let older_server = self
+            .remote
+            .as_ref()
+            .is_some_and(|r| !r.session.server_version().is_pinned_layout());
+        if !is_wool_dye(tagged, older_server, default.is_some()) {
             return Held::Other;
         }
         Held::WoolDye(sheep_dye::dye_color(stack, default))
@@ -67,6 +76,7 @@ mod tests {
     use horizon_core::{geometry::Vec3, nbt::Tag};
     use horizon_protocol::packets::configuration::{RegistryTags, TagEntry, UpdateTags};
     use horizon_protocol::packets::play::Clientbound as C;
+    use horizon_protocol::registry::Dynamic;
     use std::sync::Arc;
 
     fn sheep(game: &Game<'_>) -> Mob {
@@ -144,7 +154,12 @@ mod tests {
             assert!(g.remote_mob_takes(0, Hand::Main));
             assert!(!g.remote_mob_swings(0, Hand::Main));
             // The server's `#sheep_wool_dyes` decides what is a dye, on a server and in
-            // singleplayer; an older server sends none.
+            // singleplayer. Without the tag nothing is, but for an older server's dyes.
+            for dye in [false, true] {
+                assert_eq!(super::is_wool_dye(None, true, dye), dye);
+                assert!(!super::is_wool_dye(None, false, dye));
+                assert!(!super::is_wool_dye(Some(false), true, dye));
+            }
             let (red, stick) = ("minecraft:red_dye", "minecraft:stick");
             let builtin = g.remote.as_ref().unwrap().builtin.clone();
             let id = |item: &str| builtin.get("minecraft:item").unwrap().id(item).unwrap();
@@ -159,7 +174,7 @@ mod tests {
                     (Some(vec![red]), true, false),
                     (Some(vec![stick]), false, true),
                     (Some(Vec::new()), false, false),
-                    (None, true, false),
+                    (None, false, false),
                 ] {
                     let tags = tag.iter().map(|members| TagEntry {
                         name: "minecraft:sheep_wool_dyes".into(),
@@ -180,6 +195,26 @@ mod tests {
                 }
             }
             let _ = g.integrated.take();
+            // A server's own item has its id from the registry that the server sent.
+            let own = "custom:dye";
+            let base = builtin.get("minecraft:item").unwrap().names.len();
+            let mut entries = vec![("minecraft:air".to_owned(), None); base];
+            entries.push((own.to_owned(), None));
+            g.remote.as_mut().unwrap().registries = Arc::new(Dynamic {
+                registries: [("minecraft:item".to_owned(), entries)].into(),
+                ..Default::default()
+            });
+            for (ids, ends) in [(vec![base as i32], true), (vec![id(red)], false)] {
+                let name = "minecraft:sheep_wool_dyes".into();
+                let registries = vec![RegistryTags {
+                    registry: "minecraft:item".into(),
+                    tags: vec![TagEntry { name, ids }],
+                }];
+                g.handle_packet(C::UpdateTags(UpdateTags { registries }))
+                    .unwrap();
+                g.inventory[g.selected] = Some(ItemStack::new(own, 1));
+                assert_eq!(g.remote_mob_would_take(0, Hand::Main), ends);
+            }
         });
     }
 
@@ -215,6 +250,12 @@ mod tests {
             let click = serde_json::json!({"criteria": {
         "used": {"trigger": "minecraft:player_interacted_with_entity"}}});
             std::fs::write(dir.join("click.json"), click.to_string()).unwrap();
+            // The pack's own dyes: a stick too, and no blue dye.
+            let tags = pack.join("data/minecraft/tags/item");
+            std::fs::create_dir_all(&tags).unwrap();
+            let dyes = serde_json::json!({"replace": true,
+        "values": ["minecraft:red_dye", "minecraft:stick"]});
+            std::fs::write(tags.join("sheep_wool_dyes.json"), dyes.to_string()).unwrap();
             assert!(game.run_command("reload"));
             for (item, sheared, age, taken) in [
                 ("minecraft:shears", true, 0, true),
@@ -222,6 +263,8 @@ mod tests {
                 ("minecraft:red_dye", false, 0, true),
                 ("minecraft:red_dye", true, 0, false),
                 ("minecraft:stick", true, 0, false),
+                ("minecraft:stick", false, 0, true),
+                ("minecraft:blue_dye", false, 0, false),
             ] {
                 game.mobs.clear();
                 game.mobs.push(sheep(game));
