@@ -472,6 +472,136 @@ fn is_ident(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
+/// The first line of a pair of stages that vanilla's compiler refuses (`GlslCompiler.compileToSpv`:
+/// shaderc, for Vulkan) but [`translate_core`] repairs for packs made for older versions, or None:
+/// - a stage input or output without `layout(location = ...)`, used or not;
+/// - a uniform outside a block, unless it is a sampler or the like;
+/// - `#moj_import`, `gl_VertexID` and `gl_InstanceID`.
+///
+/// Only code the preprocessor keeps counts. What this can't read passes.
+pub(crate) fn vanilla_refusal(
+    vertex: &str,
+    fragment: &str,
+    defines: &[&str],
+    include: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    // `expand` inlines an import, so its line is marked before.
+    let mark_imports = |text: &str| {
+        let mut out = String::with_capacity(text.len());
+        for line in strip_comments(text).lines() {
+            let import = (line.trim_start().strip_prefix('#'))
+                .is_some_and(|d| d.trim_start().starts_with("moj_import"));
+            if import {
+                out.push_str("gl_moj_import ");
+                out.push_str(line.trim_start().trim_start_matches('#'));
+            } else {
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        out
+    };
+    let include = |id: &str| include(id).map(|text| mark_imports(&text));
+    let stage = |name: &str, text: &str, stage| {
+        let text = expand(&mark_imports(text), "minecraft:shaders/core/", &include).ok()?;
+        let text = strip_null_directives(&text);
+        // `VULKAN` is the compiler's own.
+        let defines: Vec<&str> = defines.iter().copied().chain(["VULKAN 100"]).collect();
+        let line = first_refused(&text, &glsl_options(stage, &defines))?;
+        Some(format!(
+            "{name} shader: vanilla refuses `{}`",
+            line.replace("gl_moj_import ", "#")
+        ))
+    };
+    stage("vertex", vertex, ShaderStage::Vertex)
+        .or_else(|| stage("fragment", fragment, ShaderStage::Fragment))
+}
+
+/// The first line of `text` that ends a declaration vanilla refuses or names something it lacks.
+/// Nothing but the directives and a mark for each such line is parsed: an error on a mark means
+/// that the preprocessor kept it.
+fn first_refused<'a>(text: &'a str, options: &Options) -> Option<&'a str> {
+    const MARK: &str = "hz_refused;";
+    let mut code = String::with_capacity(text.len());
+    let mut statement = String::new();
+    let mut directive = false;
+    for line in text.lines() {
+        if directive || line.trim_start().starts_with('#') {
+            directive = line.ends_with('\\');
+            code.push_str(line);
+        } else {
+            let mut refused = ["gl_moj_import", "gl_VertexID", "gl_InstanceID"]
+                .iter()
+                .any(|name| replace_ident(line, name, "") != line);
+            for part in line.split_inclusive([';', '{', '}']) {
+                statement.push_str(part);
+                if part.ends_with(';') {
+                    refused |= refused_declaration(&statement);
+                }
+                if part.ends_with([';', '{', '}']) {
+                    statement.clear();
+                }
+            }
+            // A declaration may go on in the next line.
+            statement.push(' ');
+            if refused {
+                code.push_str(MARK);
+            }
+        }
+        code.push('\n');
+    }
+    if !code.contains(MARK) {
+        return None;
+    }
+    code.push_str("void main() {}\n");
+    let errors = horizon_shaders::parse_glsl(options, &code).err()?.errors;
+    errors.iter().find_map(|error| {
+        let start = error.meta.to_range()?.start.min(code.len());
+        let line = code[..start].matches('\n').count();
+        (code.lines().nth(line)? == MARK).then(|| text.lines().nth(line).map(str::trim))?
+    })
+}
+
+/// Whether a statement up to its `;` declares an input or output without a location, or a
+/// uniform that must be in a block.
+fn refused_declaration(statement: &str) -> bool {
+    let mut rest = statement.trim_end_matches(';').trim();
+    let mut location = false;
+    while let Some(layout) = rest.strip_prefix("layout").map(str::trim_start) {
+        let Some((inside, after)) = layout.strip_prefix('(').and_then(|l| l.split_once(')')) else {
+            return false;
+        };
+        location |= (inside.split(',')).any(|q| q.split('=').next().unwrap().trim() == "location");
+        rest = after.trim_start();
+    }
+    // A function's parameters have `in` and `out` too.
+    if rest.contains('(') {
+        return false;
+    }
+    // Another word before the storage may be a macro that gives the location.
+    let mut words = rest.split_whitespace().skip_while(|w| {
+        matches!(
+            *w,
+            "flat" | "smooth" | "noperspective" | "centroid" | "invariant" | "precise"
+        )
+    });
+    let Some(storage @ ("in" | "out" | "uniform")) = words.next() else {
+        return false;
+    };
+    let mut words = words.filter(|w| !matches!(*w, "highp" | "mediump" | "lowp"));
+    let (Some(ty), Some(name)) = (words.next(), words.next()) else {
+        return false;
+    };
+    if storage == "uniform" {
+        const OPAQUE: [&str; 4] = ["sampler", "texture", "image", "subpassInput"];
+        // `isampler2D` and `usampler2D` too.
+        let of = ty.strip_prefix(['i', 'u']).unwrap_or(ty);
+        !(OPAQUE.iter()).any(|o| ty.starts_with(o) || of.starts_with(o))
+    } else {
+        !location && !name.starts_with("gl_")
+    }
+}
+
 /// `text` with each whole identifier `from` written as `to`.
 fn replace_ident(text: &str, from: &str, to: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -881,6 +1011,19 @@ fn rename_main(text: &str) -> String {
     out
 }
 
+/// A stage's options with vanilla's `defines` for its pipeline.
+fn glsl_options(stage: ShaderStage, defines: &[&str]) -> Options {
+    let mut options = Options::from(stage);
+    options
+        .defines
+        .insert(ZERO_TO_ONE_DEPTH.to_owned(), String::new());
+    for define in defines {
+        let (name, value) = define.split_once(' ').unwrap_or((define, ""));
+        options.defines.insert(name.to_owned(), value.to_owned());
+    }
+    options
+}
+
 /// Parses and validates one stage; errors name the line relative to the shader's own code
 /// (past `prelude_lines`).
 fn compile(
@@ -891,14 +1034,7 @@ fn compile(
     names: &Names,
     provided: &dyn Fn(&str) -> bool,
 ) -> Result<naga::Module, String> {
-    let mut options = Options::from(stage);
-    options
-        .defines
-        .insert(ZERO_TO_ONE_DEPTH.to_owned(), String::new());
-    for define in defines {
-        let (name, value) = define.split_once(' ').unwrap_or((define, ""));
-        options.defines.insert(name.to_owned(), value.to_owned());
-    }
+    let options = glsl_options(stage, defines);
     // Both recurse per level of the shader's nesting: on the stack sized for it.
     let (module, info) =
         horizon_shaders::on_glsl_stack(|| parse_and_validate(&options, code, map))??;
@@ -1130,6 +1266,64 @@ mod tests {
             })
         }
         assert!(calls(&pack_main.body, vertex_id));
+    }
+
+    /// Each answer is that of vanilla 26.4.1's shaderc with `GlslCompiler`'s options, for the line
+    /// in a shader that is complete otherwise.
+    #[test]
+    fn vanilla_refusal_answers_as_vanillas_compiler() {
+        let include = |id: &str| {
+            (id == "minecraft:shaders/include/old.glsl").then(|| "in vec4 old;\n".to_owned())
+        };
+        let refused = |vertex: &str, fragment: &str| {
+            let stage = |code: &str| {
+                format!(
+                    "#version 330\n#extension GL_ARB_separate_shader_objects : require\n#\n\
+                     {code}\nvoid main() {{}}\n"
+                )
+            };
+            vanilla_refusal(&stage(vertex), &stage(fragment), &[], &include)
+        };
+        for code in [
+            "in vec4 c;",
+            "out vec4 c;",
+            "flat in int c;",
+            "layout(location = 0) in vec4 a; in vec4 c;",
+            "in\nvec4 c;",
+            "/* layout(location = 0) */ in vec4 c;",
+            "#ifdef VULKAN\nin vec4 c;\n#endif",
+            "#ifndef IS_GUI\nin vec4 c;\n#endif",
+            "#include <old.glsl>",
+            "#moj_import <old.glsl>",
+            "uniform vec4 ColorModulator;",
+            "int id() { return gl_VertexID; }",
+            "int id() { return gl_InstanceID; }",
+        ] {
+            assert!(refused(code, "").is_some(), "vertex: {code}");
+            assert!(refused("", code).is_some(), "fragment: {code}");
+        }
+        for code in [
+            "",
+            "layout(location = 0) in vec4 c;",
+            "layout(location = 0x1) in vec4 c;",
+            "layout(location = 0)\nin\nvec4 c;",
+            "#define AT(n) layout(location = n)\nAT(0) in vec4 c;",
+            "#define FIRST layout(location = 0)\nFIRST in vec4 c;",
+            "#define ID gl_VertexID",
+            "// in vec4 c;\n/* in vec4 d;\n#moj_import <old.glsl>\n*/",
+            "#ifdef IS_GUI\nin vec4 c;\n#moj_import <old.glsl>\n#endif",
+            "#ifndef VULKAN\nin vec4 c;\n#endif",
+            "#if 0\nint id() { return gl_VertexID; }\nuniform vec4 ColorModulator;\n#endif",
+            "uniform sampler2D Sampler0;\nuniform isampler2D Sampler1;",
+            "layout(std140) uniform Projection { mat4 ProjMat; };",
+            "void f(in vec4 a,\nout vec4 b) { b = a; }",
+        ] {
+            assert_eq!(refused(code, code), None, "{code}");
+        }
+        assert_eq!(
+            refused("", "in vec4 c;").unwrap(),
+            "fragment shader: vanilla refuses `in vec4 c;`"
+        );
     }
 
     /// A 26.2-style pack shader as a HUD pack writes it: `#moj_import`, no locations, a flat
