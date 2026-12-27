@@ -19,7 +19,7 @@
 //! (linux/x86_64) so results do not depend on the host.
 
 use horizon_launcher::backend::{self, InstallCause, Release, PLATFORMS};
-use horizon_launcher::{github_mods, nightly};
+use horizon_launcher::{browser, github_mods, nightly};
 use horizon_release_sign::dist::{self, Releases};
 use serde_json::{json, Value};
 use std::hint::black_box;
@@ -334,7 +334,8 @@ struct Fixture {
 fn build_releases(dist: &Releases, asset_name: &str, game: bool) -> Vec<Release> {
     let keep = |tag: &str| {
         if game {
-            backend::is_game_tag(tag) || horizon_release_sign::is_nightly(tag)
+            (backend::is_game_tag(tag) || horizon_release_sign::is_nightly(tag))
+                && browser::safe_name(tag).is_some()
         } else {
             backend::launcher_version(tag).is_some()
         }
@@ -361,12 +362,18 @@ fn build_releases(dist: &Releases, asset_name: &str, game: bool) -> Vec<Release>
         .collect();
     out.sort_by(|a, b| backend::compare_versions(&b.tag, &a.tag));
     if game {
-        for r in &mut out {
+        out.retain_mut(|r| {
             if horizon_release_sign::is_nightly(&r.tag) {
-                let version = nightly::version_of(r);
+                let Some(version) = nightly::version_of(r) else {
+                    return false;
+                };
+                if browser::safe_name(&version).is_none() {
+                    return false;
+                }
                 r.nightly = Some(std::mem::replace(&mut r.tag, version));
             }
-        }
+            true
+        });
         let rank = |r: &Release| {
             let tag = r.nightly.as_deref().unwrap_or(&r.tag);
             dist.tags.iter().position(|t| t.tag == tag)

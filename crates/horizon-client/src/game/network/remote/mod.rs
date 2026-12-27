@@ -1863,6 +1863,12 @@ impl Game<'_> {
     pub(super) fn remote_chest_menu(&self) -> Option<(usize, horizon_client::text::Text)> {
         self.remote_chest_menu_body()
     }
+    /// The open jukebox menu's data slot, `None` when another menu is open.
+    pub(in crate::game) fn remote_playlist_position(&self) -> Option<i32> {
+        let menu = &self.remote.as_ref()?.menu;
+        (menu.as_ref()?.1 == horizon_client::containers::JUKEBOX_MENU)
+            .then_some(menu.playlist_position)
+    }
     pub(super) fn remote_stop_sleeping(&mut self) {
         self.remote_stop_sleeping_body()
     }
@@ -2450,6 +2456,9 @@ impl horizon_client::interaction_input::InteractionWorld for RemoteInputWorld<'_
 pub(super) struct ClientMenu {
     current: Option<(i32, String)>,
     pub(super) generation: u64,
+    /// The jukebox menu's data slot (`JukeboxBlockEntity.DATA_PLAYLIST_POS`): the chest slot of the
+    /// disc playing, -1 for none; 0 until the server sends it (`SimpleContainerData`).
+    pub(super) playlist_position: i32,
 }
 
 impl ClientMenu {
@@ -2459,6 +2468,7 @@ impl ClientMenu {
             .checked_add(1)
             .expect("menu generation exhausted");
         self.current = current;
+        self.playlist_position = 0;
     }
 
     pub(super) fn as_ref(&self) -> Option<&(i32, String)> {

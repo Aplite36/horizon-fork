@@ -974,6 +974,18 @@ impl Game<'_> {
             _ => None,
         }
     }
+    /// Which profile the player head at `pos` draws, for the kept still heads: one value
+    /// for every head that [`Self::skull_skin_at`] answers alike. None without a profile.
+    pub(in crate::game) fn skull_profile_at(&self, pos: [i32; 3]) -> Option<u64> {
+        let Some(BlockEntity::Skull(skull)) = self.drawn_block_entity(pos) else {
+            return None;
+        };
+        let skin = skull.skin.as_ref()?;
+        Some(std::hash::BuildHasher::hash_one(
+            &horizon_client::fast_hash::FxBuild::default(),
+            skin,
+        ))
+    }
     /// `SkullBlockRenderer.getPlayerSkin`: the skin sprite of the profile of
     /// the player head at `pos`. The skin download is started here; while it
     /// is in flight (or when it cannot be got) the profile's default skin
@@ -997,15 +1009,7 @@ impl Game<'_> {
         // `Dynamic` (name- or id-only) profile.
         let download = skin.download.clone().or_else(|| {
             let key = skin.dynamic.as_ref()?;
-            let skins::Resolve::Done(Some(profile)) =
-                self.skin_profiles.borrow_mut().state_for_game(key)
-            else {
-                return None;
-            };
-            let (value, signature) = profile.textures(skins::profile_property_keys())?;
-            let url = skins::unpack(&value, signature, skins::texture_uris()).skin?;
-            let location = skins::skin_location(&skins::texture_hash(&url)?);
-            Some((url, location))
+            self.skin_profiles.borrow_mut().skin_for_game(key)
         });
         if let Some((url, location)) = download {
             let mut downloads = self.skin_downloads.borrow_mut();

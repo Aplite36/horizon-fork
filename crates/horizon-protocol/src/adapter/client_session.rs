@@ -126,6 +126,9 @@ pub struct ClientSession {
     brewing: AtomicI32,
     /// The container id of the open enchanting table menu, or -1: its data slots 4 to 6 hold enchantment ids.
     enchanting: AtomicI32,
+    /// The container id of the open jukebox menu, or -1: a client before 26.4 has it as a chest, which takes
+    /// no data slot.
+    jukebox: AtomicI32,
 }
 
 /// The other entities' data packets an orb waits past for its own; the next shows it with the value 0.
@@ -133,6 +136,10 @@ const ORB_LOOKAHEAD: u8 = 8;
 
 /// `minecraft:brewing_stand` in the pinned `minecraft:menu` registry.
 const BREWING_STAND_MENU: i32 = 12;
+/// `minecraft:generic_9x3` in the pinned `minecraft:menu` registry.
+const CHEST_MENU: i32 = 2;
+/// `minecraft:jukebox` in the pinned `minecraft:menu` registry, new in 26.4.
+const JUKEBOX_MENU: i32 = 8;
 /// `minecraft:enchantment` in the pinned `minecraft:menu` registry.
 const ENCHANTMENT_MENU: i32 = 14;
 
@@ -250,6 +257,7 @@ impl ClientSession {
             empty_item_tags: Mutex::new(HashSet::new()),
             brewing: AtomicI32::new(-1),
             enchanting: AtomicI32::new(-1),
+            jukebox: AtomicI32::new(-1),
         }
     }
 
@@ -327,7 +335,7 @@ impl ClientSession {
 
     /// Follows the open menu and leaves out the brewing stand's data slots 2 and 3 (its totals, new in 26.3):
     /// an older client's `BrewingStandMenu` has two (`SimpleContainerData(2)`) and drops the connection on a
-    /// third. `false` when the packet is not sent.
+    /// third. The jukebox menu's one is left out too ([`Self::jukebox`]). `false` when the packet is not sent.
     fn menu_data_fits(&self, id: i32, payload: &[u8]) -> Result<bool> {
         use packet_ids::play::clientbound as cb;
         match id {
@@ -341,6 +349,10 @@ impl ClientSession {
                     -1
                 };
                 self.brewing.store(open, Ordering::Release);
+                self.jukebox.store(
+                    if menu == JUKEBOX_MENU { container } else { -1 },
+                    Ordering::Release,
+                );
                 self.enchanting.store(
                     if menu == ENCHANTMENT_MENU {
                         container
@@ -358,6 +370,9 @@ impl ClientSession {
                     && slot >= 2
                     && self.version.at_most(ServerVersion::V26_2)
                 {
+                    return Ok(false);
+                }
+                if container == self.jukebox.load(Ordering::Acquire) {
                     return Ok(false);
                 }
             }
@@ -1969,9 +1984,14 @@ fn renumber(ids: &Ids, p: &mut play::Clientbound) -> Option<()> {
             Some(())
         }
         play::Clientbound::UpdateAdvancements(_) => Some(()),
-        // A menu the client lacks (26.4's jukebox) has nothing to open: the screen is not sent.
+        // The jukebox menu of 26.4 is a chest's with a data slot: the client opens that chest. Another
+        // menu the client lacks has nothing to open: the screen is not sent.
         play::Clientbound::OpenScreen(s) => {
-            s.menu = ids.menu.down(s.menu)?;
+            let menu = ids.menu.down(s.menu);
+            s.menu = match menu {
+                None if s.menu == JUKEBOX_MENU => ids.menu.down(CHEST_MENU)?,
+                menu => menu?,
+            };
             Some(())
         }
         play::Clientbound::SectionBlocksUpdate(s) => {
@@ -4382,6 +4402,36 @@ mod tests {
         assert_eq!(r.remaining(), 0);
         // A group the client has no item for is omitted, not sent in the wrong layout.
         assert!(send("minecraft:no_such_item").is_none());
+    }
+
+    /// The jukebox menu, new in 26.4: a `ChestMenu` of three rows before it, which fails on a data slot.
+    #[test]
+    fn an_older_client_gets_a_chest_for_the_jukebox_menu() {
+        for version in [ServerVersion::V1_20_2, ServerVersion::V26_3] {
+            let s = ClientSession::in_play(version);
+            let send = |packet: play::Clientbound| s.clientbound(&packet.encode()).unwrap();
+            let data = |container| {
+                play::Clientbound::ContainerSetData(play::ContainerSetData {
+                    container,
+                    id: 0,
+                    value: 3,
+                })
+            };
+            for (container, menu) in [(1, JUKEBOX_MENU), (2, CHEST_MENU)] {
+                let sent = send(play::Clientbound::OpenScreen(play::OpenScreen {
+                    container,
+                    menu,
+                    title: Tag::String("Chest".into()),
+                }))
+                .unwrap();
+                let mut r = Reader::new(&sent);
+                r.varint().unwrap(); // the packet id, in the client's numbering
+                let open = play::OpenScreen::read(&mut r).unwrap();
+                assert_eq!((open.container, open.menu), (container, CHEST_MENU));
+                let kept = send(data(container)).is_some();
+                assert_eq!(kept, menu == CHEST_MENU, "{version:?} menu {menu}");
+            }
+        }
     }
 
     #[test]

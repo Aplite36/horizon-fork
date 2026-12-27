@@ -218,21 +218,18 @@ is still saved so another attempt can recover.
 
 `horizon-launcher account refresh NAME_OR_UUID` exposes the same operation (MCP:
 `account_refresh`). `account list --json` includes public authentication status and token
-expiry, never tokens. `account refresh --json` returns a status object, including when renewal
+expiry, never tokens. `account refresh NAME_OR_UUID --json` returns a status object, including when renewal
 needs attention; callers inspect `state` rather than treating transport success as an online
 session. Inspection, refresh and sign-out run off the window's drawing thread. Credential
 operations are serialized in-process and between launchers using the same launcher data folder.
 
-The reusable `account::session` API has no GPUI dependency. Keychain reads and browser sign-in
-remain owned by the launcher. A running game asks it for a renewed session through the CLI:
-the launcher passes its own path to the game as `HORIZON_LAUNCHER_EXE`, and
-`account session NAME_OR_UUID --json` renews that account and returns a new read-once session
-file (`{"session_file"}`), or the public status (`{"authentication"}`) when the account needs a
-browser sign-in or a retry. `account sign-in --for NAME_OR_UUID` is the targeted sign-in below,
-from the command line: it prints the link and code, refuses another Microsoft account, and
-leaves who plays unchanged. `account session` is not an MCP tool: its file holds a token, and
-only the game reads it. Renewing in the launcher does not change the token a running game
-already holds until the game asks.
+The reusable `account::session` API has no GPUI dependency. The launcher handles keychain reads
+and browser sign-in. Account commands do not export session files. Play hands sessions to the
+game as it starts, including sessions for splitscreen players. To use a renewed session in a
+running game, restart the game through the launcher.
+
+`account sign-in --for NAME_OR_UUID` starts the targeted sign-in described below from the command
+line. It prints the link and code, refuses another Microsoft account, and leaves who plays unchanged.
 
 ### Profile heads, progress, and targeted re-sign-in
 

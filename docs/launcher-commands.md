@@ -212,16 +212,6 @@ Renew an account's session now, even when its access token is still fresh.
 
 MCP: `account_refresh`.
 
-## `horizon-launcher account session`
-
-Renew an account's session for a game already running: prints the read-once session file it hands over (`--json`: {"session_file"} or {"authentication"} when it can't).
-
-    horizon-launcher account session <WHO>
-
-- `WHO`
-
-MCP: none: the game's own session handoff.
-
 ## `horizon-launcher account sign-out`
 
 Sign out: the account's tokens leave the keychain (and the secrets file, where it kept them).

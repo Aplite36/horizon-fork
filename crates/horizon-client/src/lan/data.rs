@@ -982,9 +982,8 @@ impl SyncData {
         use crate::spans::startup;
         let registries_step = startup::step("sync.registries");
         let builtin = with_custom_stats(
-            Builtin::find(resources)
-                .and_then(|p| Builtin::load(&p).ok())
-                .ok_or("registries.json not found next to the resources")?,
+            Builtin::load(&Builtin::require(resources).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?,
         );
         let root: PathBuf = resources.join("data/minecraft");
         let mut registries = Vec::new();
@@ -1067,12 +1066,11 @@ impl SyncData {
                 // without the gameplay-only exported damage catalog.
                 let mut files = horizon_world::damage_source::resource_files(resources, path)
                     .map_err(|e| e.to_string())?;
-                let packed: HashSet<_> = overlay.kind(path).map(|(id, _)| id).collect();
+                let mut packed = HashSet::new();
                 for (id, versions) in overlay.kind(path) {
-                    files.insert(
-                        id.into(),
-                        horizon_world::loot::PackOverlay::top(versions).to_vec(),
-                    );
+                    packed.insert(id);
+                    let top = horizon_world::loot::PackOverlay::top(versions);
+                    files.insert(id.into(), top.to_vec());
                 }
                 let mut decoded = Vec::new();
                 for (id, bytes) in files {

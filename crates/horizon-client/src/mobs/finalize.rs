@@ -2143,11 +2143,7 @@ impl<L: FinalizeLevel + ?Sized, R: RandomSource> Ctx<'_, L, R> {
             set_item(m, OFFHAND, "minecraft:nautilus_shell");
             set_drop_chance(m, OFFHAND, 2.0);
         }
-        let at = [
-            m.position.x.floor() as i32,
-            m.position.y.floor() as i32,
-            m.position.z.floor() as i32,
-        ];
+        let at = block(m);
         if matches!(reason, Reason::Natural | Reason::Structure)
             && m.extra.main_hand_id() == Some("minecraft:trident")
             && self.float() < 0.5
@@ -2776,11 +2772,7 @@ pub fn finalize<L: FinalizeLevel + ?Sized, R: RandomSource>(
 }
 
 fn block(m: &Mob) -> [i32; 3] {
-    [
-        m.position.x.floor() as i32,
-        m.position.y.floor() as i32,
-        m.position.z.floor() as i32,
-    ]
+    m.position.components().map(horizon_core::jmath::floor_i32)
 }
 /// A brain memory finalizeSpawn sets: value and ticks until it expires.
 fn set_memory(m: &mut Mob, name: &'static str, value: i64, ttl: i64) {

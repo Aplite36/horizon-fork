@@ -542,6 +542,8 @@ struct Entry {
     touched: std::time::Instant,
     /// `None` while the fetch is in flight.
     resolved: Option<Option<ResolvedProfile>>,
+    /// The skin of `resolved` ([`Resolver::skin_for_game`]), once asked for.
+    skin: Option<Option<(String, String)>>,
 }
 /// `ProfileResolver.Cached`'s cache bounds.
 const MAX_PROFILES: usize = 256;
@@ -679,17 +681,50 @@ impl Resolver {
     pub fn state_for_game(&mut self, key: &NameOrId) -> Resolve {
         self.state_with(key, false)
     }
-    fn state_with(&mut self, key: &NameOrId, paced: bool) -> Resolve {
+    /// The skin's URL and atlas location of the profile `key` resolves to, `None` while it is
+    /// not resolved or has none. Worked out once a resolution: every head of the profile asks
+    /// every frame, and unpacking the property and checking its signature each time was most
+    /// of a frame with many heads.
+    pub fn skin_for_game(&mut self, key: &NameOrId) -> Option<(String, String)> {
+        self.housekeeping();
+        match self.entries.get_mut(key) {
+            Some(Entry {
+                touched,
+                resolved: Some(resolved),
+                skin,
+            }) => {
+                *touched = std::time::Instant::now();
+                skin.get_or_insert_with(|| {
+                    let (value, signature) = resolved.as_ref()?.textures(profile_property_keys())?;
+                    let url = unpack(&value, signature, texture_uris()).skin?;
+                    let location = skin_location(&texture_hash(&url)?);
+                    Some((url, location))
+                })
+                .clone()
+            }
+            // Starts the fetch, or takes in its answer for the next ask.
+            _ => {
+                self.state_for_game(key);
+                None
+            }
+        }
+    }
+    /// Takes in the fetches' answers and, every so often, drops the profiles nobody asked for.
+    fn housekeeping(&mut self) {
         while let Ok((key, resolved)) = self.done.try_recv() {
             self.entries.insert(
                 key,
                 Entry {
                     touched: std::time::Instant::now(),
                     resolved: Some(resolved),
+                    skin: None,
                 },
             );
         }
         self.sweep();
+    }
+    fn state_with(&mut self, key: &NameOrId, paced: bool) -> Resolve {
+        self.housekeeping();
         if let Some(entry) = self.entries.get_mut(key) {
             entry.touched = std::time::Instant::now();
             return match &entry.resolved {
@@ -715,6 +750,7 @@ impl Resolver {
             Entry {
                 touched: std::time::Instant::now(),
                 resolved: None,
+                skin: None,
             },
         );
         self.active.fetch_add(1, Ordering::Relaxed);
@@ -2873,6 +2909,7 @@ mod tests {
             super::Entry {
                 touched: std::time::Instant::now(),
                 resolved: None,
+                skin: None,
             },
         );
         assert_eq!(
@@ -2890,6 +2927,7 @@ mod tests {
                     name: "Tester".into(),
                     properties: vec![("textures".into(), textures_b64.into(), None)],
                 })),
+                skin: None,
             },
         );
         downloads.states.insert(

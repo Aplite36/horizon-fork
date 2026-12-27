@@ -580,6 +580,13 @@ impl PerlinNoise {
             }
         }
         let (cells, fades, offsets) = (&*cells, &*fades, &*offsets);
+        let horizontal_cell = |axis, index| {
+            let shifted = wrap(f64::from(volume.coordinate(axis, index)) * xz_scale)
+                + self.table.offsets[axis];
+            let cell = floor_i32(shifted);
+            let delta = (shifted - f64::from(cell)) as f32;
+            (cell, delta, smoothstep(delta))
+        };
         // Every Z row walks the same X coordinates, so compute their cells,
         // fades and X permutes once per volume instead of once per Z row.
         let mut x_stack = (
@@ -594,12 +601,9 @@ impl PerlinNoise {
         let x_p = scratch_slice(&mut x_stack.2, &mut x_heap.2, size_x, 0);
         let x_q = scratch_slice(&mut x_stack.3, &mut x_heap.3, size_x, 0);
         for x in 0..size_x {
-            let shifted_x =
-                wrap(f64::from(volume.coordinate(0, x)) * xz_scale) + self.table.offsets[0];
-            let cell_x = floor_i32(shifted_x);
-            let dx = (shifted_x - f64::from(cell_x)) as f32;
+            let (cell_x, dx, fade_x) = horizontal_cell(0, x);
             x_dx[x] = dx;
-            x_fade[x] = smoothstep(dx);
+            x_fade[x] = fade_x;
             let cx = (cell_x & 255) as usize;
             x_p[x] = self.perm[cx];
             x_q[x] = self.perm[cx + 1];
@@ -650,13 +654,7 @@ impl PerlinNoise {
                 let z_dz = scratch_slice(&mut z_stack.1, &mut z_heap.1, size_z, 0.0);
                 let z_fade = scratch_slice(&mut z_stack.2, &mut z_heap.2, size_z, 0.0);
                 for z in 0..size_z {
-                    let shifted_z =
-                        wrap(f64::from(volume.coordinate(2, z)) * xz_scale) + self.table.offsets[2];
-                    let cz = floor_i32(shifted_z);
-                    let dz = (shifted_z - f64::from(cz)) as f32;
-                    z_cell[z] = cz;
-                    z_dz[z] = dz;
-                    z_fade[z] = smoothstep(dz);
+                    (z_cell[z], z_dz[z], z_fade[z]) = horizontal_cell(2, z);
                 }
                 // The kernel runs along contiguous X rows (Z outermost); the volume's flat
                 // layout is X outermost (vanilla 26.4), so it works on a transposed copy.
@@ -702,12 +700,8 @@ impl PerlinNoise {
                 let fade_x = x_fade[x];
                 let [r00, r10, r01, r11] = xy_rows[x];
                 for z in 0..size_z {
-                    let shifted_z =
-                        wrap(f64::from(volume.coordinate(2, z)) * xz_scale) + self.table.offsets[2];
-                    let cell_z = floor_i32(shifted_z);
-                    let dz = (shifted_z - f64::from(cell_z)) as f32;
+                    let (cell_z, dz, fade_z) = horizontal_cell(2, z);
                     let dz1 = dz - 1.0;
-                    let fade_z = smoothstep(dz);
                     let wanted = needed.map(|needed| needed[z + x * size_z]);
                     if wanted == Some(0) {
                         index += size_y;
@@ -772,13 +766,7 @@ impl PerlinNoise {
             let z_dz = scratch_slice(&mut z_stack.1, &mut z_heap.1, size_z, 0.0);
             let z_fade = scratch_slice(&mut z_stack.2, &mut z_heap.2, size_z, 0.0);
             for z in 0..size_z {
-                let shifted_z =
-                    wrap(f64::from(volume.coordinate(2, z)) * xz_scale) + self.table.offsets[2];
-                let cz = floor_i32(shifted_z);
-                let dz = (shifted_z - f64::from(cz)) as f32;
-                z_cell[z] = cz;
-                z_dz[z] = dz;
-                z_fade[z] = smoothstep(dz);
+                (z_cell[z], z_dz[z], z_fade[z]) = horizontal_cell(2, z);
             }
             let mut xy_stack = [[0_u8; 4]; STACK_XY_PERM];
             let mut xy_heap = Vec::new();
@@ -822,11 +810,7 @@ impl PerlinNoise {
             let p = i32::from(x_p[x]);
             let q = i32::from(x_q[x]);
             for z in 0..size_z {
-                let shifted_z =
-                    wrap(f64::from(volume.coordinate(2, z)) * xz_scale) + self.table.offsets[2];
-                let cell_z = floor_i32(shifted_z);
-                let dz = (shifted_z - f64::from(cell_z)) as f32;
-                let fade_z = smoothstep(dz);
+                let (cell_z, dz, fade_z) = horizontal_cell(2, z);
                 // The Ys of this column the caller reads, if not all of them.
                 let wanted = needed.map(|needed| needed[z + x * size_z]);
                 if wanted == Some(0) {

@@ -129,8 +129,8 @@ use horizon_client::{
     audio::Audio,
     biome::Biomes,
     block_entity_render::{
-        self, BlockEntityRenderer, CacheOptions, Scene as BlockEntityScene, StaticCacheFrameStats,
-        StaticSectionSnapshot,
+        self, BlockEntityRenderer, CacheOptions, Scene as BlockEntityScene, SkullWorld,
+        StaticCacheFrameStats, StaticSectionSnapshot, StillSkullFrame,
     },
     blocks::{BlockFacts, Fluid},
     clock::FixedStep,
@@ -5982,12 +5982,14 @@ impl Game<'_> {
         Arc<[StaticSectionSnapshot]>,
         Vec<[i32; 3]>,
         StaticCacheFrameStats,
+        StillSkullFrame,
     ) {
         // Its steps as spans (HORIZON_SPIKES): each lap names the step that just ended.
         let mut laps = horizon_client::spans::laps();
         let mut static_block_entities = std::sync::Arc::from([]);
         let mut visible_static_block_entity_sections = Vec::new();
         let mut static_block_entity_stats = StaticCacheFrameStats::default();
+        let mut still_skulls = StillSkullFrame::default();
         self.clear_entity_marks();
         self.maps.slots.next_frame();
         // LevelExtractor.extract: the transient blocks queued since the last frame.
@@ -6276,8 +6278,61 @@ impl Game<'_> {
                             |_, _, _, _| {},
                         )
                 };
+            } else if self.instances_blocks() {
+                // Still skulls and heads are kept and drawn as instances; the rest goes on.
+                let renderer = self.res.block_entity_render();
+                let section_revision = |pos| r.block_entity_section_revision(pos);
+                let occludes = !self.occlusion.bypasses(self.entity_culling_mode());
+                let profile = |p: [i32; 3]| self.skull_profile_at(p);
+                let skull_world = SkullWorld {
+                    data_revision: self.world.block_entities.sign_revision(),
+                    live: &|pos, state| self.live_block_entity_render(pos, state),
+                    profile: &profile,
+                    profiles_every_frame: self.settings.improved_transparency,
+                };
+                let (visible, candidates, frame) = r.block_entities_around_still_skulls(
+                    self.settings.chunk_fade,
+                    camera,
+                    view,
+                    &reach,
+                    |pos, state| self.live_block_entity_render(pos, state),
+                    |[x, y, z]: [i32; 3]| {
+                        let [x, y, z] = [x, y, z].map(f64::from);
+                        let low = Vec3::new(x, y, z);
+                        let high = Vec3::new(x + 16.0, y + 16.0, z + 16.0);
+                        occludes && self.terrain_sections_occlude(Aabb::new(low, high))
+                    },
+                    |sections| renderer.still_skulls(&scene, &skull_world, sections.into_iter()),
+                );
+                still_skulls = frame;
+                let candidates = if block_entity_cache.any_model_cache() {
+                    candidates
+                } else {
+                    Vec::new()
+                };
+                (
+                    static_block_entities,
+                    visible_static_block_entity_sections,
+                    static_block_entity_stats,
+                ) = renderer.render_with_gpu_cache_options(
+                    &scene,
+                    visible
+                        .iter()
+                        .filter(|block| self.block_entity_section_reached(&reach, block)),
+                    candidates.iter(),
+                    block_entity_cache,
+                    r.block_entity_revision(),
+                    section_revision,
+                    &mut out,
+                );
+                static_block_entity_stats.static_entities_drawn += still_skulls
+                    .sections
+                    .iter()
+                    .map(|section| section.instances.len() as u64)
+                    .sum::<u64>();
             } else {
                 let renderer = self.res.block_entity_render();
+                renderer.forget_still_skulls();
                 let section_revision = |pos| r.block_entity_section_revision(pos);
                 (
                     static_block_entities,
@@ -6390,6 +6445,7 @@ impl Game<'_> {
             static_block_entities,
             visible_static_block_entity_sections,
             static_block_entity_stats,
+            still_skulls,
         )
     }
 
@@ -9653,6 +9709,7 @@ impl Game<'_> {
         let mut static_block_entities = std::sync::Arc::from([]);
         let mut visible_static_block_entity_sections = Vec::new();
         let mut static_block_entity_stats = StaticCacheFrameStats::default();
+        let mut still_skulls = StillSkullFrame::default();
         self.see_through_vertices.clear();
         self.glowing_vertices.get_mut().clear();
         self.shadow_only_vertices.get_mut().clear();
@@ -9708,7 +9765,7 @@ impl Game<'_> {
         }
         let mut additive = self.particles.take_additive();
         if !title {
-            let (built, static_sections, visible_static_sections, static_stats) =
+            let (built, static_sections, visible_static_sections, static_stats, skulls) =
                 spans::time("entity_geometry", || {
                     self.entity_geometry(camera, alpha, billboard_frustum, entities, &mut additive)
                 });
@@ -9716,6 +9773,7 @@ impl Game<'_> {
             static_block_entities = static_sections;
             visible_static_block_entity_sections = visible_static_sections;
             static_block_entity_stats = static_stats;
+            still_skulls = skulls;
         } else {
             // No level behind the panorama, so no entity either: the GPU path's
             // draws are started by `begin_skinning`, which only `entity_geometry`
@@ -9954,6 +10012,7 @@ impl Game<'_> {
             static_block_entities: &static_block_entities,
             visible_static_block_entity_sections: &visible_static_block_entity_sections,
             static_block_entity_stats,
+            still_skulls: Some(&still_skulls),
             entity_motion: &entity_motion,
             entity_motion_posed: &entity_motion_posed,
             entity_spans: &entity_spans,

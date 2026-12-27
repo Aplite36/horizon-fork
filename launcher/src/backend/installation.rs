@@ -137,6 +137,12 @@ pub(crate) fn install_as(
     requested_architecture: Option<GameArchitecture>,
     progress: impl Fn(f32),
 ) -> Result<(), String> {
+    if crate::browser::safe_name(tag).is_none() {
+        return Err(crate::i18n::trf(
+            "{file} is not a Horizon game for this computer.",
+            &[("file", tag)],
+        ));
+    }
     let _publication =
         crate::run_leases::installation().map_err(crate::native_mods::cache_error)?;
     let root = versions_dir();

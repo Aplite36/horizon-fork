@@ -2,7 +2,7 @@
 //! `ServerboundSeenAdvancementsPacket`.
 use crate::{
     Result,
-    buf::{Codec, Reader, Writer},
+    buf::{Codec, Long, Opt, Reader, Str, Writer},
 };
 use horizon_core::nbt::Tag;
 
@@ -48,11 +48,7 @@ impl Codec<UpdateAdvancements> for UpdateAdvancements {
         let mut added = r.vec_for(n)?;
         for _ in 0..n {
             let id = r.string(32767)?;
-            let parent = if r.bool()? {
-                Some(r.string(32767)?)
-            } else {
-                None
-            };
+            let parent = Opt::<Str>::read(r)?;
             let display = if r.bool()? {
                 let title = r.nbt_trusted()?;
                 let description = r.nbt_trusted()?;
@@ -115,7 +111,7 @@ impl Codec<UpdateAdvancements> for UpdateAdvancements {
             let mut criteria = r.vec_for(k)?;
             for _ in 0..k {
                 let name = r.string(32767)?;
-                let at = if r.bool()? { Some(r.i64()?) } else { None };
+                let at = Opt::<Long>::read(r)?;
                 Reader::grow_charged(&mut criteria, k);
                 criteria.push((name, at));
             }
@@ -136,10 +132,7 @@ impl Codec<UpdateAdvancements> for UpdateAdvancements {
         w.varint(v.added.len() as i32);
         for a in &v.added {
             w.string(&a.id);
-            w.bool(a.parent.is_some());
-            if let Some(p) = &a.parent {
-                w.string(p);
-            }
+            Opt::<Str>::write(&a.parent, w);
             w.bool(a.display.is_some());
             if let Some(d) = &a.display {
                 w.nbt(&d.title);
@@ -176,10 +169,7 @@ impl Codec<UpdateAdvancements> for UpdateAdvancements {
             w.varint(criteria.len() as i32);
             for (name, at) in criteria {
                 w.string(name);
-                w.bool(at.is_some());
-                if let Some(at) = at {
-                    w.i64(*at);
-                }
+                Opt::<Long>::write(at, w);
             }
         }
         w.bool(v.show);

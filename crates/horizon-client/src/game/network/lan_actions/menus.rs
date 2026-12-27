@@ -143,6 +143,10 @@ impl Game<'_> {
         // The block entity's createMenu: a shulker box opens a ShulkerBoxMenu
         // (not a 9x3 ChestMenu), whose slots refuse shulker boxes.
         let menu = match slots {
+            // `ChestBlockEntity.createMenu`: over a jukebox, the jukebox's own (`JukeboxMenu`).
+            Slots::Block(_) if self.chest_on_jukebox(pos) => {
+                horizon_client::containers::JUKEBOX_MENU
+            }
             Slots::Block(_) => horizon_client::containers::block_menu_type(name).unwrap_or(menu),
             _ => menu,
         };

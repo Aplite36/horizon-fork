@@ -1004,6 +1004,14 @@ pub fn ridden_step(m: &mut Mob, context: &LoopContext, w: Option<&MobWorld>) {
         }
     }
 }
+/// After a ridden mount's travel: `travelRidden` hands the rider's input to `travel` and leaves the
+/// mob's own alone, save the forward one `Mob.setSpeed` sets. Kept, it went on moving the mount
+/// after its rider got off: the move control of a mob standing still clears the forward input only.
+pub(super) fn drop_ridden_input(m: &mut Mob) {
+    m.ai.xxa = 0.0;
+    m.ai.yya = 0.0;
+    m.ai.zza = m.ai.speed;
+}
 /// `AbstractHorse.aiStep`'s `moveTail` (one in 200 ticks) and the counter's
 /// step in `tick` (it runs to 8, then stops). A client runs it on its own
 /// random, as vanilla's client-side `aiStep` does.

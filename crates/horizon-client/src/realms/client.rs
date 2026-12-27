@@ -2169,7 +2169,7 @@ mod tests {
     #[ignore = "daily"]
     fn a_notification_answer_posts_its_uuids() {
         let answer = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-        let (base, server) = serve_request(answer);
+        let (base, server) = serve_once(answer);
         client(&base)
             .notifications_seen(&["a".to_owned(), "b".to_owned()])
             .unwrap();
@@ -2180,7 +2180,7 @@ mod tests {
         );
         assert!(request.contains("[\"a\",\"b\"]"), "{request}");
 
-        let (base, server) = serve_request(answer);
+        let (base, server) = serve_once(answer);
         client(&base)
             .notifications_dismiss(&["c".to_owned()])
             .unwrap();
@@ -2548,41 +2548,11 @@ mod tests {
         assert_eq!(range.current_or_default(), 8);
     }
 
-    /// One HTTP exchange whose whole request (the Content-Length body included) is returned.
-    fn serve_request(answer: &'static str) -> (String, std::thread::JoinHandle<String>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let handle = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut seen = Vec::new();
-            let mut buf = [0u8; 4096];
-            loop {
-                let n = stream.read(&mut buf).unwrap();
-                if n == 0 {
-                    break;
-                }
-                seen.extend_from_slice(&buf[..n]);
-                if let Some(end) = seen.windows(4).position(|w| w == b"\r\n\r\n") {
-                    let headers = String::from_utf8_lossy(&seen[..end]).into_owned();
-                    let length = header(&headers, "Content-Length")
-                        .and_then(|v| v.parse::<usize>().ok())
-                        .unwrap_or(0);
-                    if seen.len() >= end + 4 + length {
-                        break;
-                    }
-                }
-            }
-            stream.write_all(answer.as_bytes()).unwrap();
-            String::from_utf8_lossy(&seen).into_owned()
-        });
-        (base, handle)
-    }
-
     #[test]
     #[ignore = "daily"]
     fn a_reset_posts_the_template_with_no_seed() {
         let (base, server) =
-            serve_request("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntrue");
+            serve_once("HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntrue");
         assert!(client(&base).reset_world_with_template(7, 42).unwrap());
         let request = server.join().unwrap();
         assert!(

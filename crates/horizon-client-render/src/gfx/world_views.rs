@@ -372,6 +372,15 @@ impl Renderer {
                 }
             }
         }
+        if let Some(skulls) = self.skull_draws.as_ref() {
+            skulls.draw(
+                &mut pass,
+                &self.entity_group,
+                &self.static_entity_group,
+                &self.indices,
+                view.clip_plane.is_some(),
+            );
+        }
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         if lists.entity_quads > 0 || !self.prepared_draws.is_empty() {
             let pipeline = match view.clip_plane {

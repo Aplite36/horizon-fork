@@ -87,6 +87,24 @@ fn next_playlist_disc(
     })
 }
 
+/// `JukeboxBlockEntity.findNextPlaylistPosition`: the first music disc of `chest` after `position`,
+/// which clamps to -1 (none) and the container's size, around to `position` itself.
+fn next_playlist_position(
+    chest: &[Option<ItemStack>],
+    position: i32,
+    items: &horizon_client::items::Items,
+) -> Option<usize> {
+    let size = chest.len() as i32;
+    let start = position.clamp(-1, size);
+    (1..=size)
+        .map(|offset| ((start + offset) % size) as usize)
+        .find(|&slot| {
+            chest[slot]
+                .as_ref()
+                .is_some_and(|disc| jukebox_playable(disc, items).is_some())
+        })
+}
+
 /// A ContentsChanged callback can replace the record or the whole block.
 fn playlist_still_playing(jukebox: Option<&Jukebox>, slot: i32, disc: &ItemStack) -> bool {
     jukebox.is_some_and(|j| j.playing && j.playlist_slot == Some(slot) && j.record() == Some(disc))
@@ -96,6 +114,22 @@ impl Game<'_> {
     fn jukebox(&self, pos: [i32; 3]) -> Option<&Jukebox> {
         match self.world.block_entities.get(&(pos[0], pos[1], pos[2])) {
             Some(BlockEntity::Jukebox(j)) => Some(j),
+            _ => None,
+        }
+    }
+    /// Whether the block at `pos` is a chest (`ChestBlockEntity`) with a jukebox below: its menu is
+    /// the jukebox's (`JukeboxBlockEntity.createMenu`).
+    pub(in crate::game) fn chest_on_jukebox(&self, pos: (i32, i32, i32)) -> bool {
+        self.res
+            .behaviours()
+            .is_chest_block(self.world.block(pos.0, pos.1, pos.2))
+            && self.jukebox([pos.0, pos.1 - 1, pos.2]).is_some()
+    }
+    /// `JukeboxMenu.getPlayingNextPos`: the slot of the open jukebox menu whose disc plays next.
+    pub(super) fn playing_next_slot(&self) -> Option<usize> {
+        let position = self.remote_playlist_position()?;
+        match self.container_kind()? {
+            BlockEntity::Chest(chest) => next_playlist_position(chest, position, self.items()),
             _ => None,
         }
     }

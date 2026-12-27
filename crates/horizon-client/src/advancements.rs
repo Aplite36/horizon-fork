@@ -2205,6 +2205,15 @@ pub fn conditions(v: &Value, ctx: &Entities, w: &dyn World) -> bool {
     references_valid(v, w) && conditions_with(v, ctx, &mut |v, ctx| condition_leaf(v, ctx, w))
 }
 
+fn condition_kind(o: &serde_json::Map<String, Value>) -> std::borrow::Cow<'_, str> {
+    let kind = o
+        .get("condition")
+        .or_else(|| o.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    full(kind)
+}
+
 fn collect_tick_player_filter(v: &Value, filter: &mut TickFilter) {
     match v {
         Value::Array(list) => {
@@ -2213,12 +2222,7 @@ fn collect_tick_player_filter(v: &Value, filter: &mut TickFilter) {
             }
         }
         Value::Object(o) if o.contains_key("condition") || o.contains_key("type") => {
-            let ty = o
-                .get("condition")
-                .or_else(|| o.get("type"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            match &*full(ty) {
+            match &*condition_kind(o) {
                 "minecraft:all_of" => {
                     for term in terms(v) {
                         collect_tick_player_filter(term, filter);
@@ -2304,20 +2308,11 @@ fn has_string_reference(v: &Value) -> bool {
     match v {
         Value::String(_) => true,
         Value::Array(list) => list.iter().any(has_string_reference),
-        Value::Object(o) => {
-            let kind = o
-                .get("condition")
-                .or_else(|| o.get("type"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            match &*full(kind) {
-                "minecraft:inverted" => has_string_reference(&v["term"]),
-                "minecraft:all_of" | "minecraft:any_of" => {
-                    terms(v).iter().any(has_string_reference)
-                }
-                _ => false,
-            }
-        }
+        Value::Object(o) => match &*condition_kind(o) {
+            "minecraft:inverted" => has_string_reference(&v["term"]),
+            "minecraft:all_of" | "minecraft:any_of" => terms(v).iter().any(has_string_reference),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -2370,20 +2365,13 @@ fn predicate_references(
         Value::Array(list) => list
             .iter()
             .try_for_each(|v| predicate_references(v, w, active)),
-        Value::Object(o) => {
-            let kind = o
-                .get("condition")
-                .or_else(|| o.get("type"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            match &*full(kind) {
-                "minecraft:inverted" => predicate_references(&v["term"], w, active),
-                "minecraft:all_of" | "minecraft:any_of" => terms(v)
-                    .iter()
-                    .try_for_each(|v| predicate_references(v, w, active)),
-                _ => Ok(()),
-            }
-        }
+        Value::Object(o) => match &*condition_kind(o) {
+            "minecraft:inverted" => predicate_references(&v["term"], w, active),
+            "minecraft:all_of" | "minecraft:any_of" => terms(v)
+                .iter()
+                .try_for_each(|v| predicate_references(v, w, active)),
+            _ => Ok(()),
+        },
         _ => Ok(()),
     }
 }
@@ -2409,12 +2397,7 @@ pub fn conditions_with(
         Value::Null => true,
         Value::Array(list) => list.iter().all(|c| conditions_with(c, ctx, test)),
         Value::Object(o) if o.contains_key("condition") || o.contains_key("type") => {
-            let ty = o
-                .get("condition")
-                .or_else(|| o.get("type"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            match &*full(ty) {
+            match &*condition_kind(o) {
                 "minecraft:inverted" => !conditions_with(&v["term"], ctx, test),
                 "minecraft:all_of" => terms(v).iter().all(|t| conditions_with(t, ctx, test)),
                 "minecraft:any_of" => terms(v).iter().any(|t| conditions_with(t, ctx, test)),
@@ -2445,12 +2428,7 @@ fn condition_leaf(v: &Value, ctx: &Entities, w: &dyn World) -> bool {
     use horizon_world::loot::level_checks;
     match v {
         Value::Object(o) if o.contains_key("condition") || o.contains_key("type") => {
-            let ty = o
-                .get("condition")
-                .or_else(|| o.get("type"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            match &*full(ty) {
+            match &*condition_kind(o) {
                 // EntityHasScoreCondition.test/hasScore: missing objective or
                 // score fails; this bounded path supports constant integer ranges.
                 "minecraft:entity_scores" if v["entity"].as_str() == Some("this") => {

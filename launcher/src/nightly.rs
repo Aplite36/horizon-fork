@@ -15,20 +15,23 @@ pub const INSTANCE: &str = "nightly";
 
 /// The version a nightly installs as: `nightly-2026-10-28-0c02067`, from its title
 /// ("Nightly 2026-10-28 · 0c02067"), else its publication date.
-pub fn version_of(release: &Release) -> String {
+pub fn version_of(release: &Release) -> Option<String> {
     let mut words = release
         .name
         .strip_prefix("Nightly ")
         .unwrap_or_default()
         .split(" · ");
-    let date = words.next().filter(|d| is_date(d)).unwrap_or(&release.date);
+    let date = words
+        .next()
+        .filter(|d| is_date(d))
+        .or_else(|| is_date(&release.date).then_some(release.date.as_str()))?;
     let commit = words
         .next()
         .filter(|c| !c.is_empty() && c.chars().all(|c| c.is_ascii_hexdigit()));
-    match commit {
+    Some(match commit {
         Some(commit) => format!("{NIGHTLY}-{date}-{commit}"),
         None => format!("{NIGHTLY}-{date}"),
-    }
+    })
 }
 
 /// The date of a nightly's version (`nightly-2026-10-28-0c02067`), or None for any other version.
@@ -178,6 +181,7 @@ fn is_date(text: &str) -> bool {
                 c.is_ascii_digit()
             }
         })
+        && chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
 }
 
 /// After a Nightly update, older automatically installed Nightlies can go once no instance
@@ -597,13 +601,22 @@ mod tests {
     #[test]
     fn a_nightly_installs_under_its_date_and_commit() {
         let r = release("Nightly 2026-10-28 · 0c02067", "2026-10-28");
-        assert_eq!(version_of(&r), "nightly-2026-10-28-0c02067");
+        let version = version_of(&r).unwrap();
+        assert_eq!(version, "nightly-2026-10-28-0c02067");
         let untitled = release("Something else", "2026-10-29");
-        assert_eq!(version_of(&untitled), "nightly-2026-10-29");
-        assert_eq!(date_of(&version_of(&r)), Some("2026-10-28"));
+        assert_eq!(version_of(&untitled).as_deref(), Some("nightly-2026-10-29"));
+        assert_eq!(date_of(&version), Some("2026-10-28"));
         assert_eq!(date_of("v0.2.95"), None);
         assert_eq!(date_of("nightly"), None);
-        assert!(horizon_release_sign::is_nightly(&version_of(&r)));
+        assert!(horizon_release_sign::is_nightly(&version));
+    }
+
+    #[test]
+    fn a_nightly_needs_a_valid_date() {
+        assert_eq!(version_of(&release("Untitled", "../worlds/")), None);
+        assert_eq!(version_of(&release("Nightly 2026-02-30", "")), None);
+        let fallback = release("Nightly 2026-02-30", "2026-02-28");
+        assert_eq!(version_of(&fallback).as_deref(), Some("nightly-2026-02-28"));
     }
 
     #[test]

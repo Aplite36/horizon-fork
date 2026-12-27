@@ -1433,6 +1433,7 @@ fn ai_and_finish_tick(
                 // A fall's hurt (checkFallDamage) teleports at once.
                 hurt_teleports(m, w, events);
             }
+            super::equine::drop_ridden_input(m);
             m.apply_effects_from_blocks(w, events);
         } else if m.behaviour.navigation_ticks && m.alive() && !m.ai.ai_paused {
             no_ai_navigation_step(m, w, level, events);
@@ -3177,6 +3178,7 @@ fn ai_step(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>, events: &mut 
         f64::from(m.ai.yya),
         f64::from(m.ai.zza),
     );
+    let ridden = m.alive() && !paused && super::equine::controlled(m);
     update_fall_flying(m, w, events);
     reset_effect_fall_distance(m);
     if super::equine::moved_by_client(m) {
@@ -3188,6 +3190,9 @@ fn ai_step(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>, events: &mut 
         m.travel(w, level, input, events);
         // A fall's hurt (checkFallDamage) teleports at once.
         hurt_teleports(m, w, events);
+    }
+    if ridden {
+        super::equine::drop_ridden_input(m);
     }
     // LivingEntity.aiStep: applyEffectsFromBlocks and freezing follow travel,
     // before pushEntities (cramming) and the water hurt.
@@ -6677,6 +6682,48 @@ mod ridden_tests {
         assert_eq!(held.position, Vec3::new(0.5, 64.0, 0.5));
         assert_eq!(held.velocity, Vec3::ZERO);
         assert_eq!(held.yaw, 90.0, "tickRidden still turns it");
+    }
+
+    /// #29170: a mount keeps none of its rider's input. A horse left while its rider pressed
+    /// sideways only coasts to a stop; it went on strafing with nobody on it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mount_left_while_strafing_only_coasts() {
+        for no_ai in [false, true] {
+            with_test_world(&[], |w, types| {
+                let kind = std::sync::Arc::new(types.types["minecraft:horse"].clone());
+                let mut m = Mob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+                m.set_saddle(Some(crate::items::ItemStack::new("minecraft:saddle", 1)));
+                m.persistent = true;
+                m.no_ai = no_ai;
+                m.rider = Some(super::super::equine::Rider {
+                    strafe: 1.0,
+                    ..Default::default()
+                });
+                let (mut test_level, mut events) = (crate::health::TestLevel::new(0), Vec::new());
+                let level = &mut test_level.level();
+                for _ in 0..5 {
+                    tick(&mut m, w, level, &mut events);
+                }
+                let mut speed = m.velocity.x;
+                assert!(speed > 0.0, "the rider strafes it: {:?}", m.velocity);
+                m.rider = None;
+                for _ in 0..10 {
+                    tick(&mut m, w, level, &mut events);
+                    if no_ai {
+                        assert_eq!(m.ai.xxa, 0.0);
+                        continue;
+                    }
+                    // The air's drag alone, 0.91 a tick.
+                    assert!(
+                        m.velocity.x <= speed * 0.92,
+                        "{} after {speed}",
+                        m.velocity.x
+                    );
+                    speed = m.velocity.x;
+                }
+            });
+        }
     }
 
     /// NoAI skips `serverAiStep`, but a saddled mount its rider controls

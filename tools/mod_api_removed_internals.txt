@@ -19,6 +19,8 @@ horizon_client_render::audio::ModAudioSource  #18600
 horizon_client::game::permission_service::PermissionService::query  #17822
 # Searches the maps of any roll now, held ones too (`search_loot_maps`).
 horizon_client::game::maps::Game<'_>::resolve_pending_map  #27684
+# Maps and compasses use `add_or_drop`, which throws what doesn't fit along the view.
+horizon_client::game::maps::Game<'_>::give_or_drop_stack  #29569
 # A loot stack keeps its attribute modifiers as the component they are.
 horizon_world::loot::AttributeAddition  #27686
 # Moved into horizon-world, where loot tables test the same item predicates as the commands.
@@ -1021,5 +1023,7 @@ horizon_client::game::entity_sections::Game<'_>::tick_projectiles  kind=method  
 horizon_client::game::advancements::Game<'_>::player_entity  kind=method  #29227
 # Far terrain builds its generator from the level's own one, not from the preset's name.
 horizon_client_lib::vanillagen::VanillaTerrain::preset  #29058
-# Maps and compasses use `add_or_drop`, which throws what doesn't fit along the view.
-horizon_client::game::maps::Game<'_>::give_or_drop_stack  #29569
+# `save_root` finds the vehicle a rider is saved with, and `with_save_index` also drops the index when a save unwinds.
+horizon_client::game::persist::Game<'_>::mob_root  kind=method  #29053
+horizon_client::game::persist::save_index::Game<'_>::begin_save_index  kind=method  #29053
+horizon_client::game::persist::save_index::Game<'_>::end_save_index  kind=method  #29053

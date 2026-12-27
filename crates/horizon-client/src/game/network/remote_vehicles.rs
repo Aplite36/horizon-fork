@@ -1411,10 +1411,12 @@ mod tests {
                 let before = game.mobs[0].position;
                 assert!(game.remote_ride(Keys::default(), 0).unwrap());
                 let m = &game.mobs[0];
-                assert_eq!(
-                    f64::from(m.ai.zza),
-                    row["forward"].as_f64().unwrap(),
-                    "{row}"
+                // The input isn't kept on the mount: it shows in the step it took from rest, a
+                // tenth of its speed in the air (`getFlyingSpeed`).
+                let input = (m.position.z - before.z) / f64::from(m.ai.speed * 0.1);
+                assert!(
+                    (input - row["forward"].as_f64().unwrap()).abs() < 1e-6,
+                    "{row}: {input}"
                 );
                 assert!(m.position.z > before.z, "{row}: mount did not move forward");
                 match &game.remote_vehicle_packets()[0] {
@@ -1585,18 +1587,22 @@ mod tests {
             forward: true,
             ..Keys::default()
         };
-        let zza = |game: &mut Game, keys| {
+        // The input shows in the step the horse takes from rest: a tenth of its speed in the air.
+        let input = |game: &mut Game, keys| {
+            let from = game.mobs[0].position.z;
+            game.mobs[0].velocity.z = 0.0;
             assert!(game.remote_ride(keys, 0).unwrap());
-            game.mobs[0].ai.zza
+            let horse = &game.mobs[0];
+            ((horse.position.z - from) / f64::from(horse.ai.speed * 0.1)) as f32
         };
-        assert_eq!(zza(&mut game, forward), 0.0, "the press waits a tick");
-        assert_eq!(zza(&mut game, forward), 0.98, "modifyInput's 0.98");
+        assert_eq!(input(&mut game, forward), 0.0, "the press waits a tick");
+        assert_eq!(input(&mut game, forward), 0.98, "modifyInput's 0.98");
         assert_eq!(
-            zza(&mut game, Keys::default()),
+            input(&mut game, Keys::default()),
             0.98,
             "the release waits a tick"
         );
-        assert_eq!(zza(&mut game, Keys::default()), 0.0);
+        assert_eq!(input(&mut game, Keys::default()), 0.0);
     }
 
     /// The rider's client walks its horse (`Entity.move` runs there too, as

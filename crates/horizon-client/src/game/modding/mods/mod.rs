@@ -316,9 +316,7 @@ pub(super) fn install_registration_data(root: &Path) -> horizon_client::Result<(
 }
 
 fn builtin_registries(root: &Path) -> horizon_client::Result<horizon_protocol::registry::Builtin> {
-    let path = horizon_protocol::registry::Builtin::find(root).ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, "registries.json not found")
-    })?;
+    let path = horizon_protocol::registry::Builtin::require(root)?;
     Ok(horizon_protocol::registry::Builtin::load(&path)?)
 }
 
@@ -1312,7 +1310,7 @@ pub(in crate::game) fn register_iterated_registries(
     root: &std::path::Path,
 ) -> horizon_client::Result<()> {
     use horizon_protocol::registry::Builtin;
-    let path = Builtin::find(root).ok_or("registries.json not found")?;
+    let path = Builtin::require(root)?;
     let builtin = Builtin::load(&path)?;
     if let Some(ids) = builtin.get("minecraft:entity_type") {
         let general_ids = mod_api::__private::general_entity_type_declarations()
@@ -1341,7 +1339,7 @@ fn register_block_entity_types(
 ) -> horizon_client::Result<()> {
     use horizon_client::block_entity_types::{self, BlockEntityTypes};
     use horizon_protocol::registry::Builtin;
-    let path = Builtin::find(root).ok_or("registries.json not found")?;
+    let path = Builtin::require(root)?;
     let builtin = Builtin::load(&path)?;
     let names = &builtin
         .get("minecraft:block_entity_type")
@@ -1595,8 +1593,7 @@ fn register_mob_effects(
         let known = known_attribute_ids(prepared)?;
         validate_mob_effect_modifiers(&effects, &known)?;
     }
-    let ids: Vec<String> = effects.iter().map(|(_, e)| e.id.clone()).collect();
-    let set = brewing::register_mod_effects_full(effects.into_iter().map(|(owner, e)| {
+    let set = brewing::register_mod_effects_full(effects.iter().copied().map(|(owner, e)| {
         let category = match e.category {
             EffectCategory::Beneficial => Category::Beneficial,
             EffectCategory::Harmful => Category::Harmful,
@@ -1624,7 +1621,7 @@ fn register_mob_effects(
         && brewing::mod_effects()
             .iter()
             .map(|e| e.id)
-            .ne(ids.iter().map(String::as_str))
+            .ne(effects.iter().map(|(_, e)| e.id.as_str()))
     {
         log::warn!("Horizon: the mods' mob effects changed; restart the game to use them");
     }

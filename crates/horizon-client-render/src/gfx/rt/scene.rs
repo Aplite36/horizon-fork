@@ -1565,14 +1565,7 @@ fn new_blas(
     device: &wgpu::Device,
     quads: u32,
 ) -> Option<(wgpu::BlasTriangleGeometrySizeDescriptor, wgpu::Blas)> {
-    let size = wgpu::BlasTriangleGeometrySizeDescriptor {
-        vertex_format: wgpu::VertexFormat::Float32x3,
-        vertex_count: quads * 4,
-        index_format: Some(wgpu::IndexFormat::Uint32),
-        index_count: Some(quads * 6),
-        // Not opaque: rays test cut-out texels (leaves, plants) and clear ones themselves.
-        flags: wgpu::AccelerationStructureGeometryFlags::empty(),
-    };
+    let size = geometry_size(quads);
     let blas = out_of_memory_free(device, || {
         device.create_blas(
             &wgpu::CreateBlasDescriptor {

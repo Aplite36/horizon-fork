@@ -438,12 +438,13 @@ impl Game<'_> {
                     if self.remote.is_none() {
                         self.merge_orb(i);
                     }
-                    let Some(i) = self.orbs.locate(join) else {
+                    // Merges and targeting hooks may remove or shift this orb.
+                    let Some(i) = self.orbs.locate_hinted(join, i) else {
                         continue;
                     };
                     let followed = followed.get_or_insert_with(|| self.orb_followed());
                     let target = self.orb_target(i, followed);
-                    let Some(i) = self.orbs.locate(join) else {
+                    let Some(i) = self.orbs.locate_hinted(join, i) else {
                         continue;
                     };
                     // A block of slack around the move: gravity and the pull

@@ -2145,12 +2145,7 @@ impl Mob {
     fn block_friction(&self, w: &MobWorld) -> f32 {
         // Entity.getBlockPosBelowThatAffectsMyMovement: `Entity.getOnPos(0.500001F)`,
         // which is the supporting block's column, not the mob's own.
-        let at = self.supported_on_pos(
-            w,
-            self.supporting,
-            horizon_world::movement_support::MOVEMENT_SUPPORT_OFFSET,
-        );
-        self.friction_at(w, at)
+        self.friction_at(w, self.movement_affecting_pos(w))
     }
     /// The friction of the block at `[x, y, z]` under the mob, as the block's parts answer
     /// (`IBlockExtension.getFriction`).

@@ -6324,7 +6324,7 @@ impl PackPost {
     pub(super) fn with_attribute_ids(mut self, ids: impl FnOnce() -> Vec<i32>) -> Self {
         if self.block_ids.is_none()
             && (self.terrain.is_some()
-                || self.terrain_cutout.is_some()
+                || self.split_terrain()
                 || self.water.is_some()
                 || self.has_shadow())
         {
@@ -6335,14 +6335,14 @@ impl PackPost {
 
     /// Whether the pack draws terrain itself, or has nothing draw it.
     pub fn has_terrain(&self) -> bool {
-        self.terrain.is_some() || self.terrain_cutout.is_some() || self.terrain_undrawn
+        self.terrain.is_some() || self.split_terrain() || self.terrain_undrawn
     }
 
     /// Whether the pack's shadow pass draws terrain.
     pub fn has_shadow(&self) -> bool {
         self.shadow_targets.is_some()
             && (self.shadow_terrain.is_some()
-                || self.shadow_terrain_cutout.is_some()
+                || self.split_shadow_terrain()
                 || self.shadow_water.is_some())
     }
 
@@ -6352,7 +6352,7 @@ impl PackPost {
     /// they do where no program draws them (`gfx::pack_shadow_indirect`).
     pub fn shadow_solid_flat(&self) -> bool {
         self.shadow_targets.is_some()
-            && (self.shadow_terrain.is_some() || self.shadow_terrain_cutout.is_some())
+            && (self.shadow_terrain.is_some() || self.split_shadow_terrain())
             && self.shadow_terrain.as_ref().is_none_or(|p| p.geometry == 0)
             && self
                 .shadow_terrain_cutout

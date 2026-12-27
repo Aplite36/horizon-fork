@@ -2,7 +2,7 @@
 //! argument types and their parser properties.
 use crate::{
     Result,
-    buf::{Codec, Reader, Writer},
+    buf::{Codec, Nbt, Opt, Reader, Writer},
 };
 use horizon_core::nbt::Tag;
 
@@ -282,7 +282,7 @@ impl ArgumentProperties {
             },
             "minecraft:pattern" => Self::Pattern {
                 pattern: r.string(32767)?,
-                error_message: if r.bool()? { Some(r.nbt()?) } else { None },
+                error_message: Opt::<Nbt>::read(r)?,
             },
             name if Self::uses_context(name) => Self::Context(r.varint()?),
             _ => Self::None,

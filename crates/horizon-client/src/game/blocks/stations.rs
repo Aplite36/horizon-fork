@@ -2705,6 +2705,19 @@ impl Game<'_> {
             return;
         }
         if let Some(stack) = stack {
+            if slot
+                .checked_sub(300)
+                .is_some_and(|slot| self.playing_next_slot() == Some(slot))
+            {
+                // `JukeboxScreen.createSlotTooltip`.
+                let mut lines = self.stack_tooltip(&stack);
+                lines.push((
+                    horizon_client::text::Text::tr("record.playingNext", &[]),
+                    u32::MAX,
+                ));
+                self.draw_item_tooltip(batch, &stack, lines, cursor, true);
+                return;
+            }
             self.draw_stack_tooltip(batch, &stack, cursor.0, cursor.1);
         } else if let Some(text) = self.crafter_tooltip(slot) {
             self.draw_tooltip_lines(

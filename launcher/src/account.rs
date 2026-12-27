@@ -3211,19 +3211,15 @@ pub fn launch_for_game(
     }
 }
 
-/// Write the session for the game, readable by this user only, in a fresh file it deletes
-/// when it reads it.
-pub fn write_session_file(
-    dir: &Path,
-    account: &Account,
-    secrets: &Secrets,
-) -> Result<PathBuf, String> {
+/// Write a session immediately for tests of the file format and cleanup.
+#[cfg(test)]
+fn write_session_file(dir: &Path, account: &Account, secrets: &Secrets) -> Result<PathBuf, String> {
     let (path, body) = new_session_file(dir, account, secrets)?;
     write_private(&path, &body).map_err(|e| e.to_string())?;
     Ok(path)
 }
 
-/// The path and text of a [`write_session_file`] not written yet, its folder ready.
+/// Prepare a private session folder and return the file's path and contents without writing it.
 fn new_session_file(
     dir: &Path,
     account: &Account,

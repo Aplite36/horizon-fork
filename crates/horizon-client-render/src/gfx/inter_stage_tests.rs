@@ -156,6 +156,13 @@ fn composed() -> Vec<(&'static str, Vec<&'static str>, String)> {
             entity.clone() + include_str!("../block_instance.wgsl"),
         ),
         (
+            "still skulls",
+            vec!["entity.wgsl", "static_entity.wgsl", "still_skull.wgsl"],
+            entity.clone()
+                + include_str!("../static_entity.wgsl")
+                + include_str!("../still_skull.wgsl"),
+        ),
+        (
             "improved transparency clouds",
             vec!["entity.wgsl", "oit.wgsl", "oit_clouds.wgsl"],
             entity.clone() + include_str!("../oit.wgsl") + include_str!("../oit_clouds.wgsl"),

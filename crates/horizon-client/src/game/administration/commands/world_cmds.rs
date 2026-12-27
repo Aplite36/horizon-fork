@@ -485,6 +485,14 @@ impl Game<'_> {
                     Some(t @ (Target::Player | Target::Guest(_))) => Some(self.target_name(t)),
                     _ => None,
                 };
+                // `getLastHurtByMob` names the causing player; the victim's
+                // tame wolf reads this to defend its owner.
+                let player_attacker = match cause.or(by) {
+                    Some(t @ (Target::Player | Target::Guest(_))) => self
+                        .network_entity_id(t)
+                        .and_then(|id| u32::try_from(id).ok()),
+                    _ => None,
+                };
                 let attacker = match cause.or(by) {
                     Some(Target::Mob(i)) => Some(Some(i)),
                     _ => Some(None),
@@ -504,8 +512,8 @@ impl Game<'_> {
                 let attack = self.current_attack();
                 self.for_player(target, |g| {
                     g.with_attack(attack, |g| {
-                        if let Some(name) = named {
-                            g.note_direct_entity(ty, name);
+                        if let (Some(name), Some(id)) = (named, player_attacker) {
+                            g.note_player_attacker(ty, id, name, None);
                         }
                         let hurt = g.hurt_player_from(amount, from, ty, attacker, creative_source);
                         if hurt && let Some(credit) = by_player {

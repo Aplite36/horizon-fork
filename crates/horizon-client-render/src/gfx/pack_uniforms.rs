@@ -3249,6 +3249,7 @@ pub(super) mod initial_history_tests {
             static_block_entities: &[],
             visible_static_block_entity_sections: &[],
             static_block_entity_stats: crate::block_entity_render::StaticCacheFrameStats::default(),
+            still_skulls: None,
             entity_motion: &[],
             entity_motion_posed: &[],
             colored_lights: &[],

@@ -1176,11 +1176,8 @@ impl Goal for ClimbOnTopOfPowderSnow {
             return false;
         }
         // Mob.blockPosition().above()
-        let above = [
-            m.position.x.floor() as i32,
-            m.position.y.floor() as i32 + 1,
-            m.position.z.floor() as i32,
-        ];
+        let [x, y, z] = block_of(m);
+        let above = [x, y + 1, z];
         cx.w.block_name(above[0], above[1], above[2]) == "minecraft:powder_snow"
             || cx.w.collision_bounds(above).is_none()
     }
@@ -1247,7 +1244,7 @@ impl Goal for Panic {
         if let Some(range) = self.water_range.or((m.fire_ticks > 0).then_some(5))
             && let Some(p) = water_pos(m, cx.w, range)
         {
-            self.pos = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
+            self.pos = p.map(f64::from);
             return true;
         }
         match m.default_random_pos(cx.w, 5, 4) {
@@ -1617,13 +1614,7 @@ impl Goal for MeleeAttack {
         // `MeleeAttackGoal.canContinueToUse`'s follow branch re-checks
         // `isWithinHome(target.blockPosition())` and refuses a spectator or
         // creative player.
-        let target_block = [
-            t.position.x.floor() as i32,
-            t.position.y.floor() as i32,
-            t.position.z.floor() as i32,
-        ];
-        m.ai.home
-            .is_none_or(|(center, radius)| within_home(center, radius, target_block))
+        m.within_home_at(t.position)
             && !(t.is_player
                 && (t.creative
                     || !t.can_be_seen_as_enemy
@@ -2458,15 +2449,7 @@ impl Goal for AvoidEntity {
             return false;
         }
         self.from = from;
-        let path = m.create_path_to(
-            cx.w,
-            [
-                pos[0].floor() as i32,
-                pos[1].floor() as i32,
-                pos[2].floor() as i32,
-            ],
-            0,
-        );
+        let path = m.create_path_to(cx.w, pos.map(jmath::floor_i32), 0);
         m.ai.pending_path = path;
         m.ai.pending_path.is_some()
     }
@@ -3006,11 +2989,7 @@ impl Goal for RestrictSun {
 /// `FleeSunGoal.getHidePos`: a spot within 10 blocks that the sky does not
 /// see and the mob likes.
 pub fn hide_pos(m: &mut Mob, w: &MobWorld) -> Option<[f64; 3]> {
-    let (bx, by, bz) = (
-        m.position.x.floor() as i32,
-        m.position.y.floor() as i32,
-        m.position.z.floor() as i32,
-    );
+    let [bx, by, bz] = block_of(m);
     for _ in 0..10 {
         let p = [
             bx + m.random.next_int_bound(20).unwrap_or(0) - 10,
@@ -3054,11 +3033,7 @@ impl Goal for FleeSun {
         {
             return false;
         }
-        let (bx, by, bz) = (
-            m.position.x.floor() as i32,
-            m.position.y.floor() as i32,
-            m.position.z.floor() as i32,
-        );
+        let [bx, by, bz] = block_of(m);
         if !cx.w.can_see_sky(bx, by, bz) {
             return false;
         }
@@ -3093,11 +3068,7 @@ impl Goal for EatBlock {
         if m.random.next_int_bound(chance).unwrap_or(chance) >= delta {
             return false;
         }
-        let (x, y, z) = (
-            m.position.x.floor() as i32,
-            m.position.y.floor() as i32,
-            m.position.z.floor() as i32,
-        );
+        let [x, y, z] = block_of(m);
         let here = cx.w.block_name(x, y, z);
         cx.w.has_tag("minecraft:edible_for_sheep", here)
             || cx.w.block_name(x, y - 1, z) == "minecraft:grass_block"
@@ -3124,11 +3095,7 @@ impl Goal for EatBlock {
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         self.tick = (self.tick - 1).max(0);
         if self.tick == reduced(4) {
-            let (x, y, z) = (
-                m.position.x.floor() as i32,
-                m.position.y.floor() as i32,
-                m.position.z.floor() as i32,
-            );
+            let [x, y, z] = block_of(m);
             let here = cx.w.block_name(x, y, z);
             // EatBlockGoal.tick: both halves of the world change sit behind
             // MOB_GRIEFING (`ifeq 89`, `ifeq 182` in the bytecode); `Mob.ate`
@@ -3181,11 +3148,7 @@ impl BreathAir {
         None
     }
     fn find_air(m: &mut Mob, cx: &mut Cx) {
-        let (x, y, z) = (
-            m.position.x.floor() as i32,
-            m.position.y.floor() as i32,
-            m.position.z.floor() as i32,
-        );
+        let [x, y, z] = block_of(m);
         let d = Self::air_position([x, y, z], |[x, y, z]| {
             let s = cx.w.world.block(x, y, z);
             let f = cx.w.facts.get(s);
@@ -3245,11 +3208,7 @@ impl Goal for TryFindWater {
         if !m.on_ground || m.fluids.in_water {
             return false;
         }
-        let (bx, by, bz) = (
-            m.position.x.floor() as i32,
-            m.position.y.floor() as i32,
-            m.position.z.floor() as i32,
-        );
+        let [bx, by, bz] = block_of(m);
         for _ in 0..10 {
             let p = [
                 bx + m.random.next_int_bound(20).unwrap_or(0) - 10,
@@ -3257,7 +3216,7 @@ impl Goal for TryFindWater {
                 bz + m.random.next_int_bound(20).unwrap_or(0) - 10,
             ];
             if cx.w.fluid(p[0], p[1], p[2]) == crate::blocks::Fluid::Water {
-                self.wanted = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
+                self.wanted = p.map(f64::from);
                 return true;
             }
         }
@@ -3272,11 +3231,7 @@ impl Goal for TryFindWater {
 }
 /// The block a mob stands in (`blockPosition`).
 fn block_of(m: &Mob) -> [i32; 3] {
-    [
-        m.position.x.floor() as i32,
-        m.position.y.floor() as i32,
-        m.position.z.floor() as i32,
-    ]
+    m.position.components().map(jmath::floor_i32)
 }
 /// `MoveToBlockGoal`'s shared state: search, walk to and stay at a block.
 #[derive(Clone, Debug, Default)]
@@ -5064,11 +5019,7 @@ mod hurt_by_anger_tests {
 impl Mob {
     /// `Mob.isWithinHome(BlockPos.containing(at))`; true with no home.
     pub(super) fn within_home_at(&self, at: horizon_core::geometry::Vec3) -> bool {
-        let block = [
-            at.x.floor() as i32,
-            at.y.floor() as i32,
-            at.z.floor() as i32,
-        ];
+        let block = at.components().map(jmath::floor_i32);
         self.ai
             .home
             .is_none_or(|(center, radius)| within_home(center, radius, block))

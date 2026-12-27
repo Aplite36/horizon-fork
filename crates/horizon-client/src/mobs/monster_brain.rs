@@ -837,9 +837,7 @@ impl B {
                     return false;
                 }
                 let w = cx.w;
-                let in_reach = w
-                    .target_info(target)
-                    .is_some_and(|t| m.within_melee_range(w, &t));
+                let in_reach = within_attack_range(m, w, target);
                 if !super::creaking::can_move(m) || !in_reach || !visible_contains(m, w, target) {
                     return false;
                 }

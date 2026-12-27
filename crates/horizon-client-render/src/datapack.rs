@@ -1114,19 +1114,7 @@ impl DataStore {
                     && let Some(bytes) = pack.read(&f)
                     && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
                 {
-                    let mut entries = tag_entries(&v);
-                    if let Some(removes) = v["remove"].as_array() {
-                        entries.extend(
-                            tag_entries(&serde_json::json!({ "values": removes }))
-                                .into_iter()
-                                .map(|(id, required, _)| (id, required, true)),
-                        );
-                    }
-                    let slot = s.function_tags.entry(id).or_default();
-                    if v["replace"].as_bool() == Some(true) {
-                        slot.clear();
-                    }
-                    slot.extend(entries);
+                    merge_tag(s.function_tags.entry(id).or_default(), &v);
                 } else if let Some(id) = resource_id(&f, "predicate", ".json")
                     && let Some(bytes) = pack.read(&f)
                     && let Ok(v) = serde_json::from_slice(&bytes)
@@ -1141,19 +1129,7 @@ impl DataStore {
                     && let Some(bytes) = pack.read(&f)
                     && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
                 {
-                    let mut entries = tag_entries(&v);
-                    if let Some(removes) = v["remove"].as_array() {
-                        entries.extend(
-                            tag_entries(&serde_json::json!({ "values": removes }))
-                                .into_iter()
-                                .map(|(id, required, _)| (id, required, true)),
-                        );
-                    }
-                    let slot = s.slot_source_tags.entry(id).or_default();
-                    if v["replace"].as_bool() == Some(true) {
-                        slot.clear();
-                    }
-                    slot.extend(entries);
+                    merge_tag(s.slot_source_tags.entry(id).or_default(), &v);
                 } else if let Some(id) = resource_id(&f, "slot_source", ".json") {
                     // ResourceManagerRegistryLoadTask.load decodes only the
                     // winning resource, not shadowed definitions or errors:
@@ -1505,23 +1481,28 @@ fn normalize(id: &str) -> String {
 /// required, and whether it removes (`TagLoader.EntryWithSource.remove`).
 type TagEntryOf = (String, bool, bool);
 
-fn tag_entries(v: &serde_json::Value) -> Vec<TagEntryOf> {
-    v["values"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| match e {
-            serde_json::Value::String(s) => Some((hash_normalize(s), true, false)),
-            serde_json::Value::Object(o) => Some((
-                hash_normalize(o.get("id")?.as_str()?),
-                o.get("required")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(true),
-                o.get("remove").and_then(serde_json::Value::as_bool) == Some(true),
-            )),
-            _ => None,
-        })
-        .collect()
+fn merge_tag(slot: &mut Vec<TagEntryOf>, tag: &serde_json::Value) {
+    if tag["replace"].as_bool() == Some(true) {
+        slot.clear();
+    }
+    for (key, remove) in [("values", false), ("remove", true)] {
+        let Some(entries) = tag[key].as_array() else {
+            continue;
+        };
+        slot.extend(entries.iter().filter_map(|e| {
+            match e {
+                serde_json::Value::String(s) => Some((hash_normalize(s), true, remove)),
+                serde_json::Value::Object(o) => Some((
+                    hash_normalize(o.get("id")?.as_str()?),
+                    o.get("required")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(true),
+                    remove || o.get("remove").and_then(serde_json::Value::as_bool) == Some(true),
+                )),
+                _ => None,
+            }
+        }));
+    }
 }
 fn hash_normalize(s: &str) -> String {
     match s.strip_prefix('#') {

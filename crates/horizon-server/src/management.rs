@@ -11,9 +11,7 @@ use crate::{
     management_schema as schema, management_tls,
     websocket::{Link, Socket},
 };
-use horizon_platform::server_files::properties::{
-    OsEntropy, ServerProperties, SystemEntropy, generate_secret_key,
-};
+use horizon_platform::server_files::properties::{ServerProperties, SystemEntropy};
 use horizon_server_launch::config;
 use serde_json::{Value, json};
 use std::{
@@ -244,9 +242,8 @@ fn settings(dir: &Path) -> Result<Option<Settings>, String> {
         return Ok(None);
     }
     let heartbeat = p.status_heartbeat_interval;
-    let mut secret = p.management_server_secret;
+    let secret = p.management_server_secret;
     if generated {
-        secret = generate_secret_key(&mut OsEntropy);
         config::update_all(
             dir,
             &[(

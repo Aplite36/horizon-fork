@@ -528,7 +528,7 @@ enum ChestPart {
     Right,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SkullType {
+pub(crate) enum SkullType {
     Skeleton,
     WitherSkeleton,
     Zombie,
@@ -609,6 +609,7 @@ enum Kind {
         kind: SkullType,
         wall: Option<&'static str>,
         segment: u8,
+        powered: bool,
     },
     Bell,
     DecoratedPot {
@@ -802,6 +803,7 @@ fn classify(name: &str, prop: &dyn Fn(&str) -> Option<String>) -> Kind {
             };
         }
     }
+    let powered = || prop("powered").is_some_and(|p| p == "true");
     let skull = |base: &str| -> Option<SkullType> {
         Some(match base {
             "skeleton_skull" => SkullType::Skeleton,
@@ -820,6 +822,7 @@ fn classify(name: &str, prop: &dyn Fn(&str) -> Option<String>) -> Kind {
             kind,
             wall: None,
             segment,
+            powered: powered(),
         };
     }
     if name.contains("_wall_")
@@ -829,6 +832,7 @@ fn classify(name: &str, prop: &dyn Fn(&str) -> Option<String>) -> Kind {
             kind,
             wall: Some(facing()),
             segment: 0,
+            powered: powered(),
         };
     }
     if let Some((dye, rest)) = dye_prefix(name) {
@@ -1379,6 +1383,8 @@ pub struct BlockEntityRenderer {
     sign_texts: Mutex<SignTexts>,
     /// Stable model geometry, relative to its block, for cacheable entities.
     static_geometry: Mutex<StaticGeometry>,
+    /// Still skulls and heads, drawn as instances.
+    still: Mutex<StillSkulls>,
     sign_cache_enabled: AtomicBool,
     static_cache_has_data: AtomicBool,
     empty_snapshot_revision: AtomicU64,
@@ -1930,6 +1936,12 @@ const VIEW_DISTANCE: f64 = 64.0;
 /// special model without a block entity in the world.
 const STANDALONE_POS: [i32; 3] = [i32::MAX; 3];
 
+mod still_skulls;
+use still_skulls::StillSkulls;
+pub use still_skulls::{
+    Rest, SkullCandidates, SkullCorner, SkullInstance, SkullRun, SkullSection, SkullWorld,
+    StillSkullFrame,
+};
 #[path = "decorated_pot_patterns.rs"]
 mod pot_patterns;
 
@@ -2003,6 +2015,7 @@ impl BlockEntityRenderer {
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),
+            still: Mutex::default(),
             sign_cache_enabled: AtomicBool::new(false),
             static_cache_has_data: AtomicBool::new(false),
             empty_snapshot_revision: AtomicU64::new(0),
@@ -3823,6 +3836,7 @@ impl BlockEntityRenderer {
                 kind,
                 wall,
                 segment,
+                ..
             } => {
                 let (model, texture) = match kind {
                     SkullType::Skeleton => ("skeleton_skull", "entity/skeleton/skeleton"),
@@ -4847,7 +4861,8 @@ mod tests {
             Kind::Skull {
                 kind: SkullType::Piglin,
                 wall: None,
-                segment: 4
+                segment: 4,
+                ..
             }
         ));
         let k = classify(
@@ -5500,6 +5515,7 @@ mod tests {
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),
+            still: Mutex::default(),
             sign_cache_enabled: AtomicBool::new(false),
             static_cache_has_data: AtomicBool::new(false),
             empty_snapshot_revision: AtomicU64::new(0),
@@ -5808,6 +5824,7 @@ mod tests {
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),
+            still: Mutex::default(),
             sign_cache_enabled: AtomicBool::new(false),
             static_cache_has_data: AtomicBool::new(false),
             empty_snapshot_revision: AtomicU64::new(0),
@@ -5929,6 +5946,7 @@ mod tests {
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),
+            still: Mutex::default(),
             sign_cache_enabled: AtomicBool::new(false),
             static_cache_has_data: AtomicBool::new(false),
             empty_snapshot_revision: AtomicU64::new(0),
@@ -5993,6 +6011,7 @@ mod tests {
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),
+            still: Mutex::default(),
             sign_cache_enabled: AtomicBool::new(false),
             static_cache_has_data: AtomicBool::new(false),
             empty_snapshot_revision: AtomicU64::new(0),
@@ -6131,6 +6150,7 @@ mod tests {
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),
+            still: Mutex::default(),
             sign_cache_enabled: AtomicBool::new(false),
             static_cache_has_data: AtomicBool::new(false),
             empty_snapshot_revision: AtomicU64::new(0),

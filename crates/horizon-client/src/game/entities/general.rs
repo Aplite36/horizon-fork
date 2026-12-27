@@ -406,6 +406,13 @@ pub(super) fn nbt_size(tag: &Tag) -> u64 {
     }
 }
 
+fn record_uuid(tag: &Tag) -> Option<[i32; 4]> {
+    let Tag::IntArray(words) = tag.get(format::UUID)? else {
+        return None;
+    };
+    words.as_slice().try_into().ok()
+}
+
 /// One record compound as the save format reads it: the common fields (their
 /// vanilla defaults when absent), the type envelope and the passenger tree.
 /// The record's own data must nest no deeper than [`limits::MAX_NESTING`];
@@ -445,18 +452,9 @@ fn record_from_compound(tag: &Tag) -> Result<GeneralEntityRecord, GeneralRecordE
             });
         }
     };
-    let uuid = match tag.get(format::UUID) {
-        Some(Tag::IntArray(ints)) if ints.len() == 4 => {
-            let mut out = [0i32; 4];
-            out.copy_from_slice(ints);
-            out
-        }
-        _ => {
-            return Err(GeneralRecordError::InvalidEnvelope {
-                field: format::UUID,
-            });
-        }
-    };
+    let uuid = record_uuid(tag).ok_or(GeneralRecordError::InvalidEnvelope {
+        field: format::UUID,
+    })?;
     let custom_name = tag
         .get(format::CUSTOM_NAME)
         .map(horizon_client::entity_nbt::name_text);
@@ -980,13 +978,9 @@ impl Game<'_> {
             return;
         };
         for rider in riders.iter_mut() {
-            let Some(Tag::IntArray(words)) = rider.get(format::UUID) else {
+            let Some(uuid) = record_uuid(rider) else {
                 continue;
             };
-            if words.len() != 4 {
-                continue;
-            }
-            let uuid = [words[0], words[1], words[2], words[3]];
             let Some(rider_id) = self
                 .general_riders(vehicle)
                 .find(|row| row.uuid == uuid)
@@ -1044,13 +1038,9 @@ impl Game<'_> {
             return;
         };
         for rider in riders.iter_mut() {
-            let Some(Tag::IntArray(words)) = rider.get(format::UUID) else {
+            let Some(uuid) = record_uuid(rider) else {
                 continue;
             };
-            if words.len() != 4 {
-                continue;
-            }
-            let uuid = [words[0], words[1], words[2], words[3]];
             let Some(row) = self.general_riders(root).find(|row| row.uuid == uuid) else {
                 continue;
             };
@@ -1505,7 +1495,7 @@ impl Entity for GeneralRow {
         }
         // A rider saves inside its root's record, never as its own — unless its
         // mount entity is gone (e.g. a vetoed dismount after vehicle removal).
-        if row.mount.is_some_and(|v| game.passenger_object_present(v)) {
+        if game.save_vehicle_of(row.id).is_some() {
             return None;
         }
         // Saved with its stored chunk, as the unload sweep removes it by that chunk.
@@ -1579,6 +1569,33 @@ mod tests {
                 payload_bytes: Vec::new(),
             },
             passengers: Vec::new(),
+            base: Default::default(),
+        }
+    }
+    fn unjoined_row(id: u32, uuid: [i32; 4], position: Vec3) -> GeneralRow {
+        GeneralRow {
+            id,
+            uuid,
+            join: horizon_client::join_seq::JoinSeq::UNJOINED,
+            type_slot: 0,
+            position,
+            previous: position,
+            velocity: Vec3::ZERO,
+            rotation: [0.0, 0.0],
+            previous_rotation: [0.0, 0.0],
+            age: 0,
+            dimensions_override: None,
+            render_bounds_override: None,
+            pickable_override: None,
+            fall_distance: 0.0,
+            payload_version: 1,
+            payload_bytes: Vec::new(),
+            custom_name: None,
+            custom_name_visible: false,
+            mount: None,
+            vehicle_order: 0,
+            boarding_cooldown: 0,
+            attachment_lifetime: Default::default(),
             base: Default::default(),
         }
     }
@@ -1829,31 +1846,7 @@ mod tests {
             kind: Kind::General,
         };
         rows.bind_residency(&journal, owner, |row| (row.id, row.join));
-        rows.push(GeneralRow {
-            id: 42,
-            uuid: [1, 2, 3, 4],
-            join: horizon_client::join_seq::JoinSeq::UNJOINED,
-            type_slot: 0,
-            position: Vec3::new(0.5, 64.0, 0.5),
-            previous: Vec3::new(0.5, 64.0, 0.5),
-            velocity: Vec3::ZERO,
-            rotation: [0.0, 0.0],
-            previous_rotation: [0.0, 0.0],
-            age: 0,
-            dimensions_override: None,
-            render_bounds_override: None,
-            pickable_override: None,
-            fall_distance: 0.0,
-            payload_version: 1,
-            payload_bytes: Vec::new(),
-            custom_name: None,
-            custom_name_visible: false,
-            mount: None,
-            vehicle_order: 0,
-            boarding_cooldown: 0,
-            attachment_lifetime: Default::default(),
-            base: Default::default(),
-        });
+        rows.push(unjoined_row(42, [1, 2, 3, 4], Vec3::new(0.5, 64.0, 0.5)));
         let mut table = EntityTable::new(journal);
         let EntityLookup::Found { location, .. } =
             table.entity_lookup(&DimensionKey::OVERWORLD, 42, |at| {
@@ -2124,29 +2117,8 @@ mod tests {
     #[test]
     fn general_row_dimensions_and_render_bounds_overrides_take_precedence() {
         let mut row = GeneralRow {
-            id: 77,
-            uuid: [9, 8, 7, 6],
-            join: horizon_client::join_seq::JoinSeq::UNJOINED,
-            type_slot: 0,
-            position: Vec3::new(10.0, 64.0, -4.0),
-            previous: Vec3::new(10.0, 64.0, -4.0),
-            velocity: Vec3::ZERO,
-            rotation: [0.0, 0.0],
-            previous_rotation: [0.0, 0.0],
-            age: 0,
             dimensions_override: Some((2.0, 3.0)),
-            render_bounds_override: None,
-            pickable_override: None,
-            fall_distance: 0.0,
-            payload_version: 1,
-            payload_bytes: Vec::new(),
-            custom_name: None,
-            custom_name_visible: false,
-            mount: None,
-            vehicle_order: 0,
-            boarding_cooldown: 0,
-            attachment_lifetime: Default::default(),
-            base: Default::default(),
+            ..unjoined_row(77, [9, 8, 7, 6], Vec3::new(10.0, 64.0, -4.0))
         };
         assert_eq!(row.effective_dimensions(), (2.0, 3.0));
         let box_from_dims = row.bounds();
@@ -2173,29 +2145,8 @@ mod tests {
             assert!(!catalog.pickable(ghost_slot));
 
             let mut row = GeneralRow {
-                id: 78,
-                uuid: [1, 2, 3, 4],
-                join: horizon_client::join_seq::JoinSeq::UNJOINED,
                 type_slot: ghost_slot,
-                position: Vec3::ZERO,
-                previous: Vec3::ZERO,
-                velocity: Vec3::ZERO,
-                rotation: [0.0, 0.0],
-                previous_rotation: [0.0, 0.0],
-                age: 0,
-                dimensions_override: None,
-                render_bounds_override: None,
-                pickable_override: None,
-                fall_distance: 0.0,
-                payload_version: 1,
-                payload_bytes: Vec::new(),
-                custom_name: None,
-                custom_name_visible: false,
-                mount: None,
-                vehicle_order: 0,
-                boarding_cooldown: 0,
-                attachment_lifetime: Default::default(),
-                base: Default::default(),
+                ..unjoined_row(78, [1, 2, 3, 4], Vec3::ZERO)
             };
             assert!(!row.is_pickable());
             row.pickable_override = Some(true);

@@ -1996,6 +1996,15 @@ impl Game<'_> {
             C::ContainerSetData(p) if self.remote_station_open(p.container) => {
                 self.remote_station_data(usize::try_from(p.id).unwrap_or(usize::MAX), p.value);
             }
+            C::ContainerSetData(p)
+                if self.open_menu_name(p.container) == horizon_client::containers::JUKEBOX_MENU =>
+            {
+                if p.id == 0
+                    && let Some(r) = self.remote.as_mut()
+                {
+                    r.menu.playlist_position = i32::from(p.value);
+                }
+            }
             C::ContainerSetData(p) if self.native_screen_data(p.container, p.id, p.value) => {}
             C::ContainerSetData(p) => {
                 let v = i32::from(p.value);

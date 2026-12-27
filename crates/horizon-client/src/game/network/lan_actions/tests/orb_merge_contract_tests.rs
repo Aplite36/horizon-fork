@@ -172,6 +172,48 @@ fn a_resident_merge_of_three_times_two_and_five_saves_and_pays_eleven() {
 
 #[test]
 #[ignore = "daily"]
+fn a_merge_hook_can_make_a_later_pair_match_in_the_same_scan() {
+    struct Combine;
+    #[mod_api::__subscriptions]
+    impl Hooks for Combine {
+        fn experience_orb_merge(
+            &self,
+            host: &mut dyn ServerHost,
+            event: &mut ExperienceOrbMergeEvent<'_>,
+        ) -> Flow {
+            if event.from == 1 {
+                assert!(host.set_experience_orb(
+                    event.dimension,
+                    event.into,
+                    Some(6),
+                    Some(1),
+                    None
+                ));
+            }
+            Flow::Continue
+        }
+    }
+
+    mod_platform::testing::with_mods(mods(Combine), || {
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            // Taking the earlier orb shifts 41's slot and changes its value to match 81.
+            game.orbs.push(orb(1, 0.5, 3, 1));
+            game.orbs.push(orb(41, 0.5, 3, 1));
+            game.orbs.push(orb(81, 0.5, 6, 1));
+            for id in 100..113 {
+                game.orbs.push(orb(id, 0.5, 7, 1));
+            }
+            game.merge_orb(1);
+            assert_eq!(game.orbs.len(), 14);
+            let merged = &game.orbs[0];
+            assert_eq!((merged.id, merged.value, merged.count), (41, 6, 2));
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn a_spawning_merge_of_three_times_two_and_five_saves_and_pays_eleven() {
     let mut paid = 0;
     mod_platform::testing::with_mods(mods(Normalize), || {

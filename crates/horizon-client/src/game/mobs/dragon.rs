@@ -267,9 +267,7 @@ fn respawn_crystals_to_nbt(list: &[RespawnCrystal]) -> Vec<(&'static str, Tag)> 
     let blocks: Vec<i32> = list
         .iter()
         .filter_map(|r| match r {
-            RespawnCrystal::At(p) => {
-                Some([p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32])
-            }
+            RespawnCrystal::At(p) => Some(p.components().map(jmath::floor_i32)),
             RespawnCrystal::Uuid(_) => None,
         })
         .flatten()
@@ -1980,7 +1978,7 @@ impl Game<'_> {
             let entry = self.crystal_portal(i);
             leaving.extend(entry.map(|entry| (self.crystals[i].id, entry)));
             let p = self.crystals[i].position;
-            let b = [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32];
+            let b = p.components().map(jmath::floor_i32);
             if let Some(fire) = fire
                 && self.res.facts().is_air(self.world.block(b[0], b[1], b[2]))
                 && self.world.loaded(b[0], b[2])
@@ -2000,12 +1998,8 @@ impl Game<'_> {
         }
         let c = self.crystals.remove(index);
         if self.lan.as_ref().is_some_and(|h| h.hub.recorder_active()) {
-            let cpos = [c.position.x, c.position.y, c.position.z];
-            let focus = [
-                cpos[0].floor() as i32,
-                cpos[1].floor() as i32,
-                cpos[2].floor() as i32,
-            ];
+            let cpos = c.position.components();
+            let focus = cpos.map(jmath::floor_i32);
             let actor_conn = match by {
                 Some(FightWho::Guest(conn)) => Some(conn),
                 _ => None,
@@ -2881,7 +2875,7 @@ impl Game<'_> {
         } else {
             0
         };
-        let p = [x.floor() as i32, y.floor() as i32, z.floor() as i32];
+        let p = [x, y, z].map(jmath::floor_i32);
         let mut best = (10_000.0f32, 0);
         for (i, n) in nodes.iter().enumerate().skip(start) {
             let d = ((n[0] - p[0]).pow(2) + (n[1] - p[1]).pow(2) + (n[2] - p[2]).pow(2)) as f32;
@@ -3928,7 +3922,7 @@ impl Game<'_> {
         let id = self.take_entity_id();
         // `next` is the projectile box's bottom (its position), already the
         // hit location vanilla uses; the old -0.5 was for a box-center position.
-        let feet = [next.x, next.y, next.z];
+        let feet = next.components();
         let at = fireball_cloud_origin(feet, &snap_targets);
         self.breath_clouds.push(Breath {
             attachment_lifetime: Default::default(),
@@ -3943,15 +3937,7 @@ impl Game<'_> {
             victims: Vec::new(),
             potion: None,
         });
-        self.level_event_at(
-            2006,
-            [
-                next.x.floor() as i32,
-                next.y.floor() as i32,
-                next.z.floor() as i32,
-            ],
-            1,
-        );
+        self.level_event_at(2006, feet.map(jmath::floor_i32), 1);
     }
     /// The dragon's breath clouds (`AreaEffectCloud` with instant damage at
     /// a quarter duration scale): shrinking, puffing particles, harming players and mobs.
@@ -4579,11 +4565,8 @@ impl Game<'_> {
             zz -= yrr.cos() * xr.cos() * 10.0;
             xx -= yrr.sin() * xr.cos() * 10.0;
         }
-        let l = self.world.light(
-            d.position.x.floor() as i32,
-            d.position.y.floor() as i32,
-            d.position.z.floor() as i32,
-        );
+        let [x, y, z] = d.position.components().map(jmath::floor_i32);
+        let l = self.world.light(x, y, z);
         let light = (u32::from(l >> 4) * 16) | ((u32::from(l & 15) * 16) << 8);
         let death = if d.death_time > 0 {
             d.death_time as f32 + a
@@ -5131,7 +5114,7 @@ impl Game<'_> {
             rotation: [0.0, 0.0],
         });
         if self.lan.as_ref().is_some_and(|h| h.hub.recorder_active()) {
-            let cpos = [at.x, at.y, at.z];
+            let cpos = at.components();
             let placer_conn = self.lan_acting;
             let (host_uuid, host_entity) = self.recorded_host();
             if let Some(host) = self.lan.as_mut() {

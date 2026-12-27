@@ -204,6 +204,28 @@ fn provenance_spill_snapshot(active: bool, stack: &ItemStack) -> Option<ItemStac
     }
 }
 
+// Each pass may replace the stack. Only reuse this pass's answer for the
+// same unpatched item and the in-fire damage type.
+fn with_fire_answer<F: Fn(&ItemStack, &str) -> bool>(
+    original: &ItemStack,
+    in_fire: bool,
+    resolver: F,
+) -> impl Fn(&ItemStack, &str) -> bool + use<F> {
+    let in_fire_item = original.item.clone();
+    let in_fire_unpatched = original.data().is_none();
+    move |stack, damage| {
+        if damage == "minecraft:in_fire"
+            && in_fire_unpatched
+            && stack.data().is_none()
+            && (std::sync::Arc::ptr_eq(&in_fire_item, &stack.item) || *in_fire_item == *stack.item)
+        {
+            in_fire
+        } else {
+            resolver(stack, damage)
+        }
+    }
+}
+
 impl Game<'_> {
     /// `Player.aiStep`'s `pickupArea`, shared by item and orb pickup:
     /// standing, the player's box inflated by (1, 0.5, 1); riding, the union
@@ -483,30 +505,16 @@ impl Game<'_> {
             let mut saved: [Option<bool>; 4] = [None; 4];
             let held = provenance_spill_snapshot(provenance && !fake_item, &item.stack);
             let in_fire = self.item_hurt_by_in_fire(&item.stack, &mut hurt_cache);
-            let in_fire_item = item.stack.item.clone();
-            let in_fire_unpatched = item.stack.data().is_none();
             // Scoped so the resolver's borrows of the pack end with the call.
             let burning = {
                 let resolver = native_components::item_damage_resolver(
                     &self.pack.item_renderer.models,
                     &self.health_resources.damage,
                 );
-                item.burning_tick_with_hook(
-                    start_in_lava,
-                    &|stack: &ItemStack, damage: &str| {
-                        if damage == "minecraft:in_fire"
-                            && in_fire_unpatched
-                            && stack.data().is_none()
-                            && (std::sync::Arc::ptr_eq(&in_fire_item, &stack.item)
-                                || *in_fire_item == *stack.item)
-                        {
-                            in_fire
-                        } else {
-                            resolver(stack, damage)
-                        }
-                    },
-                    |damage| item_refuses!(self, item_id, saved, &mut self.world, damage),
-                )
+                let resolver = with_fire_answer(&item.stack, in_fire, resolver);
+                item.burning_tick_with_hook(start_in_lava, &resolver, |damage| {
+                    item_refuses!(self, item_id, saved, &mut self.world, damage)
+                })
             };
             self.post_item_hits(merging, burning.events, start);
             if item.health <= 0 {
@@ -616,28 +624,16 @@ impl Game<'_> {
                 // landing, the block contacts), so its fire answer is asked
                 // again here, through the same cache.
                 let in_fire = self.item_hurt_by_in_fire(&item.stack, &mut hurt_cache);
-                let in_fire_item = item.stack.item.clone();
-                let in_fire_unpatched = item.stack.data().is_none();
                 let environment = {
                     let resolver = native_components::item_damage_resolver(
                         &self.pack.item_renderer.models,
                         &self.health_resources.damage,
                     );
+                    let resolver = with_fire_answer(&item.stack, in_fire, resolver);
                     item.environment_tick_with_hook(
                         &mut self.world,
                         self.res.facts(),
-                        &|stack: &ItemStack, damage: &str| {
-                            if damage == "minecraft:in_fire"
-                                && in_fire_unpatched
-                                && stack.data().is_none()
-                                && (std::sync::Arc::ptr_eq(&in_fire_item, &stack.item)
-                                    || *in_fire_item == *stack.item)
-                            {
-                                in_fire
-                            } else {
-                                resolver(stack, damage)
-                            }
-                        },
+                        &resolver,
                         in_rain,
                         |world, damage| item_refuses!(self, item_id, saved, world, damage),
                     )
@@ -876,6 +872,7 @@ impl Game<'_> {
         let area = Aabb::new(centre.subtract(half), centre.add_vector(half));
         // A server's orbs are its own; a LAN or server guest only shows them.
         if self.remote.is_none() {
+            let can_override = mod_api::__private::listened(mod_api::HookId::ExperienceOrbCanMerge);
             let candidates = if self.orbs.len() >= 16 {
                 let tick = self.ticks;
                 let orbs = &self.orbs;
@@ -892,10 +889,7 @@ impl Game<'_> {
                 // Where the grid found it, unless a merge hook has moved it in the list.
                 let Some(i) = candidates.as_ref().map_or(Some(slot), |list| {
                     let (at, join) = list[slot];
-                    match self.orbs.get(at) {
-                        Some(o) if o.join == join => Some(at),
-                        _ => self.orbs.locate(join),
-                    }
+                    self.orbs.locate_hinted(join, at)
                 }) else {
                     continue;
                 };
@@ -904,13 +898,16 @@ impl Game<'_> {
                     continue;
                 }
                 let vanilla = o.can_merge(merge_id as u32, value as i32);
+                if !vanilla && !can_override {
+                    continue;
+                }
                 let (join, id, count, age) = (o.join, o.id, o.count, o.age);
                 let orb_value = o.value;
                 if !self.orb_merges(id, orb_value, count, 0, value as i32, 1, vanilla) {
                     self.restore_orb(join, orb_value, count, age);
                     continue;
                 }
-                let Some(i) = self.orbs.locate(join) else {
+                let Some(i) = self.orbs.locate_hinted(join, i) else {
                     continue;
                 };
                 let o = &mut self.orbs[i];
@@ -979,32 +976,36 @@ impl Game<'_> {
         if !self.orbs[i].ticks.is_multiple_of(20) {
             return;
         }
-        let into_join = self.orbs[i].join;
-        let area = self.orbs[i].bounds().inflate(Vec3::new(0.5, 0.5, 0.5));
-        let candidates: Vec<_> = if self.orbs.len() >= 16 {
+        let into = &self.orbs[i];
+        let into_join = into.join;
+        let area = into.bounds().inflate(Vec3::new(0.5, 0.5, 0.5));
+        // A hook can allow an unlike pair, or change the value for later pairs.
+        let hooks = mod_api::__private::listened(mod_api::HookId::ExperienceOrbCanMerge)
+            || mod_api::__private::listened(mod_api::HookId::ExperienceOrbMerge);
+        let candidate = |o: &ExperienceOrb| {
+            o.join != into_join
+                && (hooks || o.can_merge(into.id, into.value))
+                && o.bounds().intersects(area)
+        };
+        let mut candidates = Vec::new();
+        if self.orbs.len() >= 16 {
             let tick = self.ticks;
             let orbs = &self.orbs;
             self.orb_grid.ensure(tick, orbs);
-            let mut near = Vec::new();
-            self.orb_grid.collect_near_ordered(
-                area,
-                orbs,
-                |o| o.join != into_join && o.bounds().intersects(area),
-                &mut near,
-            );
-            near.into_iter().map(|(_, join)| join).collect()
+            self.orb_grid
+                .collect_near_ordered(area, orbs, candidate, &mut candidates);
         } else {
-            self.orbs
-                .iter()
-                .filter(|o| o.join != into_join && o.bounds().intersects(area))
-                .map(|o| o.join)
-                .collect()
-        };
-        for from_join in candidates {
-            let Some(i) = self.orbs.locate(into_join) else {
+            for (j, o) in self.orbs.iter().enumerate() {
+                if candidate(o) {
+                    candidates.push((j, o.join));
+                }
+            }
+        }
+        for (j, from_join) in candidates {
+            let Some(i) = self.orbs.locate_hinted(into_join, i) else {
                 return;
             };
-            let Some(j) = self.orbs.locate(from_join) else {
+            let Some(j) = self.orbs.locate_hinted(from_join, j) else {
                 continue;
             };
             let (a, b) = (&self.orbs[i], &self.orbs[j]);
@@ -1017,11 +1018,11 @@ impl Game<'_> {
                 self.restore_orb(into_join, into_value, into_count, into_age);
                 continue;
             }
-            let Some(i) = self.orbs.locate(into_join) else {
+            let Some(i) = self.orbs.locate_hinted(into_join, i) else {
                 return;
             };
             let written = (self.orbs[i].value, self.orbs[i].count) != (into_value, into_count);
-            let fresh = self.orbs.locate(from_join).filter(|&j| {
+            let fresh = self.orbs.locate_hinted(from_join, j).filter(|&j| {
                 let (a, b) = (&self.orbs[i], &self.orbs[j]);
                 (b.value, b.count) == (from_value, from_count)
                     && b.bounds()

@@ -281,17 +281,11 @@ impl GraphicsApi {
     /// The APIs this system offers, in the order the setting cycles through
     /// them: DirectX 12 is Windows' third backend, and macOS has no choice.
     pub fn choices() -> &'static [GraphicsApi] {
-        const WINDOWS: [GraphicsApi; 4] = [
-            GraphicsApi::Auto,
-            GraphicsApi::Vulkan,
-            GraphicsApi::Dx12,
-            GraphicsApi::OpenGl,
-        ];
         const LINUX: [GraphicsApi; 3] =
             [GraphicsApi::Auto, GraphicsApi::Vulkan, GraphicsApi::OpenGl];
         const MACOS: [GraphicsApi; 1] = [GraphicsApi::Auto];
         if cfg!(windows) {
-            &WINDOWS
+            &Self::ALL
         } else if cfg!(target_vendor = "apple") {
             &MACOS
         } else {

@@ -2,7 +2,7 @@
 //! `ClientboundPlayerInfoUpdatePacket`.
 use crate::{
     Result,
-    buf::{Codec, List, Reader, Uuid, Writer},
+    buf::{Codec, List, Opt, Reader, TrustedNbt, Uuid, Writer},
     packet,
     packets::login::Property,
 };
@@ -60,11 +60,7 @@ impl Codec<PlayerInfoUpdate> for PlayerInfoUpdate {
                 e.latency = Some(r.varint()?);
             }
             if actions & 32 != 0 {
-                e.display_name = Some(if r.bool()? {
-                    Some(r.nbt_trusted()?)
-                } else {
-                    None
-                });
+                e.display_name = Some(Opt::<TrustedNbt>::read(r)?);
             }
             if actions & 64 != 0 {
                 e.list_order = Some(r.varint()?);
@@ -106,11 +102,7 @@ impl Codec<PlayerInfoUpdate> for PlayerInfoUpdate {
                 w.varint(e.latency.unwrap_or(0));
             }
             if v.actions & 32 != 0 {
-                let name = e.display_name.clone().flatten();
-                w.bool(name.is_some());
-                if let Some(t) = &name {
-                    w.nbt(t);
-                }
+                Opt::<TrustedNbt>::write(e.display_name.as_ref().unwrap_or(&None), w);
             }
             if v.actions & 64 != 0 {
                 w.varint(e.list_order.unwrap_or(0));

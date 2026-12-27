@@ -1464,20 +1464,17 @@ mod tests {
         let (other, _) = SigningKey::generate().unwrap();
         let snapshot = listing(&[("nightly-2026-12-07-ccccccc", &[SERVER])], &key);
         let sums = sums_file(&[(SERVER.to_string(), hex('d'))]);
+        let sums = sums.as_bytes();
         // The hosts: the first base has nothing, the second serves `tag`'s files signed by `signer`
         // for `signed_for`.
-        let hosts = |signer: &SigningKey, signed_for: &str, signature: &str| {
-            let (sums, line, file) = (
-                sums.clone(),
-                signer.sign(signed_for, sums.as_bytes()),
-                signature.to_owned(),
-            );
+        let hosts = |signer: &SigningKey, signed_for: &str, file: &'static str| {
+            let line = signer.sign(signed_for, sums);
             move |url: &str, cap: usize| -> Result<Vec<u8>, String> {
                 assert_eq!(cap, MAX_SUMS);
                 let (host, rest) = url.trim_start_matches("https://").split_once('/').unwrap();
                 match (host, rest.rsplit('/').next().unwrap()) {
-                    ("two.test", "SHA256SUMS") => Ok(sums.clone().into_bytes()),
-                    ("two.test", name) if name == file => Ok(line.clone().into_bytes()),
+                    ("two.test", "SHA256SUMS") => Ok(sums.to_vec()),
+                    ("two.test", name) if name == file => Ok(line.as_bytes().to_vec()),
                     _ => Err("404".into()),
                 }
             }
@@ -1515,16 +1512,12 @@ mod tests {
         );
         assert_eq!(ok.unwrap().tag, snap);
         // A base whose sums aren't signed for the tag is passed over for the next one's.
-        let (wrong, right) = (
-            other.sign(old, sums.as_bytes()),
-            key.sign(old, sums.as_bytes()),
-        );
-        let served = sums.clone();
+        let (wrong, right) = (other.sign(old, sums), key.sign(old, sums));
         let mixed = move |url: &str, _: usize| -> Result<Vec<u8>, String> {
             match url.rsplit('/').next().unwrap() {
-                "SHA256SUMS" => Ok(served.clone().into_bytes()),
-                _ if url.contains("one.test") => Ok(wrong.clone().into_bytes()),
-                _ => Ok(right.clone().into_bytes()),
+                "SHA256SUMS" => Ok(sums.to_vec()),
+                _ if url.contains("one.test") => Ok(wrong.as_bytes().to_vec()),
+                _ => Ok(right.as_bytes().to_vec()),
             }
         };
         let found = choose(&snapshot, &[], Some(old), &[SERVER], mixed).unwrap();

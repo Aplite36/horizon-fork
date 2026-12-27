@@ -963,7 +963,8 @@ impl Game<'_> {
     /// Resident and off-level mobs, and riders saved through their mount, all come here.
     fn put_riding(&mut self, tag: &mut Tag, object: MobObject, id: u32) {
         use crate::game::commands::Target;
-        if let Some([x, z]) = self.saved_passenger_horizontal_position(Target::Mob(id))
+        if self.save_vehicle_of(id).is_some()
+            && let Some([x, z]) = self.saved_passenger_horizontal_position(Target::Mob(id))
             && let Tag::Compound(compound) = tag
         {
             let pos = [x, self.mob_at(object).position.y, z];
@@ -1058,11 +1059,15 @@ impl Game<'_> {
             };
         }
         self.mob_at_mut(object).extra.angry_at = if anger > 0 {
-            // A wolf and an iron golem keep their anger's target themselves,
-            // also once the target is gone (`tame::update_persistent_anger`).
+            // `NeutralMob.updatePersistentAnger` keeps the anger target after
+            // the mob loses its target (`tame::update_persistent_anger`, the
+            // zombified piglin's step), as a wolf and an iron golem do.
             if matches!(
                 self.mob_at(object).species(),
-                horizon_client::mobs::Species::Wolf | horizon_client::mobs::Species::IronGolem
+                horizon_client::mobs::Species::Wolf
+                    | horizon_client::mobs::Species::IronGolem
+                    | horizon_client::mobs::Species::Enderman
+                    | horizon_client::mobs::Species::ZombifiedPiglin
             ) {
                 self.mob_at(object).extra.angry_at
             } else {
