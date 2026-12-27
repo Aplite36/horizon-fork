@@ -2882,6 +2882,8 @@ impl HudBatch {
             .map(move |(run, blend)| (run.start.max(start) - start..run.end - start, *blend))
     }
     /// Adds kept `vertices` with their `blends` ([`Self::blends_since`]), as drawing them would.
+    /// Not for pictures or depth scenes: their runs also need the batch's picture list or a scene
+    /// pass of their own.
     pub fn replay(&mut self, vertices: &[HudVertex], blends: &[(std::ops::Range<u32>, Blend)]) {
         let start = self.vertices.len() as u32;
         self.vertices.extend_from_slice(vertices);

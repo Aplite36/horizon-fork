@@ -710,8 +710,16 @@ mod tests {
             game.draw_debug_overlay_under(&mut batch, [1280, 720]);
             batch
         };
-        let painted = draw(&game);
-        let copied = draw(&game);
+        // A paint is kept for 50 ms: wait until the last one is stale, then draw twice within that.
+        let repaint = std::time::Duration::from_millis(50);
+        let (painted, copied) = (0..20)
+            .find_map(|_| {
+                std::thread::sleep(repaint);
+                let start = std::time::Instant::now();
+                let drawn = (draw(&game), draw(&game));
+                (start.elapsed() < repaint).then_some(drawn)
+            })
+            .expect("two draws of the overlay within 50 ms");
         assert!(
             painted
                 .blends

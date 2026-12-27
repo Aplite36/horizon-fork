@@ -681,7 +681,11 @@ mod tests {
                     replayed.blends, expected.blends,
                     "{before:?} then {after:?}"
                 );
-                assert_eq!(replayed.vertices.len(), expected.vertices.len());
+                let kept = &replayed.vertices[hud(after).vertices.len()..];
+                assert_eq!(
+                    bytemuck::cast_slice::<_, u8>(kept),
+                    bytemuck::cast_slice::<_, u8>(&painted.vertices[first..])
+                );
             }
         }
     }
