@@ -1,5 +1,6 @@
 //! The backend's messages, drained every frame (`Launcher::drain`).
 use super::*;
+use horizon_launcher::refusals::ExitError;
 
 impl Launcher {
     /// Applies one background account status; a job that saved a new profile name or skin, or
@@ -41,6 +42,13 @@ impl Launcher {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn clear_storage_note(&mut self, uuid: &str) {
+        if self.storage_note.as_ref().is_some_and(|(id, _)| id == uuid) {
+            self.storage_note = None;
+        }
+    }
+
     pub(crate) fn drain(&mut self, window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
         let mut changed = false;
         // A game said which shader API it serves: the packs judged by the launcher's own line
@@ -78,29 +86,25 @@ impl Launcher {
         while let Ok(msg) = self.rx.try_recv() {
             changed = true;
             match msg {
-                Msg::Releases(r) => {
+                Msg::Releases(generation, r) => {
                     horizon_launcher::launcher_log::outcome("Load releases", r.is_ok());
                     if let (Ok(_), Some(checked)) = (&r, self.checked) {
                         self.perf.record_since("launcher.release_list_ms", checked);
                     }
                     let ok = r.is_ok();
-                    if let Ok(list) = &r {
-                        horizon_launcher::nightly::note_published(list);
+                    if let Ok(catalog) = &r {
+                        horizon_launcher::nightly::note_published(&catalog.builds);
+                        if catalog.clears_stable_failure(generation, self.stable_generation) {
+                            self.stable_failed = None;
+                        }
                     }
-                    self.releases = r.map_or_else(Load::Failed, Load::Ready);
+                    self.releases =
+                        r.map_or_else(Load::Failed, |catalog| Load::Ready(catalog.builds));
                     if ok {
                         // Nightlies of one day are ordered by when they came out, known now, and
                         // installed builds name their Minecraft version where the list doesn't.
                         self.refresh_installed();
                     }
-                    self.notes.clear();
-                    self.stale_list = stale_list();
-                }
-                Msg::ReleasesFromNetwork(list) => {
-                    horizon_launcher::nightly::note_published(&list);
-                    self.stable_failed = None;
-                    self.releases = Load::Ready(list);
-                    self.refresh_installed();
                     self.notes.clear();
                     self.stale_list = stale_list();
                 }
@@ -136,6 +140,18 @@ impl Launcher {
                 Msg::AccountRefreshed(uuid, generation, status) => {
                     self.apply_account_status(uuid, generation, status, true);
                 }
+                #[cfg(target_os = "linux")]
+                Msg::AccountStorage(uuid, generation, message, status) => {
+                    // A new sign-in invalidates older jobs even if it has the same UUID.
+                    if self.auth_busy.get(&uuid) != Some(&generation) {
+                        continue;
+                    }
+                    self.storage_note = self
+                        .accounts
+                        .find(&uuid)
+                        .map(|_| (uuid.clone(), Some(message)));
+                    self.apply_account_status(uuid, generation, status, false);
+                }
                 Msg::AccountRemoved(uuid, generation, result) => {
                     if self.auth_busy.get(&uuid) != Some(&generation) {
                         continue;
@@ -147,6 +163,8 @@ impl Launcher {
                         Ok(owns) => {
                             self.accounts = Accounts::load();
                             self.auth_status.remove(&uuid);
+                            #[cfg(target_os = "linux")]
+                            self.clear_storage_note(&uuid);
                             self.owner = Some(owns);
                             self.keychain = account::no_keychain(&self.accounts.accounts);
                         }
@@ -360,7 +378,10 @@ impl Launcher {
                             // Home's Stable update already read the list again and retried
                             // once: this build isn't offered again until the list is read
                             // from the network, not from a kept copy.
-                            self.stable_failed = stable.or(self.stable_failed.take());
+                            if let Some(failed) = stable {
+                                self.stable_generation += 1;
+                                self.stable_failed = Some(failed);
+                            }
                             self.record_install_error(tag, e);
                         }
                     }
@@ -649,6 +670,18 @@ impl Launcher {
                             let error = if cancelled {
                                 Some(backend::prepare_job::cancelled())
                             } else {
+                                let error = error.map(|error| match error {
+                                    ExitError::Process(status) => match self
+                                        .prepare_log
+                                        .iter()
+                                        .rev()
+                                        .find(|line| !line.trim().is_empty())
+                                    {
+                                        Some(last) => format!("{status}: {last}"),
+                                        None => status,
+                                    },
+                                    other => other.into(),
+                                });
                                 prepare_outcome(error, tag, backend::check_prepared)
                             };
                             if cancelled {
@@ -669,17 +702,7 @@ impl Launcher {
                             if let (None, Some(started)) = (&error, self.prepare_started.take()) {
                                 self.perf.record_since("launcher.prepare_ms", started);
                             }
-                            // A preparer process's exit status says little, so its last line
-                            // follows; the launcher's own errors are full sentences already.
-                            self.prepare_error = error.map(|e| {
-                                let tail = self
-                                    .prepare_log
-                                    .iter()
-                                    .rev()
-                                    .find(|l| !l.trim().is_empty())
-                                    .filter(|_| e.starts_with("Exited with"));
-                                tail.map_or(e.clone(), |t| format!("{e}: {t}"))
-                            });
+                            self.prepare_error = error;
                             self.prepare_fix = prepare_fix_after(
                                 !cancelled && self.prepare_error.is_some(),
                                 backend::prepare_offers_mojang(),
@@ -713,9 +736,7 @@ impl Launcher {
                                     error.is_none(),
                                 );
                             }
-                            let leases_refused = client
-                                .as_ref()
-                                .is_some_and(|client| client.leases_refused.load(Ordering::SeqCst));
+                            let leases_refused = matches!(error, Some(ExitError::LeasesRefused(_)));
                             let status = client.and_then(|client| {
                                 client
                                     .child
@@ -797,7 +818,6 @@ impl Launcher {
                                         error.as_ref().map(|e| {
                                             horizon_launcher::refusals::crash_text(
                                                 e,
-                                                leases_refused,
                                                 status.and_then(|status| status.code()),
                                                 self.prepare_log.iter().map(String::as_str),
                                             )
@@ -865,6 +885,8 @@ impl Launcher {
             if let Some(state) = sign_in_change(&mut self.sign_in_state, sign_in.state()) {
                 if let SignInState::Done(Ok(ref account)) = state {
                     self.auth_busy.remove(&account.uuid);
+                    #[cfg(target_os = "linux")]
+                    self.clear_storage_note(&account.uuid);
                     self.sign_in_target = None;
                     self.accounts = Accounts::load();
                     self.load_profile_heads();
@@ -1182,6 +1204,52 @@ mod tests {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn storage_results_follow_the_current_sign_in(cx: &mut gpui::TestAppContext) {
+        const CHILD: &str = "HORIZON_STORAGE_STATUS";
+        if std::env::var_os(CHILD).is_none() {
+            run_status_test(
+                "launcher_messages::tests::storage_results_follow_the_current_sign_in",
+                CHILD,
+                "Player",
+            );
+            return;
+        }
+        let (launcher, cx) = cx.add_window_view(Launcher::new);
+        let window = cx.window_handle();
+        launcher.update(cx, |this, cx| {
+            let id = STATUS_TEST_UUID;
+            let mut failed = ready_status();
+            failed.state = account::session::State::Retry;
+            this.auth_status.insert(id.into(), failed);
+            let generation = this.begin_auth_job(id).unwrap();
+            this.storage_note = Some((id.into(), None));
+            let saved =
+                || Msg::AccountStorage(id.into(), generation, "Saved".into(), ready_status());
+            this.tx.send(saved()).unwrap();
+            this.drain(window, cx);
+            assert_eq!(this.auth_status[id].state, account::session::State::Ready);
+            assert_eq!(this.storage_note, Some((id.into(), Some("Saved".into()))));
+            assert!(!this.auth_busy.contains_key(id));
+
+            let remove = this.begin_auth_job(id).unwrap();
+            this.tx
+                .send(Msg::AccountRemoved(id.into(), remove, Ok(false)))
+                .unwrap();
+            this.drain(window, cx);
+            assert!(this.storage_note.is_none());
+            // The UUID is signed in again and has a fresh job. A late reply
+            // from the previous sign-in must not complete it or restore its note.
+            let current = this.begin_auth_job(id).unwrap();
+            this.tx.send(saved()).unwrap();
+            this.drain(window, cx);
+            assert!(this.storage_note.is_none());
+            assert!(!this.auth_status.contains_key(id));
+            assert_eq!(this.auth_busy.get(id), Some(&current));
+        });
     }
 
     #[gpui::test]

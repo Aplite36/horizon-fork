@@ -1149,31 +1149,16 @@ impl Game<'_> {
         Ok(true)
     }
     /// `ItemUtils.createFilledResult`: replace one of the held stack.
-    fn fill_held(&mut self, filled: ItemStack) {
+    pub(super) fn fill_held(&mut self, filled: ItemStack) {
         if self.creative {
-            // Creative keeps its bottle and gains the filled copy only when
-            // it carries none like it (`Inventory.contains`: same item and
-            // components).
-            let contains = self
-                .inventory
-                .iter()
-                .flatten()
-                .chain(self.offhand.iter())
-                .chain(self.armor.iter().flatten())
-                .any(|s| s.same_item_same_components(&filled));
-            if !contains {
-                let _ = self.add_stack_to_inventory(filled);
-            }
+            self.filled_result(filled);
             return;
         }
         self.consume_held();
         if self.held().is_none() {
             *self.held_mut() = Some(filled);
-        } else if let Some(rest) = self.add_stack_to_inventory(filled)
-            && let Some(eye) = self.eye_position()
-        {
-            // `player.drop(stack, false)`.
-            self.throw_from_eyes(rest, eye, false, false);
+        } else {
+            self.add_or_drop(filled);
         }
     }
     /// Drinking a potion while right-click is held; true when handled.
@@ -1219,7 +1204,6 @@ impl Game<'_> {
     }
     /// `Consumable.onConsume` of the potion or ominous bottle `stack` in `slot`.
     pub(super) fn drink(&mut self, slot: usize, stack: &ItemStack) {
-        let eye = self.eye_position().unwrap_or_default();
         // Consumable.onConsume: the used statistic and the consume_item
         // trigger, with the stack as drunk (before it shrinks).
         self.award_stat("used", &stack.item, 1);
@@ -1251,8 +1235,8 @@ impl Game<'_> {
             let bottle = ItemStack::new("minecraft:glass_bottle", 1);
             if self.stack_in(slot).is_none() {
                 *self.stack_in_mut(slot) = Some(bottle);
-            } else if let Some(rest) = self.add_stack_to_inventory(bottle) {
-                self.spawn_item(rest, eye, [0.0, 0.1, 0.0], 40);
+            } else {
+                self.add_or_drop(bottle);
             }
         }
     }
@@ -2650,12 +2634,14 @@ impl Game<'_> {
                             if (*id == "instant_damage") != inverted {
                                 // HealOrHarmMobEffect.applyInstantaneousEffect: indirectMagic(cloud, owner).
                                 let source = Damage::indirect_magic(owner, at);
+                                let pending = super::mace::swap_dealt_stats(m, (0, 0));
                                 let hurt = m.damage_by(
                                     crate::game::entity::damage_level_of!(self, &attack),
                                     amount(6),
                                     source,
                                     "minecraft:area_effect_cloud",
                                 );
+                                let dealt = super::mace::swap_dealt_stats(m, pending);
                                 if hurt
                                     && owner == Some(Who::Player)
                                     && let Some(uuid) = credit_uuid
@@ -2665,7 +2651,7 @@ impl Game<'_> {
                                     // `remember_mob_player_credit` leaves it,
                                     // so a conversion copies the player, not
                                     // a placeholder.
-                                    m.ai.last_hurt_by_player_ref = Some(uuid);
+                                    m.ai.name_player_hit(uuid);
                                 }
                                 self.settle_creaking_hurt(mob);
                                 if hurt
@@ -2678,9 +2664,7 @@ impl Game<'_> {
                                 // What the mob's Resistance and absorption took goes to the
                                 // cloud's owner, as a projectile's does.
                                 if owner == Some(Who::Player) {
-                                    self.settle_dealt_stats_of(guest);
-                                } else {
-                                    self.settle_dealt_stats(false);
+                                    self.award_shot_stats(guest, dealt);
                                 }
                             } else {
                                 m.heal(&self.loop_context, amount(4));
@@ -2998,7 +2982,7 @@ impl Game<'_> {
                     attacker: None,
                     player: true,
                     guest,
-                    entity: self.player_entity_id_by_connection(guest).unwrap_or(0),
+                    entity: self.thrower_entity_id(guest).unwrap_or(0),
                 }
             }
             Some(Who::Mob(id)) => PotionOwner {
@@ -3254,12 +3238,14 @@ impl Game<'_> {
                     let harm = (intensity * f64::from(harm) + 0.5) as i32 as f32;
                     let source = Damage::indirect_magic(owner.who(), [at.x, at.y, at.z]);
                     let id = m.id;
+                    let pending = super::mace::swap_dealt_stats(m, (0, 0));
                     let hurt = m.damage_by(
                         crate::game::entity::damage_level_of!(self, scoped),
                         harm,
                         source,
                         "minecraft:splash_potion",
                     );
+                    let dealt = super::mace::swap_dealt_stats(m, pending);
                     self.settle_creaking_hurt(id);
                     if hurt
                         && owner.player
@@ -3276,14 +3262,12 @@ impl Game<'_> {
                         // leaves it, so a conversion copies the player, not
                         // a placeholder.
                         if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
-                            m.ai.last_hurt_by_player_ref = Some(uuid);
+                            m.ai.name_player_hit(uuid);
                         }
                     }
                     // What the mob's Resistance and absorption took goes to the thrower.
                     if owner.player {
-                        self.settle_dealt_stats_of(owner.guest);
-                    } else {
-                        self.settle_dealt_stats(false);
+                        self.award_shot_stats(owner.guest, dealt);
                     }
                 } else {
                     let heal = 4i32.wrapping_shl(amp as u32);
@@ -5027,7 +5011,7 @@ mod cloud_dose_order_tests;
 
 #[cfg(test)]
 mod mob_absorption_max_tests {
-    use crate::game::{Audio, Game, Options, Progress, Settings, load_resources};
+    use crate::game::Game;
     use horizon_client::effects::EffectInstance;
     use horizon_client::{chunk::Chunk, motion::PlayerMotion};
     use horizon_core::{geometry::Vec3, position::ChunkPos};
@@ -5035,39 +5019,12 @@ mod mob_absorption_max_tests {
 
     fn with_game(test: impl FnOnce(&mut Game<'_>)) {
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            std::time::Instant::now(),
-            false,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.game_dir = Some(
+        crate::game::resource_load::integrated_test_game!(
+            game,
+            root,
             std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-                .join(format!("h203-{:?}", std::thread::current().id())),
+                .join(format!("h203-{:?}", std::thread::current().id()))
         );
-        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
         game.build_registries();
         game.set_allow_commands(true);
         game.world
@@ -5355,46 +5312,19 @@ mod mob_absorption_max_tests {
 
 #[cfg(test)]
 mod mob_health_boost_tests {
-    use crate::game::{Audio, Game, Options, Progress, Settings, load_resources};
+    use crate::game::Game;
     use horizon_client::{chunk::Chunk, motion::PlayerMotion};
     use horizon_core::{geometry::Vec3, position::ChunkPos};
     use std::sync::Arc;
 
     fn with_game(test: impl FnOnce(&mut Game<'_>)) {
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            std::time::Instant::now(),
-            false,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.game_dir = Some(
+        crate::game::resource_load::integrated_test_game!(
+            game,
+            root,
             std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-                .join(format!("h205-{:?}", std::thread::current().id())),
+                .join(format!("h205-{:?}", std::thread::current().id()))
         );
-        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
         game.build_registries();
         game.set_allow_commands(true);
         game.world
@@ -5608,46 +5538,19 @@ mod mob_health_boost_tests {
 
 #[cfg(test)]
 mod depleted_absorption_tests {
-    use crate::game::{Audio, Game, Options, Progress, Settings, commands::Target, load_resources};
+    use crate::game::{Game, commands::Target};
     use horizon_client::{chunk::Chunk, motion::PlayerMotion};
     use horizon_core::{geometry::Vec3, position::ChunkPos};
     use std::sync::Arc;
 
     fn with_game(test: impl FnOnce(&mut Game<'_>)) {
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            std::time::Instant::now(),
-            false,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.game_dir = Some(
+        crate::game::resource_load::integrated_test_game!(
+            game,
+            root,
             std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-                .join(format!("h204-{:?}", std::thread::current().id())),
+                .join(format!("h204-{:?}", std::thread::current().id()))
         );
-        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
         game.build_registries();
         game.set_allow_commands(true);
         game.world
@@ -5873,10 +5776,9 @@ mod depleted_absorption_tests {
 mod arrow_contents {
     //! Actual in-memory Game potion paths. No run loop, world load or server startup.
     use super::*;
-    use crate::game::{Audio, Options, Progress, Settings, execution_role, load_resources};
     use horizon_client::chunk::Chunk;
     use serde_json::{Value, json};
-    use std::{path::PathBuf, sync::Arc, time::Instant};
+    use std::{path::PathBuf, sync::Arc};
 
     fn stack(row: &Value) -> ItemStack {
         let mut stack = ItemStack::new("minecraft:tipped_arrow", 1);
@@ -5945,36 +5847,11 @@ mod arrow_contents {
         )
         .unwrap();
         let rows: Vec<Value> = serde_json::from_slice(&std::fs::read(input).unwrap()).unwrap();
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            Instant::now(),
-            false,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.game_dir = Some(std::env::current_dir().unwrap());
-        options.execution_role = execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
+        crate::game::resource_load::integrated_test_game!(
+            game,
+            root,
+            std::env::current_dir().unwrap()
+        );
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));

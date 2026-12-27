@@ -41,6 +41,7 @@ mod respawn;
 mod saved_range;
 pub use saved_range::check_saved_ranges;
 mod section_nbt;
+mod tick_bytes;
 mod writes;
 pub use writes::WriteFenced;
 use writes::{Outstanding, Writer};
@@ -1708,9 +1709,20 @@ pub fn encode_with(
     )
 }
 
+/// Which of the lists a chunk's `SaveTables` allow its root gets.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Lists {
+    None,
+    /// The heightmaps; the caller writes the ticks ([`Record::with_bytes`]).
+    Heightmaps,
+    #[default]
+    All,
+}
+
 /// The caches a `SaveDir` lends its chunk encoder; none for a one-off encode.
 #[derive(Clone, Copy, Default)]
 struct SaveCaches<'a> {
+    lists: Lists,
     palettes: Option<&'a Arc<SavedPaletteBudget>>,
     block_entities: Option<&'a block_entity_cache::BlockEntityCache>,
     provenance: bool,
@@ -1908,7 +1920,7 @@ fn encode_with_palette_cache(
         registry,
         tables,
         shape,
-        true,
+        caches.lists,
         caches.block_entities,
     )
 }
@@ -1922,7 +1934,15 @@ pub fn encode_rest(
     tables: Option<&SaveTables>,
     shape: LevelShape,
 ) -> NamedTag {
-    encode_root(chunk, Vec::new(), registry, tables, shape, false, None)
+    encode_root(
+        chunk,
+        Vec::new(),
+        registry,
+        tables,
+        shape,
+        Lists::None,
+        None,
+    )
 }
 
 /// [`encode_rest`] with the old chunk's calculated blending data, as [`encode_saved`] does.
@@ -1964,7 +1984,15 @@ fn encode_rest_with_cache(
     blending: Option<&BlendingData>,
     cache: Option<&BlockEntityCache>,
 ) -> NamedTag {
-    let mut root = encode_root(chunk, Vec::new(), registry, tables, shape, false, cache);
+    let mut root = encode_root(
+        chunk,
+        Vec::new(),
+        registry,
+        tables,
+        shape,
+        Lists::None,
+        cache,
+    );
     if let Some(data) = blending {
         put_calculated_blending(&mut root, data);
     }
@@ -2020,7 +2048,7 @@ fn encode_root(
     registry: &BlockRegistry,
     tables: Option<&SaveTables>,
     shape: LevelShape,
-    lists: bool,
+    lists: Lists,
     block_entity_cache: Option<&block_entity_cache::BlockEntityCache>,
 ) -> NamedTag {
     let extras = chunk.saved.as_deref();
@@ -2194,14 +2222,20 @@ fn encode_root(
         map.entry("PostProcessing".into())
             .or_insert_with(|| Tag::List(vec![Tag::List(Vec::new()); shape.section_count()]));
     }
-    if let Some(t) = tables.filter(|_| lists) {
+    if let Some(t) = tables.filter(|_| lists != Lists::None) {
         put(&mut root, "Heightmaps", heightmaps(chunk, t, shape));
-        let names = |k: u32| t.block_names.get(k as usize).cloned();
-        let (blocks, fluids) = extras.map_or((&[][..], &[][..]), |e| {
-            (&e.block_ticks[..], &e.fluid_ticks[..])
-        });
-        put(&mut root, "block_ticks", tick_list(blocks, names));
-        put(&mut root, "fluid_ticks", tick_list(fluids, fluid_name));
+        if lists == Lists::All {
+            let names = |k: u32| t.block_names.get(k as usize).cloned();
+            let (blocks, fluids) = extras.map_or((&[][..], &[][..]), |e| {
+                (&e.block_ticks[..], &e.fluid_ticks[..])
+            });
+            put(&mut root, "block_ticks", tick_list(blocks, names));
+            put(&mut root, "fluid_ticks", tick_list(fluids, fluid_name));
+        } else if let Tag::Compound(map) = &mut root {
+            // Those the chunk was loaded with.
+            map.remove(&"block_ticks".into());
+            map.remove(&"fluid_ticks".into());
+        }
     }
     NamedTag {
         name: "".into(),
@@ -3328,6 +3362,11 @@ impl Record {
     }
 
     fn tag(&self) -> Option<Arc<NamedTag>> {
+        self.tag_with(Lists::All)
+    }
+
+    /// [`Record::tag`], where a chunk's has `lists`.
+    fn tag_with(&self, lists: Lists) -> Option<Arc<NamedTag>> {
         match self {
             Record::Tag(t) => Some(t.clone()),
             Record::Chunk(c, e, blending) => Some(Arc::new(encode_saved(
@@ -3338,6 +3377,7 @@ impl Record {
                 e.shape,
                 blending.as_deref(),
                 SaveCaches {
+                    lists,
                     palettes: e.section_palettes.as_ref(),
                     block_entities: e.block_entities.as_deref(),
                     provenance: e.provenance,
@@ -3923,6 +3963,8 @@ pub struct SaveDir {
     /// never enter the level's active or validated set. Unset until the saved
     /// file has been read, so a failed read is not taken for no tickets.
     inactive_mod_tickets: Mutex<Option<Vec<Tag>>>,
+    /// Never replace attachments we could neither load nor move aside. A fresh load can recover.
+    attachments_blocked: Mutex<bool>,
     professions: std::sync::RwLock<Option<Arc<crate::mobs::villager::ResolvedProfessions>>>,
     /// Tickets taken on each POI position (`PoiRecord.freeTickets`), installed
     /// by the game before it queues a save; `None` until the first install, when
@@ -4068,30 +4110,31 @@ fn is_portal_ticket(ticket: &Tag) -> bool {
 }
 impl SaveDir {
     /// This dimension's server-owned mod attachments: `data/horizon/attachments.dat`, Horizon's
-    /// own namespace. A file that doesn't read is moved aside to `attachments.dat.corrupt`, with
-    /// a warning, and the level opens without them (as vanilla's `SavedDataStorage` starts a
-    /// saved data over when its file is broken), so the next save can't overwrite it.
+    /// own namespace. A broken file is moved aside under an unused `.dat.corrupt` name before
+    /// the level starts over without its attachments. If that fails, protect the original.
     pub fn load_attachments(&self) -> horizon_mod_runtime::attachments::Attachments {
+        let mut blocked = self.attachments_blocked.lock().unwrap();
         let path = self.attachments_path();
-        let data = match try_read_dat(&path) {
+        *blocked = false;
+        let why = match try_read_dat(&path) {
             Err(DatIssue::Missing) => return Default::default(),
-            Ok(root) => match root.get("data") {
-                Some(Tag::Compound(data)) => Ok(data.clone()),
-                _ => Err("no data compound".to_owned()),
+            Ok(Tag::Compound(mut root)) => match root.remove(&JavaString::from("data")) {
+                Some(Tag::Compound(data)) => {
+                    return horizon_mod_runtime::attachments::Attachments::from_nbt(data);
+                }
+                _ => "no data compound".to_owned(),
             },
-            Err(DatIssue::Unreadable(why)) => Err(why),
+            Ok(_) => "no data compound".to_owned(),
+            Err(DatIssue::Unreadable(why)) => why,
         };
-        data.map(horizon_mod_runtime::attachments::Attachments::from_nbt)
-            .unwrap_or_else(|why| {
-                let aside = path.with_extension("dat.corrupt");
-                log::warn!(
-                    "{}: {why}; mod attachments start over, the file is kept as {}",
-                    path.display(),
-                    aside.display()
-                );
-                let _ = fs::rename(&path, &aside);
-                Default::default()
-            })
+        if let Err(error) = set_aside_unreadable(&path, &why) {
+            *blocked = true;
+            log::error!(
+                "{}: cannot set aside mod attachments: {error}",
+                path.display()
+            );
+        }
+        Default::default()
     }
 
     /// Save this dimension's server-owned mod attachments; nothing while it has none and never had.
@@ -4099,9 +4142,18 @@ impl SaveDir {
         &self,
         attachments: &horizon_mod_runtime::attachments::Attachments,
     ) -> Result<()> {
-        let path = self.attachments_path();
+        // Encode before taking the file lock: a mod's codec may run here.
         let data = attachments.to_nbt();
-        if data.is_empty() && !path.exists() {
+        let blocked = self.attachments_blocked.lock().unwrap();
+        let path = self.attachments_path();
+        if *blocked {
+            return Err(format!(
+                "{}: unreadable mod attachments not set aside",
+                path.display()
+            )
+            .into());
+        }
+        if data.is_empty() && !path.try_exists()? {
             return Ok(());
         }
         write_dat(
@@ -4201,6 +4253,7 @@ impl SaveDir {
             outstanding: Default::default(),
             tables: OnceLock::new(),
             inactive_mod_tickets: Mutex::new(None),
+            attachments_blocked: Mutex::new(false),
             professions: Default::default(),
             poi_taken: Default::default(),
             trusted_fluid_load: false,
@@ -5173,6 +5226,7 @@ impl SaveDir {
                         self.shape,
                         blending.as_deref(),
                         SaveCaches {
+                            lists: Lists::All,
                             palettes: Some(&self.section_palettes),
                             block_entities: Some(&self.block_entities),
                             provenance: self.provenance_on(),
@@ -6790,6 +6844,9 @@ fn stage_dat_bytes(path: &Path, bytes: &[u8], durable: bool) -> Result<PathBuf> 
 
 /// The unreadable file `path` moved to an unused `.dat.corrupt` name, so that a new one can take its place.
 pub fn set_aside_unreadable(path: &Path, why: &str) -> Result<()> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(format!("{}: {why}; it is not a file", path.display()).into());
+    }
     let aside = unused_corrupt_name(path)?;
     fs::rename(path, &aside).map_err(|e| format!("{}: {why}; {e}", path.display()))?;
     log::warn!(
@@ -6801,13 +6858,18 @@ pub fn set_aside_unreadable(path: &Path, why: &str) -> Result<()> {
 }
 
 fn unused_corrupt_name(bad: &Path) -> Result<PathBuf> {
-    Ok((0u32..)
-        .map(|n| match n {
+    for n in 0..=u32::MAX {
+        let candidate = match n {
             0 => bad.with_extension("dat.corrupt"),
             _ => bad.with_extension(format!("dat.corrupt.{n}")),
-        })
-        .find(|candidate| fs::symlink_metadata(candidate).is_err())
-        .ok_or("no unused name for an unreadable file")?)
+        };
+        match fs::symlink_metadata(&candidate) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err("no unused name for an unreadable file".into())
 }
 
 fn stage_dat_bytes_at(temporary: &Path, bytes: &[u8], durable: bool) -> Result<()> {
@@ -7591,7 +7653,9 @@ impl Level {
             ..Self::default()
         };
         // 26.3: spawn {pos: [I; x, y, z], dimension, yaw, pitch}; older: SpawnX/Y/Z.
-        level.read_world_spawn(data);
+        if number(data.get("initialized")) != Some(0) {
+            level.read_world_spawn(data);
+        }
         if let Some(d) = data.get("difficulty_settings") {
             level.difficulty = text(d.get("difficulty")).unwrap_or_else(|| "normal".into());
             level.hardcore = n(d.get("hardcore")) != 0;
@@ -8398,7 +8462,11 @@ impl Level {
                 ]),
             ),
             ("difficulty_settings", difficulty),
-            ("initialized", Tag::Byte(1)),
+            // `setInitialSpawn` has run. A world left before its spawn was found searches again.
+            (
+                "initialized",
+                Tag::Byte(i8::from(self.world_spawn.is_some())),
+            ),
             ("ServerBrands", Tag::List(brands)),
         ] {
             put(&mut data, key, value);

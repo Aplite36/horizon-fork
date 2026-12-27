@@ -22,6 +22,11 @@ fn with_unit(shift: u32) -> SectorOptions {
     }
 }
 
+/// What each key reads, errors as `None`.
+fn reads(store: &SectorStore, keys: &[Key]) -> Vec<Option<Vec<u8>>> {
+    keys.iter().map(|k| store.read(*k).ok().flatten()).collect()
+}
+
 #[test]
 fn region_discovery_rejects_noncanonical_and_out_of_range_names() {
     let root = Path::new("/w");
@@ -131,14 +136,7 @@ fn conforms() {
     for shift in [8, 9, 10] {
         testkit::conformance(&factory(with_unit(shift)), &KINDS).unwrap();
     }
-    testkit::conformance(
-        &factory(SectorOptions {
-            commit_each_flush: true,
-            ..SectorOptions::default()
-        }),
-        &KINDS,
-    )
-    .unwrap();
+    testkit::conformance(&factory(with_commit_each_flush()), &KINDS).unwrap();
 }
 
 #[test]
@@ -624,14 +622,7 @@ fn survives_harsh_crashes() {
 #[test]
 #[ignore = "daily"]
 fn survives_harsh_crashes_at_other_units_and_with_commit_each_flush() {
-    for options in [
-        with_unit(9),
-        with_unit(10),
-        SectorOptions {
-            commit_each_flush: true,
-            ..SectorOptions::default()
-        },
-    ] {
+    for options in [with_unit(9), with_unit(10), with_commit_each_flush()] {
         let report = testkit::crash_check(&factory(options), &KINDS, 0..300, CrashPlan::HARSH);
         eprintln!("{options:?}: {report}");
         assert!(
@@ -1557,7 +1548,7 @@ fn overlapping_index_entries_never_cost_another_record() {
     file.sync().unwrap();
 
     let store = SectorStore::open(vfs.clone(), root, SectorOptions::default()).unwrap();
-    let before: Vec<_> = keys.iter().map(|k| store.read(*k).ok().flatten()).collect();
+    let before = reads(&store, &keys);
     assert!(before[1].is_some());
     // Rewrite key 0 a few times and let maintenance run: key 1 must not suffer.
     for version in 2..6 {
@@ -1692,6 +1683,8 @@ mod open_limit {
         open: AtomicUsize,
         peak: AtomicUsize,
         pub(super) lists: AtomicUsize,
+        panic_on_write: AtomicBool,
+        panic_on_len: AtomicBool,
     }
     impl Handles {
         fn open(&self) -> usize {
@@ -1731,9 +1724,15 @@ mod open_limit {
             class: WriteClass,
             padding: usize,
         ) -> io::Result<()> {
+            if self.handles.panic_on_write.swap(false, SeqCst) {
+                panic!("injected sector write panic");
+            }
             self.inner.write_classified(buf, offset, class, padding)
         }
         fn len(&self) -> io::Result<u64> {
+            if self.handles.panic_on_len.swap(false, SeqCst) {
+                panic!("injected region length panic");
+            }
             self.inner.len()
         }
         fn set_len(&self, len: u64) -> io::Result<()> {
@@ -1792,6 +1791,83 @@ mod open_limit {
             }),
             handles,
         )
+    }
+
+    // A panic in Drop during unwinding aborts the process. Keep that failure isolated.
+    #[cfg(panic = "unwind")]
+    #[test]
+    #[ignore = "daily"]
+    fn poisoned_writer_leaves_the_last_flush_recoverable() {
+        const CHILD: &str = "HORIZON_TEST_SECTOR_WRITER_PANIC_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "sector::tests::open_limit::poisoned_writer_leaves_the_last_flush_recoverable",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            assert!(
+                result.status.success() && stdout.contains("1 passed"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+
+        {
+            let (vfs, handles) = counted(Arc::new(SimVfs::new()));
+            let key = Key::chunk(0, 0);
+            let store = SectorStore::open(vfs, Path::new("/w"), SectorOptions::default()).unwrap();
+            store.write(&[(key, Some(b"durable"))]).unwrap();
+            store.sync().unwrap();
+            handles.panic_on_len.store(true, SeqCst);
+            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                store.maintain_regions(&[key.region()])
+            }));
+            assert!(panic.is_err());
+            assert!(store.write(&[(key, Some(b"later"))]).is_err());
+            assert!(store.sync().is_err());
+            assert!(store.close().is_err());
+        }
+
+        for drop_during_unwind in [true, false] {
+            let (vfs, handles) = counted(Arc::new(SimVfs::new()));
+            let root = Path::new("/w");
+            let key = Key::chunk(0, 0);
+            let store = SectorStore::open(vfs.clone(), root, SectorOptions::default()).unwrap();
+            store.write(&[(key, Some(b"durable"))]).unwrap();
+            store.sync().unwrap();
+            handles.panic_on_write.store(true, SeqCst);
+            let write = |store: &SectorStore| store.write(&[(key, Some(b"interrupted"))]);
+            use std::panic::{AssertUnwindSafe, catch_unwind};
+            let panic = if drop_during_unwind {
+                catch_unwind(AssertUnwindSafe(move || write(&store)))
+            } else {
+                let panic = catch_unwind(AssertUnwindSafe(|| write(&store)));
+                assert!(store.sync().is_err());
+                assert!(store.write(&[(key, Some(b"later"))]).is_err());
+                assert!(store.close().is_err());
+                assert!(store.stats().is_err());
+                assert!(store.maintain_all().is_err());
+                assert!(store.maintain_regions(&[key.region()]).is_err());
+                assert!(store.free_space().is_err());
+                drop(store);
+                panic
+            };
+            assert_eq!(
+                panic.unwrap_err().downcast_ref::<&str>(),
+                Some(&"injected sector write panic")
+            );
+            let reopened = SectorStore::open(vfs, root, SectorOptions::default()).unwrap();
+            assert_eq!(
+                reopened.read(key).unwrap().as_deref(),
+                Some(&b"durable"[..])
+            );
+        }
     }
 
     #[test]
@@ -2269,11 +2345,6 @@ mod structural {
             .find(|(kind, _)| *kind == key.kind)
             .unwrap()
             .1[key.slot()]
-    }
-
-    /// What each key reads, errors as `None`.
-    fn reads(store: &SectorStore, keys: &[Key]) -> Vec<Option<Vec<u8>>> {
-        keys.iter().map(|k| store.read(*k).ok().flatten()).collect()
     }
 
     /// The fuzzer's rule: a record that read back whole before reads the same now.

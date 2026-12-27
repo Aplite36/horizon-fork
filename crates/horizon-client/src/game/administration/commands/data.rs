@@ -1306,6 +1306,7 @@ impl Game<'_> {
         let Some((_, mut new)) = self.decode_block_entity_at(key, &tag) else {
             return false;
         };
+        self.resolve_loaded_sign(pos, &mut new);
         let rolled = self.take_loot_table(key, &tag, &mut new);
         let after = horizon_client::save::block_entity_encode::encode(key, &new, &name);
         let metadata_changed = self.world.set_block_entity_metadata(key, &tag);
@@ -1720,6 +1721,7 @@ impl Game<'_> {
                             super::super::machines::HopperState::load(&tag),
                         );
                     }
+                    self.resolve_loaded_sign(*p, &mut new);
                     self.take_loot_table(key, &tag, &mut new);
                     self.load_block_name(key, &new, &tag);
                     let structure_mode = match &new {
@@ -1772,7 +1774,10 @@ impl Game<'_> {
         tag: &Tag,
     ) -> bool {
         let mut normalized;
-        let tag = if ["components", "CustomName", "lock"].iter().any(|key| tag.get(key).is_some()) {
+        let tag = if ["components", "CustomName", "lock"]
+            .iter()
+            .any(|key| tag.get(key).is_some())
+        {
             normalized = tag.clone();
             self.normalize_command_block_data([key.0, key.1, key.2], &mut normalized);
             &normalized
@@ -1785,6 +1790,7 @@ impl Game<'_> {
             return false;
         };
         new.clean_stacks(&self.items().component_defaults);
+        self.resolve_loaded_sign([key.0, key.1, key.2], &mut new);
         self.take_loot_table(key, tag, &mut new);
         self.load_block_name(key, &new, tag);
         self.world.block_entities.insert(key, new);
@@ -3181,7 +3187,7 @@ mod shelf_setblock_tests {
 
 #[cfg(test)]
 mod falling_live_adoption_tests {
-    use crate::game::{Audio, Game, Options, Progress, Settings, commands::Target, load_resources};
+    use crate::game::{Game, commands::Target};
     use horizon_client::chunk::Chunk;
     use horizon_core::nbt::Tag;
     use horizon_core::{
@@ -3191,39 +3197,12 @@ mod falling_live_adoption_tests {
     use std::sync::Arc;
     fn with_game(test: impl FnOnce(&mut Game<'_>)) {
         let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
-        let settings = Settings::default();
-        let loaded = load_resources(
-            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
-            Vec::new(),
-            None,
-            &root,
-            &settings,
-            std::time::Instant::now(),
-            false,
-            crate::game::execution_role::ExecutionRole::IntegratedServer,
-            &Progress::new(),
-            &mut |_, _| unreachable!(),
-        )
-        .unwrap();
-        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
-        options.resources = root.clone();
-        options.game_dir = Some(
+        crate::game::resource_load::integrated_test_game!(
+            game,
+            root,
             std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
-                .join(format!("h098-{:?}", std::thread::current().id())),
+                .join(format!("h098-{:?}", std::thread::current().id()))
         );
-        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
-        let mut game = Game::new(
-            &loaded.resources,
-            loaded.pack,
-            loaded.gui.unwrap(),
-            options,
-            settings,
-            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )),
-            None,
-        )
-        .unwrap();
         game.build_registries();
         game.set_allow_commands(true);
 
