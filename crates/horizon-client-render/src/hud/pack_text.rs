@@ -169,9 +169,9 @@ pub(super) fn load_core_with(
                     .then(|| horizon_polytone::shaders::GLOBALS.to_owned())
             })
     };
-    // Vanilla drops the whole pack for a shader it can't compile. Horizon keeps the pack and draws
-    // the boxes natively. Other shaders for older versions still run, repaired: servers' HUDs
-    // are drawn with them (#29971).
+    // Vanilla removes every selected pack for a shader it can't compile. Horizon keeps them and
+    // draws the boxes natively. Other shaders for older versions still run, repaired: servers'
+    // HUDs are drawn with them (#29971).
     if name == "gui"
         && let Some(reason) =
             crate::core_shader::vanilla_refusal(&vertex, &fragment, defines, &include)

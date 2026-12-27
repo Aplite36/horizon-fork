@@ -1382,31 +1382,44 @@ fn loaded_gui_textured_blit_samples_and_rescales_the_original_inventory_texture(
     );
 }
 
-/// #29971: vanilla can't compile this `core/gui`, so the boxes draw natively. `core/text` in the
-/// same style still runs.
+/// #29971: vanilla can't compile a `core/gui` in an older version's style, one stage of it or both,
+/// so the boxes draw natively. `core/text` in the same style still runs.
 #[test]
 fn a_core_gui_vanilla_refuses_leaves_the_boxes_native() {
+    const OLD_VERTEX: &str = "#version 330\n\
+         in vec3 Position; in vec4 Color; out vec4 shade;\n\
+         void main() { shade = Color; gl_Position = vec4(Position, 1.0); }\n";
+    const OLD_FRAGMENT: &str = "#version 330\n\
+         in vec4 shade; out vec4 frag;\n\
+         void main() { frag = shade; }\n";
     let stock = tempfile::tempdir().unwrap();
-    let pack = tempfile::tempdir().unwrap();
-    for name in ["gui", "text"] {
-        write_gui_fixture_shader(
-            pack.path(),
-            name,
-            "#version 330\n\
-             in vec3 Position; in vec4 Color; out vec4 shade;\n\
-             void main() { shade = Color; gl_Position = vec4(Position, 1.0); }\n",
-            "#version 330\n\
-             in vec4 shade; out vec4 frag;\n\
-             void main() { frag = shade; }\n",
-        );
+    write_gui_fixture_shader(
+        stock.path(),
+        "gui",
+        "#version 330\n\
+         #extension GL_ARB_separate_shader_objects : require\n\
+         layout(location = 0) in vec3 Position; layout(location = 1) in vec4 Color;\n\
+         layout(location = 0) out vec4 shade;\n\
+         void main() { shade = Color; gl_Position = vec4(Position, 1.0); }\n",
+        "",
+    );
+    for both in [false, true] {
+        let pack = tempfile::tempdir().unwrap();
+        for name in ["gui", "text"] {
+            write_gui_fixture_shader(pack.path(), name, OLD_VERTEX, OLD_FRAGMENT);
+        }
+        if !both {
+            let vertex = "assets/minecraft/shaders/core/gui.vsh";
+            fs::remove_file(pack.path().join(vertex)).unwrap();
+        }
+        let atlas = HudAtlas::build_over(
+            &crate::resource_source::ResourceSource::directory(pack.path().to_owned()),
+            &crate::resource_source::ResourceSource::directory(stock.path().to_owned()),
+        )
+        .unwrap();
+        assert!(atlas.gui_shader.is_none(), "both stages: {both}");
+        assert!(atlas.text_shaders.gui.is_some());
     }
-    let atlas = HudAtlas::build_over(
-        &crate::resource_source::ResourceSource::directory(pack.path().to_owned()),
-        &crate::resource_source::ResourceSource::directory(stock.path().to_owned()),
-    )
-    .unwrap();
-    assert!(atlas.gui_shader.is_none());
-    assert!(atlas.text_shaders.gui.is_some());
 }
 
 /// Installing a `HudAtlas` wires its pack core GUI shaders (`position_tex_color`, `gui`, `text`)
