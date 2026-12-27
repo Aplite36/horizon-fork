@@ -215,6 +215,16 @@ mod tests {
                 g.inventory[g.selected] = Some(ItemStack::new(own, 1));
                 assert_eq!(g.remote_mob_would_take(0, Hand::Main), ends);
             }
+            // A dye that a sheep also eats is a dye first, and dyeing swings: (dye, swings)
+            Arc::make_mut(&mut g.mobs[0].kind).food = [red.to_owned()].into();
+            for (dye, swings) in [("blue", true), ("red", false)] {
+                let mut stack = ItemStack::new(red, 1);
+                let dye = Tag::String(dye.into());
+                stack.data_mut().set_other("minecraft:dye", Some(dye));
+                g.inventory[g.selected] = Some(stack);
+                assert!(g.remote_mob_takes(0, Hand::Main));
+                assert_eq!(g.remote_mob_swings(0, Hand::Main), swings);
+            }
         });
     }
 

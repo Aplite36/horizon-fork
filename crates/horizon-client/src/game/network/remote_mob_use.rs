@@ -303,11 +303,17 @@ impl Game<'_> {
             .player
             .as_ref()
             .map_or(f64::INFINITY, |p| p.position.distance_squared(m.position));
-        let sheep_consumes = m.species() == Species::Sheep
-            && stack.is_some_and(|s| {
-                sheep_dye::answer(m, self.sheep_held(s), true) == Answer::Consumed
-            });
-        mob_swings(m, item, dist_sq, sheep_consumes)
+        let sheep = match stack {
+            Some(s) if m.species() == Species::Sheep => {
+                sheep_dye::answer(m, self.sheep_held(s), true)
+            }
+            _ => Answer::Passed,
+        };
+        // A new colour is SUCCESS, also from a dye that a sheep eats.
+        if matches!(sheep, Answer::Dyed(_)) {
+            return true;
+        }
+        mob_swings(m, item, dist_sq, sheep == Answer::Consumed)
     }
     /// `AbstractHorse.handleEating` (`Llama`'s and `Camel`'s too) on this
     /// client's copy: a baby fed something that ages it draws one happy
