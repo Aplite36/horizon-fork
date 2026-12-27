@@ -70,8 +70,8 @@ for label, extra in [('plain', ''), ('star', ',' + STAR)]:
     CASES.append((f'crossbow-{label}', ['setblock 0 -59 4 minecraft:target', DROPPER.replace('1 -58 4', '1 -59 4'),
                                         CROSSBOW % extra], ['use Alice 0'], [FIRED.replace('1 -58 4', '1 -59 4'), SHOT]))
 block('bell-side', 'bell[attachment=ceiling,facing=north]', [rocket(*SIDE)], [], 'setblock 0 -57 4 minecraft:stone')
-block('bell-below', 'bell[attachment=ceiling,facing=north]', [rocket('0.5 -59.5 4.5', '0.0,0.4,0.0')], [],
-      'setblock 0 -57 4 minecraft:stone')
+block('bell-below', 'bell[attachment=ceiling,facing=north]', [rocket('0.5 -59.5 4.5', '0.0,0.4,0.0')],
+      [is_block('bell')], 'setblock 0 -57 4 minecraft:stone')
 block('bell-snowball', 'bell[attachment=ceiling,facing=north]', [rocket(*SIDE, entity='snowball')], [],
       'setblock 0 -57 4 minecraft:stone')
 block('amethyst', 'amethyst_block', [rocket(*SIDE)], [])
@@ -82,7 +82,8 @@ block('pot-rule-off', 'decorated_pot', [rocket(*SIDE)], [is_block('decorated_pot
       'gamerule minecraft:projectiles_can_break_blocks false')
 block('chorus', 'chorus_flower', [rocket(*SIDE)], [is_block('chorus_flower')], 'setblock 0 -59 4 minecraft:end_stone')
 block('stone', 'stone', [rocket(*SIDE)], [is_block('stone')])
-CASES.append(('dripleaf-nothing', ['setblock 0 -60 4 minecraft:big_dripleaf'], [], []))
+CASES.append(('dripleaf-nothing', ['setblock 0 -60 4 minecraft:big_dripleaf'], [],
+              [is_block('big_dripleaf[tilt=none]', '0 -60 4')]))
 CASES.append(('dripleaf', ['setblock 0 -60 4 minecraft:big_dripleaf'],
               [rocket('0.5 -57.5 4.5', '0.0,-0.4,0.0')], []))
 CASES.append(('dripleaf-short', ['setblock 0 -60 4 minecraft:big_dripleaf'],
@@ -200,7 +201,9 @@ def check(vanilla, _):
               'crossbow-star pass', 'target-dispensed pass', 'target-dust-7 pass', 'target-dust-8 fail', 'target-pulse pass',
               'bell-side heard minecraft:block.bell.use', 'pot fail', 'pot-shot-adventure pass', 'sensor-rocket fail',
               'dripleaf heard minecraft:block.big_dripleaf.tilt_down']
-    wanted = [w for w in wanted if any(c[0] == w.split(' ')[0] for c in CASES)]
+    names = [c[0] for c in CASES]
+    # Every case answers with a read or a sound, so two silent games don't count as the same.
+    wanted = [w for w in wanted if w.split(' ')[0] in names] + [f'{name} ' for name in names]
     missing = [w for w in wanted if not any(l.startswith(w) for l in vanilla)]
     return f'no answer for {missing}: {vanilla[:12]}' if missing else None
 
@@ -209,6 +212,8 @@ def main():
     only = [a[7:] for a in sys.argv if a.startswith('--only=')]
     if only:
         CASES[:] = [c for c in CASES if c[0].startswith(only[0])]
+        if not CASES:
+            sys.exit(f'no case starts with {only[0]!r}')
     # Synchronous chunk writes take minutes on a hard disk, long enough for vanilla's watchdog.
     locator.PROPERTIES['sync-chunk-writes'] = 'false'
     if '--vanilla-twice' in sys.argv:

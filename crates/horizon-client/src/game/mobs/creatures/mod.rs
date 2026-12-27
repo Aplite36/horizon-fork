@@ -6696,6 +6696,11 @@ impl Game<'_> {
                 super::game_mode::mode_from_id,
             )
     }
+    /// The entity a projectile's saved `Owner` names, unless that is a player.
+    pub(in crate::game) fn non_player_owner(&self, owner_uuid: Option<[i32; 4]>) -> Option<u32> {
+        let uuid = horizon_client::lan::playerdata::ints_uuid(owner_uuid?);
+        super::native_entities::target_id(self.target_by_uuid(uuid)?)
+    }
     /// [`Self::projectile_breaks_block`] for a projectile known to be one of
     /// `#impact_projectiles`; `trident_speed` is a thrown trident's.
     pub(in crate::game) fn impact_breaks_block(
@@ -6706,7 +6711,6 @@ impl Game<'_> {
         trident_speed: Option<f64>,
         pos: [i32; 3],
     ) {
-        use horizon_client::arrows::OwnerLookup;
         use horizon_client::command::args::GameMode;
         // `Projectile.ownerCanBreakBlock`'s predicate arm: the
         // projectile's own decoded `can_break`, whichever kind carries it.
@@ -6739,14 +6743,14 @@ impl Game<'_> {
                         let mode = self.shooter_mode(owner, owner_uuid);
                         may_interact && (mode != GameMode::Adventure || predicate_allows(self))
                     }
-                    None if owner_uuid.is_some_and(|u| self.non_player_entity(u)) => {
-                        self.can_entity_grief(None)
-                    }
-                    None => {
-                        let mode = (self.lan.as_ref()).map(|h| h.hub.config.default_game_mode);
-                        mode.map(super::game_mode::mode_from_id) != Some(GameMode::Adventure)
-                            || predicate_allows(self)
-                    }
+                    None => match self.non_player_owner(owner_uuid) {
+                        Some(id) => self.can_entity_grief(Some(id)),
+                        None => {
+                            let mode = (self.lan.as_ref()).map(|h| h.hub.config.default_game_mode);
+                            mode.map(super::game_mode::mode_from_id) != Some(GameMode::Adventure)
+                                || predicate_allows(self)
+                        }
+                    },
                 }
             }
         };
@@ -12593,11 +12597,7 @@ mod dye_mix_tests {
 
 impl horizon_client::arrows::OwnerLookup for Game<'_> {
     fn non_player_entity(&self, uuid: [i32; 4]) -> bool {
-        let found = self.target_by_uuid(horizon_client::lan::playerdata::ints_uuid(uuid));
-        !matches!(
-            found,
-            None | Some(super::commands::Target::Player | super::commands::Target::Guest(_))
-        )
+        self.non_player_owner(Some(uuid)).is_some()
     }
 }
 
