@@ -1780,18 +1780,9 @@ impl Game<'_> {
                                     // The exact acting player stands in the
                                     // mob's own reference too, as
                                     // `remember_mob_player_credit` leaves it.
-                                    self.mobs[i].ai.last_hurt_by_player_ref = Some(uuid);
+                                    self.mobs[i].ai.name_player_hit(uuid);
                                 }
-                                if let Some(host) = self.lan.as_mut() {
-                                    match guest {
-                                        Some(conn) => {
-                                            host.mob_players.insert(victim, conn);
-                                        }
-                                        None => {
-                                            host.mob_players.remove(&victim);
-                                        }
-                                    }
-                                }
+                                self.bind_mob_attacker(victim, guest);
                             }
                             self.resolve_player_responsible(victim, source);
                         }
@@ -2258,7 +2249,17 @@ impl Game<'_> {
                     io::Error::other("an explicit explosion cause needs its direct entity")
                 })?;
                 let direct = (id, self.explosion_entity_name(id, kind));
-                self.with_explosion_cause(cause, direct, blast)
+                // A player's (who lit the cart or hit the crystal): its hits land as theirs,
+                // also when nothing of theirs is going on, as a fuse runs out.
+                let attack = cause
+                    .as_ref()
+                    .filter(|c| c.player)
+                    .map(|c| self.player_blast_attack(c.entity.0, c.guest));
+                let run = |g: &mut Self| g.with_explosion_cause(cause, direct, blast);
+                match attack {
+                    Some(attack) => self.with_attack(attack, run),
+                    None => run(self),
+                }
             }
         }
     }

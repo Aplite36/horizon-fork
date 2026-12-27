@@ -7,11 +7,10 @@ use crate::instances::Instance;
 use crate::rust_toolchain::{self, Toolchain};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 use horizon_platform::mod_package::dependencies;
 use horizon_platform::mod_package::mod_surface;
@@ -41,6 +40,7 @@ mod mixins_patch;
 mod package;
 mod patch;
 mod picker;
+mod pipe;
 mod prebuilt;
 pub mod prepare_first;
 pub mod sdk_cache;
@@ -1041,10 +1041,6 @@ fn build_revision(base: &str, built_on: Option<&About>) -> Result<String, String
     built_on.map_or_else(|| revision_of(base), |about| Ok(about.horizon.clone()))
 }
 
-fn mismatch_error(list: &str) -> String {
-    format!("{MISMATCH}{list}; rebuild against this game.")
-}
-
 /// The build id (the Horizon commit) `version` (an installed release or Nightly) was built from:
 /// a developer install's checkout, else what the release's signed copy of its SDK's index names
 /// ([`sdk_cache::build_of`]).
@@ -1589,7 +1585,7 @@ fn run_verbose(
                 write_verbose_line(kept);
             }
         },
-        None::<fn(std::process::ChildStdout)>,
+        None::<fn(pipe::Reader)>,
     )
     .map_err(|e| e.error)
 }
@@ -1604,7 +1600,7 @@ fn run_checked_streaming(
     what: &str,
     verbose: bool,
     line: impl FnMut(&str),
-    on_stdout: impl FnOnce(std::process::ChildStdout) + Send,
+    on_stdout: impl FnOnce(pipe::Reader) + Send,
 ) -> Result<(), Ran> {
     run_checked_inner(
         cmd,
@@ -1624,7 +1620,7 @@ fn run_checked_inner(
     what: &str,
     mut line: impl FnMut(&str),
     mut mirror: impl FnMut(&str),
-    on_stdout: Option<impl FnOnce(std::process::ChildStdout) + Send>,
+    on_stdout: Option<impl FnOnce(pipe::Reader) + Send>,
 ) -> Result<(), Ran> {
     let ran = |error: String| Ran { error };
     let mut log = fs::OpenOptions::new()
@@ -1643,33 +1639,20 @@ fn run_checked_inner(
     } else {
         cmd.stdout(log.try_clone().map_err(|e| ran(e.to_string()))?);
     }
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let started = std::time::Instant::now();
-    let mut child = cmd
-        .stderr(Stdio::piped())
-        .spawn()
+    cmd.stderr(Stdio::piped());
+    let mut child = backend::prepare_job::ManagedChild::spawn_build(cmd)
         .map_err(|e| ran(app_control(format!("Could not start {what}: {e}"))))?;
-    let finished = Arc::new(AtomicBool::new(false));
-    let watcher = {
-        let (pid, finished) = (child.id(), finished.clone());
-        std::thread::spawn(move || {
-            while !finished.load(Ordering::Relaxed) {
-                if CANCEL.load(Ordering::Relaxed) {
-                    kill_tree(pid);
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-        })
-    };
-    let stdout = on_stdout.map(|handle| (handle, child.stdout.take().expect("piped")));
+    let stdout = on_stdout.map(|handle| {
+        let pipe = child.child_mut().stdout.take().expect("piped");
+        (handle, pipe::Reader::new(pipe))
+    });
     std::thread::scope(|scope| {
         let stdout_reader = stdout.map(|(handle, pipe)| scope.spawn(move || handle(pipe)));
         let mut tail = std::collections::VecDeque::new();
         let mut errors = culprit::Errors::default();
         let mut blocked = false;
-        let stderr = BufReader::new(child.stderr.take().expect("piped"));
+        let stderr = pipe::Reader::new(child.child_mut().stderr.take().expect("piped"));
         let read_result = diagnostics::for_each_lossy_line(stderr, |text| {
             if let Some(kept) = log_text(&text) {
                 let _ = writeln!(log, "{kept}");
@@ -1693,16 +1676,20 @@ fn run_checked_inner(
         if let Some(reader) = stdout_reader {
             let _ = reader.join();
         }
-        let status = child.wait();
-        // Before the watcher's join, which can wait out its 100 ms poll.
+        let status = loop {
+            let finished = child.try_finish();
+            // Stop can arrive while try_finish checks or reaps the child.
+            if CANCEL.load(Ordering::Relaxed) {
+                child.terminate_and_reap();
+                let _ = writeln!(log, "Build cancelled.");
+                return Err(ran(CANCELLED.into()));
+            }
+            if let Some(status) = finished.map_err(|e| ran(e.to_string()))? {
+                break status;
+            }
+            std::thread::sleep(pipe::POLL);
+        };
         let took = started.elapsed();
-        finished.store(true, Ordering::Relaxed);
-        let _ = watcher.join();
-        if CANCEL.load(Ordering::Relaxed) {
-            let _ = writeln!(log, "Build cancelled.");
-            return Err(ran(CANCELLED.into()));
-        }
-        let status = status.map_err(|e| ran(e.to_string()))?;
         if status.success() {
             read_result.map_err(|e| ran(e.to_string()))?;
             // Every command of a native build says how long it took, so the log accounts for
@@ -1766,19 +1753,6 @@ pub fn arm_cancel() {
 /// Stops the build under way: its command is killed and the build ends with [`CANCELLED`].
 pub fn cancel() {
     CANCEL.store(true, Ordering::Relaxed);
-}
-
-/// Ends `pid` and everything it started (cargo's rustc and build scripts).
-fn kill_tree(pid: u32) {
-    #[cfg(unix)]
-    // SAFETY: a negative pid signals the process group `run` made for this command.
-    unsafe {
-        libc::kill(-(pid as i32), libc::SIGTERM);
-    }
-    #[cfg(windows)]
-    let _ = Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &pid.to_string()])
-        .status();
 }
 
 /// `error` led by what to do when Windows' Smart App Control refused one of the build's
@@ -2243,6 +2217,8 @@ pub enum Failed {
     /// The base version (named) is installed but not prepared. The command line says how to
     /// prepare it; the window prepares it (`prepare_first`).
     NotPrepared(String),
+    /// Native mods pinned to a different revision of a developer checkout.
+    Mismatch(String),
     Other(String),
 }
 
@@ -2262,6 +2238,7 @@ impl std::fmt::Display for Failed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Mods { error, .. } | Self::Other(error) => f.write_str(error),
+            Self::Mismatch(list) => write!(f, "{MISMATCH}{list}; rebuild against this game."),
             Self::Worlds(stake) => f.write_str(&stake.text),
             Self::NotPrepared(tag) => f.write_str(&backend::prepare_hint(tag)),
             Self::Nothing => f.write_str(tr("There are no mods to build: the folder has none, or every mod was left out.")),
@@ -2683,7 +2660,7 @@ fn guard_reused(
 /// (the game, or the headless engine) and installed as its own version,
 /// `native-<revision>-<key>` (the key hashes the revision, the mods' files, the tool's commit,
 /// the profile and the target). A build already made is used again. A mod pinned to another
-/// Horizon revision is refused: the error starts with [`MISMATCH`] and names the mismatched pins.
+/// Horizon revision is refused: [`Failed::Mismatch`] names the mismatched pins.
 /// Building never changes a mod's Horizon pin to match the installed game. Isolation leaves out
 /// only a mod blamed by mixin or compiler diagnostics and its required dependents; servers refuse
 /// failures without leaving anything out.
@@ -2926,7 +2903,7 @@ fn pipeline(
     // made for it exactly. Any other build tests each mod made for another build (SDK design §10).
     let sdk = if developer {
         if let Some(list) = mismatch(&mods, &revision) {
-            return Err(mismatch_error(&list).into());
+            return Err(Failed::Mismatch(list));
         }
         None
     } else {
@@ -3513,12 +3490,11 @@ fn isolated(
             Err(Failed::Nothing) if skip.is_empty() => return Err(Failed::Nothing),
             Err(Failed::Nothing) if last_grouped => return Err(Failed::Other(last)),
             Err(Failed::Nothing) => return Err(said(&skip, last)),
-            Err(Failed::NoConsent) => return Err(Failed::NoConsent),
-            Err(Failed::Unconsented(mods)) => return Err(Failed::Unconsented(mods)),
-            Err(Failed::Worlds(stake)) => return Err(Failed::Worlds(stake)),
-            Err(Failed::NotPrepared(tag)) => return Err(Failed::NotPrepared(tag)),
-            Err(Failed::Other(error)) if error == CANCELLED => return Err(Failed::Other(error)),
-            Err(Failed::Other(error)) => return Err(said(&skip, error)),
+            Err(failure @ Failed::Mismatch(_)) if !skip.is_empty() => {
+                return Err(said(&skip, failure.to_string()))
+            }
+            Err(Failed::Other(error)) if error != CANCELLED => return Err(said(&skip, error)),
+            Err(other) => return Err(other),
         }
     }
 }
@@ -3527,7 +3503,7 @@ fn isolated(
 /// whose game files the build reuses: a native build's own revision when it is one, [`base_for`])
 /// and points `instance` at the build, the default one included. Returns the build's version; a
 /// build already made is used again. Mods pinning different revisions cannot build together:
-/// the error starts with [`MISMATCH`] and names them; `cargo horizon-mod update --horizon
+/// [`Failed::Mismatch`] names them; `cargo horizon-mod update --horizon
 /// <commit>` in each mod's folder pins it to the installed game, then build again.
 /// `profile` is an explicit override; None applies the instance's choice only when needed.
 pub fn build(
@@ -3960,6 +3936,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::instances;
     use horizon_platform::world::nbt::{self, Limits, Tag};
+
+    fn write_registry_report(resources: &Path) {
+        fs::write(resources.join("registries.json"), "{}").unwrap();
+    }
 
     #[test]
     fn nothing_to_build_says_so() {
@@ -4721,6 +4701,7 @@ pub(crate) mod tests {
             let resources = backend::resources(tag);
             fs::create_dir_all(&resources).unwrap();
             fs::write(resources.join("horizon-resources.json"), b"{}").unwrap();
+            write_registry_report(&resources);
         };
         let (old, new) = ("v2026.11.01", "v2026.11.02");
         // (a) A fresh install: the release is the build's base, chosen as the launcher chooses.
@@ -4839,6 +4820,7 @@ pub(crate) mod tests {
         let resources = backend::resources(base);
         fs::create_dir_all(&resources).unwrap();
         fs::write(resources.join("horizon-resources.json"), "{}").unwrap();
+        write_registry_report(&resources);
         let game = backend::version_dir(base);
         fs::write(game.join(".installed"), "").unwrap();
         fs::write(
@@ -6449,6 +6431,7 @@ pub(crate) mod tests {
         let resources = backend::resources(base);
         fs::create_dir_all(&resources).unwrap();
         fs::write(resources.join("horizon-resources.json"), "{}").unwrap();
+        write_registry_report(&resources);
         let game = backend::version_dir(base);
         fs::write(game.join(".installed"), "").unwrap();
         fs::write(
@@ -8243,6 +8226,37 @@ pub(crate) mod tests {
         assert!(!e.contains("Smart App Control"), "{e}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn stop_releases_build_lease_with_term_ignoring_pipe_holder() {
+        let _guard = scratch_state();
+        clear_log().unwrap();
+        arm_cancel();
+        let lease = crate::native_cache::Cache::acquire(&backend::build_dir()).unwrap();
+        let mut cmd = Command::new("sh");
+        // Both pipes stay open after the shell dies. Bound even the old runner's failure.
+        cmd.args(["-c", "(trap '' TERM; echo ready >&2; exec sleep 6) & wait"]);
+        let started = std::time::Instant::now();
+        let result = run_checked_streaming(
+            cmd,
+            "Compiling demo",
+            false,
+            |line| {
+                if line == "ready" {
+                    cancel();
+                }
+            },
+            |mut stdout| {
+                let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+            },
+        );
+        arm_cancel();
+        drop(lease);
+        assert_eq!(result.unwrap_err().error, CANCELLED);
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        let _next = crate::native_cache::Cache::acquire(&backend::build_dir()).unwrap();
+    }
+
     /// A command that succeeds leaves its time in the build log; one that fails leaves none.
     #[cfg(unix)]
     #[test]
@@ -8288,7 +8302,7 @@ pub(crate) mod tests {
             "Compiling demo",
             |_| {},
             |_| {},
-            None::<fn(std::process::ChildStdout)>,
+            None::<fn(pipe::Reader)>,
         )
         .unwrap_err();
         let quiet_log = fs::read_to_string(log_path()).unwrap();
@@ -8302,7 +8316,7 @@ pub(crate) mod tests {
             "Compiling demo",
             |_| {},
             |kept| mirrored.push(kept.to_owned()),
-            None::<fn(std::process::ChildStdout)>,
+            None::<fn(pipe::Reader)>,
         )
         .unwrap_err();
         let verbose_log = fs::read_to_string(log_path()).unwrap();
