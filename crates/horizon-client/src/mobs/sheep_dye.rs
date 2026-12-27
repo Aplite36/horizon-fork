@@ -31,14 +31,14 @@ pub fn dye_color(stack: &ItemStack, default: Option<&str>) -> Option<u8> {
         .map(|i| i as u8)
 }
 
-/// The sixteen vanilla DyeItems dispatch this interaction. Their DYE component
-/// can be overridden or removed without changing the underlying Item class.
-fn dye_item(stack: &ItemStack) -> Option<&'static str> {
-    let name = stack
-        .item
-        .strip_prefix("minecraft:")?
-        .strip_suffix("_dye")?;
-    DYE_NAMES.iter().find(|&&d| d == name).copied()
+/// The item in a hand, as `Sheep.mobInteract` tells items apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// Shears, or a mod's item that shears like them.
+    Shears,
+    /// In `#minecraft:sheep_wool_dyes`, with its [`dye_color`].
+    WoolDye(Option<u8>),
+    Other,
 }
 
 /// What `Sheep.mobInteract` answers for the item in a hand.
@@ -53,34 +53,27 @@ pub enum Answer {
     Passed,
 }
 
-/// The answer, changing nothing. `shears`: the item shears like shears.
-pub fn answer(mob: &Mob, stack: &ItemStack, shears: bool, client: bool) -> Answer {
-    if mob.species() != Species::Sheep || !mob.alive() || stack.count == 0 {
+/// The answer, changing nothing.
+pub fn answer(mob: &Mob, held: Held, client: bool) -> Answer {
+    if mob.species() != Species::Sheep || !mob.alive() {
         return Answer::Passed;
     }
-    if shears {
-        // Only a server knows `readyForShearing`: a client's answer is always CONSUME.
-        let ready = !mob.extra.sheared && !mob.is_baby();
-        return if ready && !client {
-            Answer::Passed
-        } else {
-            Answer::Consumed
-        };
-    }
-    let Some(name) = dye_item(stack).filter(|_| !mob.extra.sheared) else {
-        return Answer::Passed;
-    };
-    match dye_color(stack, Some(name)) {
-        Some(color) if color != mob.extra.color => Answer::Dyed(color),
-        _ => Answer::Consumed,
+    match held {
+        // Only a server shears a sheep that is `readyForShearing`; a client answers CONSUME.
+        Held::Shears if !client && !mob.extra.sheared && !mob.is_baby() => Answer::Passed,
+        Held::Shears => Answer::Consumed,
+        Held::WoolDye(_) if mob.extra.sheared => Answer::Passed,
+        Held::WoolDye(Some(color)) if color != mob.extra.color => Answer::Dyed(color),
+        Held::WoolDye(_) => Answer::Consumed,
+        Held::Other => Answer::Passed,
     }
 }
 
 /// Client state is deliberately left untouched, so repeated client clicks keep
 /// playing DYE_USE until metadata arrives.
 /// Player.interactOn's creative count restoration belongs to the caller.
-pub fn interact(mob: &mut Mob, stack: &mut ItemStack, shears: bool, client: bool) -> Answer {
-    let answer = answer(mob, stack, shears, client);
+pub fn interact(mob: &mut Mob, stack: &mut ItemStack, held: Held, client: bool) -> Answer {
+    let answer = answer(mob, held, client);
     if let Answer::Dyed(color) = answer
         && !client
     {
@@ -106,23 +99,21 @@ mod tests {
     fn client_repeats_without_consuming_or_predicting_the_color() {
         let mut mob = sheep();
         let mut stack = ItemStack::new("minecraft:red_dye", 2);
+        let held = Held::WoolDye(Some(14));
         for _ in 0..2 {
-            assert_eq!(
-                interact(&mut mob, &mut stack, false, true),
-                Answer::Dyed(14)
-            );
+            assert_eq!(interact(&mut mob, &mut stack, held, true), Answer::Dyed(14));
             assert_eq!(mob.extra.color, 0);
             assert_eq!(stack.count, 2);
         }
         assert_eq!(
-            interact(&mut mob, &mut stack, false, false),
+            interact(&mut mob, &mut stack, held, false),
             Answer::Dyed(14)
         );
         assert_eq!(mob.extra.color, 14);
         assert_eq!(stack.count, 1);
         for client in [true, false] {
             assert_eq!(
-                interact(&mut mob, &mut stack, false, client),
+                interact(&mut mob, &mut stack, held, client),
                 Answer::Consumed
             );
         }
@@ -132,7 +123,6 @@ mod tests {
     /// Vanilla's oracle has no ServerLevel, so the server's half is here.
     #[test]
     fn a_server_shears_only_a_woolly_adult_and_ends_the_click_on_any_other() {
-        let shears = ItemStack::new("minecraft:shears", 1);
         for (sheared, age, server) in [
             (false, 0, Answer::Passed),
             (true, 0, Answer::Consumed),
@@ -141,31 +131,9 @@ mod tests {
             let mut mob = sheep();
             mob.extra.sheared = sheared;
             mob.extra.age = age;
-            assert_eq!(
-                answer(&mob, &shears, true, false),
-                server,
-                "{sheared} {age}"
-            );
-            assert_eq!(answer(&mob, &shears, true, true), Answer::Consumed);
+            assert_eq!(answer(&mob, Held::Shears, false), server, "{sheared} {age}");
+            assert_eq!(answer(&mob, Held::Shears, true), Answer::Consumed);
         }
-    }
-
-    #[test]
-    fn component_patch_controls_color_but_does_not_make_a_stone_a_dye_item() {
-        let mut stack = ItemStack::new("minecraft:red_dye", 1);
-        stack
-            .data_mut()
-            .set_other("minecraft:dye", Some(Tag::String("blue".into())));
-        assert_eq!(answer(&sheep(), &stack, false, true), Answer::Dyed(11));
-        stack
-            .data_mut()
-            .set_other("!minecraft:dye", Some(Tag::Compound(Default::default())));
-        assert_eq!(answer(&sheep(), &stack, false, true), Answer::Consumed);
-        let mut stone = ItemStack::new("minecraft:stone", 1);
-        stone
-            .data_mut()
-            .set_other("minecraft:dye", Some(Tag::String("red".into())));
-        assert_eq!(answer(&sheep(), &stone, false, true), Answer::Passed);
     }
 
     #[test]

@@ -100,3 +100,44 @@ fn a_click_with_an_item_on_cooldown_goes_on_to_the_off_hand() {
         }
     });
 }
+
+/// `Minecraft.startUseItem` on a sheep: a CONSUME of the main hand
+/// (`Sheep.mobInteract`) ends the click, so the off hand gets no turn (#29790).
+#[test]
+#[ignore = "daily"]
+fn a_click_that_the_sheep_takes_gives_the_off_hand_no_turn() {
+    with_client_game(|game| {
+        let (mut reader, _server) = scene(game);
+        let kind = game.res.mob_types().get("minecraft:sheep").unwrap().clone();
+        // (main hand, off hand, shorn, the click ends at the main hand)
+        for (main, off, sheared, ends) in [
+            ("red_dye", "blue_dye", false, true),
+            ("red_dye", "wheat", false, true),
+            ("shears", "wheat", true, true),
+            ("red_dye", "wheat", true, false),
+            ("stick", "wheat", false, false),
+            ("stick", "blue_dye", false, false),
+        ] {
+            let mut sheep = Mob::new(42, kind.clone(), Vec3::new(0.5, 64.5, 2.5), 0.0);
+            sheep.extra.color = 14;
+            sheep.extra.sheared = sheared;
+            game.mobs.clear();
+            game.mobs.push(sheep);
+            game.tick_mob = None;
+            game.forced_hit = None;
+            game.tick_hit.set(None);
+            game.inventory[game.selected] = Some(ItemStack::new(&format!("minecraft:{main}"), 1));
+            game.offhand = Some(ItemStack::new(&format!("minecraft:{off}"), 1));
+            let swings = game.swings_started;
+            game.remote_use(mod_api::InteractionAttempt::Press);
+            let packets = sent(&mut reader);
+            let count = |f: fn(&S) -> bool| packets.iter().filter(|p| f(p)).count();
+            let interacts = count(|p| matches!(p, S::Interact(_)));
+            assert_eq!(interacts, if ends { 1 } else { 2 }, "{main} + {off}");
+            if ends {
+                assert_eq!(count(|p| matches!(p, S::UseItem(_))), 0, "{main} + {off}");
+                assert_eq!(game.swings_started, swings, "{main} + {off}");
+            }
+        }
+    });
+}

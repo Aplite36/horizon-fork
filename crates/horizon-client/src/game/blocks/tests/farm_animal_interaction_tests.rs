@@ -209,32 +209,3 @@ fn a_fed_mob_gives_the_items_container_back() {
         assert_eq!(feed(kind, stack), left, "{kind}");
     }
 }
-
-/// `Sheep.mobInteract` answers CONSUME for shears on a shorn sheep or a lamb,
-/// and for the dye of its own colour: taken, with no effect and no swing.
-#[test]
-#[ignore = "daily"]
-fn a_sheep_takes_a_click_that_changes_nothing() {
-    let mut resources = None;
-    let mut game = game(&mut resources);
-    for (item, sheared, age, taken) in [
-        ("minecraft:shears", true, 0, true),
-        ("minecraft:shears", false, -24_000, true),
-        ("minecraft:red_dye", false, 0, true),
-        ("minecraft:red_dye", true, 0, false),
-        ("minecraft:stick", true, 0, false),
-    ] {
-        spawn(&mut game, "minecraft:sheep", 7, [2.5, 64.0, 2.5]);
-        game.mobs[0].extra.color = 14;
-        game.mobs[0].extra.sheared = sheared;
-        game.mobs[0].extra.age = age;
-        game.inventory[0] = Some(ItemStack::new(item, 1));
-        let swings = game.swings_started;
-        assert_eq!(game.interact_mob(target(7)).unwrap(), taken, "{item}");
-        assert_eq!(game.swings_started, swings, "{item}: no swing");
-        let sheep = &game.mobs[0].extra;
-        assert_eq!((sheep.color, sheep.sheared), (14, sheared), "{item}");
-        let held = game.inventory[0].as_ref().unwrap();
-        assert_eq!((held.count, held.damage), (1, 0), "{item}");
-    }
-}

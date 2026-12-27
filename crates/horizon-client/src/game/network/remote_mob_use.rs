@@ -81,6 +81,19 @@ impl Game<'_> {
         if self.age_lock_takes(m, item) {
             return true;
         }
+        // Sheep.mobInteract: shears and dye, before Animal.mobInteract. The
+        // player hears DYE_USE from this client: the server leaves them out.
+        if m.species() == Species::Sheep
+            && let Some(stack) = stack
+        {
+            let answer = sheep_dye::answer(m, self.sheep_held(stack), true);
+            if answer != Answer::Passed {
+                if act && matches!(answer, Answer::Dyed(_)) {
+                    self.play_mob_bound_sound(i, "minecraft:item.dye.use", 7, 1.0, 1.0, false);
+                }
+                return true;
+            }
+        }
         // Animal.mobInteract: its food is CONSUME on a client. A nautilus
         // overrides mobInteract, and an untamed one only takes its taming
         // items, so it answers in its own arm below. A tame parrot never eats
@@ -169,10 +182,6 @@ impl Game<'_> {
                         || shears
                         || m.extra.variant == 1 && self.res.items().stew_effects(item).is_some())
             }
-            Species::Sheep if !act => {
-                stack.is_some_and(|s| sheep_dye::answer(m, s, shears, true) != Answer::Passed)
-            }
-            Species::Sheep => self.interact_sheep(i, hand, shears, true) != Answer::Passed,
             // SnowGolem.mobInteract: shears take the pumpkin off.
             Species::SnowGolem => shears && !m.extra.sheared,
             // AbstractNautilus.mobInteract: an untamed adult only answers its
@@ -296,8 +305,7 @@ impl Game<'_> {
             .map_or(f64::INFINITY, |p| p.position.distance_squared(m.position));
         let sheep_consumes = m.species() == Species::Sheep
             && stack.is_some_and(|s| {
-                let shears = self.stack_shears(s, super::item_abilities::ability::SHEARS_HARVEST);
-                sheep_dye::answer(m, s, shears, true) == Answer::Consumed
+                sheep_dye::answer(m, self.sheep_held(s), true) == Answer::Consumed
             });
         mob_swings(m, item, dist_sq, sheep_consumes)
     }
@@ -448,6 +456,10 @@ fn tamable_takes(m: &Mob, owner: bool, tag: bool, dye_color: Option<u8>) -> bool
 /// [`Game::remote_mob_swings`] for mob `m` and the held `item`, the player's
 /// feet `dist_sq` (squared) from the mob's.
 fn mob_swings(m: &Mob, item: &str, dist_sq: f64, sheep_consumes: bool) -> bool {
+    // Sheep.mobInteract: shears, sheared or not, and its own colour's dye.
+    if sheep_consumes {
+        return false;
+    }
     let food = m.kind.food.iter().any(|f| f.as_str() == item);
     let hurt = m.health < m.attrs.max_health;
     match m.species() {
@@ -503,14 +515,8 @@ fn mob_swings(m: &Mob, item: &str, dist_sq: f64, sheep_consumes: bool) -> bool {
     // A tame wolf, cat or parrot sits or stands up for its owner, and a
     // parrot's poisonous food is fed: SUCCESS, so it swings (a pet that isn't
     // the player's passes in `tamable_takes` and never gets here).
-    let consumes = match m.species() {
-        // ZombieVillager.mobInteract: a golden apple cures it on the server.
-        Species::ZombieVillager => item == "minecraft:golden_apple",
-        // Sheep.mobInteract: shears, sheared or not, and its own colour's dye.
-        Species::Sheep => sheep_consumes,
-        _ => false,
-    };
-    !consumes
+    // ZombieVillager.mobInteract: a golden apple cures it on the server (CONSUME).
+    m.species() != Species::ZombieVillager || item != "minecraft:golden_apple"
 }
 #[cfg(test)]
 mod tests {

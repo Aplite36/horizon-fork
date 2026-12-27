@@ -1,30 +1,197 @@
 use super::Game;
 use horizon_client::{
-    first_person::Hand,
-    mobs::sheep_dye::{self, Answer},
+    items::ItemStack,
+    mobs::sheep_dye::{self, Answer, Held},
 };
 
 impl Game<'_> {
-    /// `Sheep.mobInteract`'s answer to `hand`, and its dyeing: PLAYERS, fixed
-    /// pitch, excluding the actor on the server because that client's item
-    /// interaction plays it. A server's shearing is the caller's.
-    pub(super) fn interact_sheep(
-        &mut self,
-        index: usize,
-        hand: Hand,
-        shears: bool,
-        client: bool,
-    ) -> Answer {
-        let Some(mut stack) = self.with_hand(hand, |g| g.held().cloned()) else {
+    /// What `stack` is to a sheep, by this level's tags and the item abilities.
+    pub(super) fn sheep_held(&self, stack: &ItemStack) -> Held {
+        if self.stack_shears(stack, super::item_abilities::ability::SHEARS_HARVEST) {
+            return Held::Shears;
+        }
+        let items = world_items!(self);
+        let default = items.get(&stack.item).and_then(|i| i.dye.as_deref());
+        // An older server sends no such tag, and dyes with the dye items themselves.
+        let wool_dye = match items.item_tags.get("minecraft:sheep_wool_dyes") {
+            Some(tag) => tag.contains(&*stack.item),
+            None => default.is_some(),
+        };
+        if !wool_dye {
+            return Held::Other;
+        }
+        Held::WoolDye(sheep_dye::dye_color(stack, default))
+    }
+
+    /// A server's `Sheep.mobInteract` for the acting hand, but for the shearing
+    /// itself. DYE_USE: PLAYERS, fixed pitch, excluding the actor, whose
+    /// client plays it.
+    pub(super) fn interact_sheep_dye(&mut self, index: usize) -> Answer {
+        let Some(mut stack) = self.held().cloned() else {
             return Answer::Passed;
         };
-        let answer = sheep_dye::interact(&mut self.mobs[index], &mut stack, shears, client);
+        let held = self.sheep_held(&stack);
+        let answer = sheep_dye::interact(&mut self.mobs[index], &mut stack, held, false);
         if let Answer::Dyed(_) = answer {
-            self.play_mob_bound_sound(index, "minecraft:item.dye.use", 7, 1.0, 1.0, !client);
-            if !client && !self.creative {
-                self.with_hand(hand, |g| *g.held_mut() = (stack.count > 0).then_some(stack));
+            self.play_mob_bound_sound(index, "minecraft:item.dye.use", 7, 1.0, 1.0, true);
+            if !self.creative {
+                *self.held_mut() = (stack.count > 0).then_some(stack);
             }
         }
         answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::game::native_entity_refs::tests::{with_client_game, with_game};
+    use crate::game::{Game, InteractTarget, sculk::TEST_POSTED_EVENTS};
+    use horizon_client::{
+        first_person::Hand,
+        items::ItemStack,
+        mobs::{Mob, Who},
+        motion::PlayerMotion,
+    };
+    use horizon_core::geometry::Vec3;
+
+    fn sheep(game: &Game<'_>) -> Mob {
+        let kind = game.res.mob_types().get("minecraft:sheep").unwrap().clone();
+        Mob::new(7, kind, Vec3::new(2.5, 64.0, 2.5), 0.0)
+    }
+
+    /// `Sheep.mobInteract` on a client: shears and the dye of its own colour are
+    /// CONSUME, so the click ends (the other hand gets no turn) without a swing or
+    /// a sound. A shorn sheep passes any dye on.
+    #[test]
+    #[ignore = "daily"]
+    fn a_sheeps_own_colour_and_shears_end_the_click_without_a_swing() {
+        with_client_game(|g| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            g.connect_local(client, "sheep-click-test").unwrap();
+            // (item, shorn, age, the click ends, the hand swings)
+            for (item, sheared, age, ends, swings) in [
+                ("red_dye", false, 0, true, false),
+                ("red_dye", false, -24_000, true, false),
+                ("blue_dye", false, 0, true, true),
+                ("red_dye", true, 0, false, false),
+                ("blue_dye", true, 0, false, false),
+                ("shears", false, 0, true, false),
+                ("shears", true, 0, true, false),
+                ("shears", false, -24_000, true, false),
+                ("stick", false, 0, false, false),
+            ] {
+                let mut sheep = sheep(g);
+                sheep.extra.color = 14;
+                sheep.extra.sheared = sheared;
+                sheep.extra.age = age;
+                g.mobs.clear();
+                g.mobs.push(sheep);
+                g.inventory[g.selected] = Some(ItemStack::new(&format!("minecraft:{item}"), 1));
+                let case = format!("{item} sheared={sheared} age={age}");
+                g.audio.capture = Some(Vec::new());
+                assert_eq!(g.remote_mob_would_take(0, Hand::Main), ends, "{case}");
+                assert!(g.audio.capture.as_ref().unwrap().is_empty(), "{case}");
+                assert_eq!(g.remote_mob_takes(0, Hand::Main), ends, "{case}");
+                assert_eq!(g.audio.capture.take().unwrap().len(), usize::from(swings));
+                if ends {
+                    assert_eq!(g.remote_mob_swings(0, Hand::Main), swings, "{case}");
+                }
+            }
+            // The server's `#sheep_wool_dyes` decides what is a dye; an older server sends none.
+            let (red, stick) = ("minecraft:red_dye", "minecraft:stick");
+            for (tag, red_ends, stick_ends) in [
+                (Some(vec![red]), true, false),
+                (Some(vec![stick]), false, true),
+                (Some(Vec::new()), false, false),
+                (None, true, false),
+            ] {
+                let mut items = g.res.items().clone();
+                let key = "minecraft:sheep_wool_dyes";
+                items.item_tags.remove(key);
+                if let Some(members) = &tag {
+                    let members = members.iter().map(|&m| m.into()).collect();
+                    items.item_tags.insert(key.into(), members);
+                }
+                g.server_items = Some(std::sync::Arc::new(items));
+                g.mobs[0].extra.color = 14;
+                g.mobs[0].extra.sheared = false;
+                for (item, ends) in [(red, red_ends), (stick, stick_ends)] {
+                    g.inventory[g.selected] = Some(ItemStack::new(item, 1));
+                    let takes = g.remote_mob_would_take(0, Hand::Main);
+                    assert_eq!(takes, ends, "{item} with {tag:?}");
+                }
+            }
+        });
+    }
+
+    /// `Sheep.mobInteract` answers CONSUME for shears on a shorn sheep or a lamb,
+    /// and for the dye of its own colour: nothing changes and no hand swings, but
+    /// `Mob.interact` posts ENTITY_INTERACT, and PlayerInteractTrigger fires.
+    #[test]
+    #[ignore = "daily"]
+    fn a_sheep_takes_a_click_that_changes_nothing() {
+        with_game(|game| {
+            game.build_registries();
+            game.set_allow_commands(true);
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+            game.selected = 0;
+            game.creative = false;
+            let target = || {
+                Some(InteractTarget {
+                    id: 7,
+                    location: [0.0; 3],
+                })
+            };
+            game.level.player_uuid = Some([297, 9, 0, 1]);
+            game.world_root = std::env::temp_dir()
+                .join(format!("horizon-sheep-click-world-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&game.world_root);
+            let pack = game.world_root.join("datapacks/sheep");
+            let dir = pack.join("data/sheep/advancement");
+            std::fs::create_dir_all(&dir).unwrap();
+            let f = horizon_core::version::DATA_PACK_FORMAT;
+            let meta = serde_json::json!({"pack": {"description": "sheep", "pack_format": f.0,
+        "min_format": [f.0, f.1], "max_format": [f.0, f.1]}});
+            std::fs::write(pack.join("pack.mcmeta"), meta.to_string()).unwrap();
+            let click = serde_json::json!({"criteria": {
+        "used": {"trigger": "minecraft:player_interacted_with_entity"}}});
+            std::fs::write(dir.join("click.json"), click.to_string()).unwrap();
+            assert!(game.run_command("reload"));
+            for (item, sheared, age, taken) in [
+                ("minecraft:shears", true, 0, true),
+                ("minecraft:shears", false, -24_000, true),
+                ("minecraft:red_dye", false, 0, true),
+                ("minecraft:red_dye", true, 0, false),
+                ("minecraft:stick", true, 0, false),
+            ] {
+                game.mobs.clear();
+                game.mobs.push(sheep(game));
+                game.mobs[0].extra.color = 14;
+                game.mobs[0].extra.sheared = sheared;
+                game.mobs[0].extra.age = age;
+                game.inventory[0] = Some(ItemStack::new(item, 1));
+                game.run_command("advancement revoke @s only sheep:click");
+                assert!(!game.adv.progress.has("sheep:click", "used"));
+                TEST_POSTED_EVENTS.with(|events| *events.borrow_mut() = Some(Vec::new()));
+                let swings = game.swings_started;
+                assert_eq!(game.interact_mob(target()).unwrap(), taken, "{item}");
+                assert_eq!(game.swings_started, swings, "{item}: no swing");
+                let posted = TEST_POSTED_EVENTS.with(|events| events.borrow_mut().take().unwrap());
+                let interact = (
+                    "minecraft:entity_interact",
+                    [2.5, 64.0, 2.5],
+                    Some(Who::Player),
+                );
+                let expected = if taken { vec![interact] } else { Vec::new() };
+                assert_eq!(posted, expected, "{item} {sheared} {age}");
+                let used = game.adv.progress.has("sheep:click", "used");
+                assert_eq!(used, taken, "{item} {sheared} {age}");
+                let sheep = &game.mobs[0].extra;
+                assert_eq!((sheep.color, sheep.sheared), (14, sheared), "{item}");
+                let held = game.inventory[0].as_ref().unwrap();
+                assert_eq!((held.count, held.damage), (1, 0), "{item}");
+            }
+            let _ = std::fs::remove_dir_all(&game.world_root);
+        });
     }
 }

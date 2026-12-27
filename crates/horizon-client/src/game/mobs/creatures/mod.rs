@@ -8487,12 +8487,12 @@ impl Game<'_> {
             self.swing_arm();
             return Ok(true);
         }
-        let sheep = if self.mobs[index].kind.food.contains(&item) {
-            Answer::Passed
-        } else {
-            self.interact_sheep(index, self.hand, shears, false)
-        };
+        let sheep = self.interact_sheep_dye(index);
         if sheep != Answer::Passed {
+            // `Mob.interact`: any taken click, also one that changed nothing.
+            let at = self.mobs[index].position;
+            let ctx = self.who_context(Some(Who::Player), None);
+            self.post_game_event("minecraft:entity_interact", [at.x, at.y, at.z], ctx);
             // PlayerInteractTrigger: the dye as it was before it coloured the sheep.
             if let Some(stack) = &held {
                 let target = self.mob_entity(&self.mobs[index]);
@@ -8724,7 +8724,7 @@ impl Game<'_> {
                     stew_particles = Some(true);
                 }
             }
-            // `interact_sheep` answered for a shorn one and a lamb.
+            // `interact_sheep_dye` answered for a shorn one and a lamb.
             Species::Sheep if shears => {
                 self.audio.play_bound(
                     "minecraft:entity.sheep.shear",
