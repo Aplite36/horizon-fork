@@ -1405,6 +1405,7 @@ impl Game<'_> {
                         id: h.id,
                         owner: Some(horizon_client::mobs::Who::Player),
                         guest: self.lan_acting,
+                        owner_uuid: None,
                         arrow: false,
                         kind: "minecraft:fishing_bobber",
                         position: h.position,

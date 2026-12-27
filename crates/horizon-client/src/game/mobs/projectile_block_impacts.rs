@@ -1,10 +1,9 @@
-//! Block callbacks shared by thrown projectiles and fishing bobbers.
+//! Block callbacks shared by thrown projectiles, firework rockets and fishing bobbers.
 use super::{Game, creatures::ProjectileHitter};
 use horizon_client::{
     Result,
     arrows::{ArrowEvent, BlockReaction, OwnerLookup, burning_reaction},
     mobs::Who,
-    projectiles::Projectile,
 };
 use horizon_core::{geometry::Vec3, position::BlockPos};
 use horizon_world::level::classes::Class;
@@ -35,7 +34,7 @@ impl Game<'_> {
     }
 
     /// `onProjectileHit` of TNT, campfires and candles: the burning `p` lights the block at `pos`.
-    pub(super) fn burning_projectile_hit(&mut self, p: &Projectile, pos: [i32; 3]) {
+    pub(super) fn burning_projectile_hit(&mut self, p: &ProjectileHitter, pos: [i32; 3]) {
         let state = self.world.block(pos[0], pos[1], pos[2]);
         let Some(reaction) = burning_reaction(self.pack.assets.registry, state) else {
             return;
@@ -107,7 +106,7 @@ impl Game<'_> {
 mod tests {
     use super::*;
     use crate::game::{native_entity_refs::tests::with_game, trident::ThrownTrident};
-    use horizon_client::projectiles::{Hit, ProjectileKind};
+    use horizon_client::projectiles::{Hit, Projectile, ProjectileKind};
 
     const POS: [i32; 3] = [8, 64, 8];
 

@@ -297,6 +297,7 @@ fn a_mod_keeps_a_leaf_flat_under_one_entity_and_one_projectile() {
                 id,
                 owner: None,
                 guest: None,
+                owner_uuid: None,
                 arrow: true,
                 kind: "minecraft:arrow",
                 position: at,

@@ -492,7 +492,9 @@ impl Game<'_> {
             // hitTargetOrDeflectSelf on an entity: a breeze turns it back
             // (ProjectileDeflection.REVERSE), anything else sets it off.
             // onHitBlock: only a rocket with explosions (hasExplosion) goes
-            // off on a block; a plain one flies on to its lifetime.
+            // off on a block; a plain one flies on to its lifetime. Either
+            // way the block reacts (Projectile.onHitBlock), after the blast.
+            let mut burst = false;
             let deflector = match hit {
                 ProjectileHit::Entity {
                     who: Who::Mob(id), ..
@@ -529,9 +531,30 @@ impl Game<'_> {
                 };
                 r = rocket;
                 match hit {
-                    ProjectileHit::Entity { .. } if !canceled => r.life = r.lifetime,
-                    ProjectileHit::Block { .. } if !canceled && !r.explosions.is_empty() => {
-                        r.life = r.lifetime;
+                    ProjectileHit::Entity { at, .. } if !canceled => {
+                        burst = true;
+                        self.explode_rocket(&r);
+                        self.projectile_landed_by(r.id, r.owner, r.guest, [at.x, at.y, at.z]);
+                    }
+                    ProjectileHit::Block { pos, at, face } if !canceled => {
+                        burst = !r.explosions.is_empty();
+                        let shot = impact::RocketShot::of(&r);
+                        if burst {
+                            self.explode_rocket(&r);
+                            let nbt = |g: &mut Self| Some(g.rocket_nbt(&r));
+                            self.rocket_block_reaction(&shot, &nbt, pos, at, face);
+                        } else {
+                            let id = r.id;
+                            let Some(rocket) = self.with_rocket_listed(i, r, |g| {
+                                let nbt = |g: &mut Self| {
+                                    g.command_target_nbt(super::commands::Target::Rocket(id))
+                                };
+                                g.rocket_block_reaction(&shot, &nbt, pos, at, face);
+                            }) else {
+                                continue;
+                            };
+                            r = rocket;
+                        }
                     }
                     _ => {}
                 }
@@ -548,8 +571,10 @@ impl Game<'_> {
             }
             r.life += 1;
             self.rocket_spark(&r);
-            if r.life > r.lifetime {
-                self.explode_rocket(&r);
+            if burst || r.life > r.lifetime {
+                if !burst {
+                    self.explode_rocket(&r);
+                }
                 self.rockets.retire_extracted(r.id, r.join);
                 continue;
             }
