@@ -8665,8 +8665,8 @@ impl Game<'_> {
             .get(&item)
             .is_some_and(|i| i.max_damage > 0);
         // Wolf/Cat.mobInteract: an owner's #wolf_collar_dyes /
-        // #cat_collar_dyes item only ever dyes the collar; one of the colour
-        // the collar already has (or with no dye component) does nothing.
+        // #cat_collar_dyes item dyes the collar; one of the colour the collar
+        // already has (or with no dye component) makes the pet sit or stand.
         let wolf_collar_dye = world_items!(self)
             .item_tags
             .get("minecraft:wolf_collar_dyes")
@@ -8735,9 +8735,8 @@ impl Game<'_> {
         let mut wool = false;
         // A cat collar-dye item of the collar's own colour (or with no dye
         // component) skips the heal branch below (vanilla's `else if`) but
-        // still falls through to sitting; the wolf dye branch instead passes
-        // to `super.mobInteract` past heal (which vanilla checks first),
-        // armour and sit. A different colour dyes instead on both.
+        // still falls through to sitting; the wolf's skips armour and repair
+        // (heal comes first) and sits too. A different colour dyes on both.
         let collar_dye_blocked = cat_collar_dye
             && m.extra.tame
             && m.extra.owner == Some(acting)
@@ -8915,10 +8914,7 @@ impl Game<'_> {
             // grows a baby with the food; only when it did not does the owner
             // make the pet sit or stand.
             Species::Wolf
-                if m.extra.tame
-                    && m.extra.owner == Some(acting)
-                    && !wolf_collar_dye
-                    && !(is_food && takes_food(m)) =>
+                if m.extra.tame && m.extra.owner == Some(acting) && !(is_food && takes_food(m)) =>
             {
                 m.extra.sitting = !m.extra.sitting;
                 // The goal's stop normally clears the pose, but a goal that
