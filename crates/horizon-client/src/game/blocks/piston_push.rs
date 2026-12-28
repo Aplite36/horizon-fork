@@ -207,6 +207,7 @@ impl Game<'_> {
                 self.advance_piston_collision(push.0, &index);
             }
             self.hurt_cactus_pricked_vehicles(pricked);
+            self.process_level_events()?;
         }
         self.sync_moving_pistons();
         Ok(())
@@ -444,7 +445,12 @@ impl Game<'_> {
                 }
             });
         }
-        let _ = self.falling_block_breaks(broken);
+        if let MoveWho::Entity(EntityHandle::Falling(i)) = target
+            && !broken.is_empty()
+        {
+            let f = self.falling[i].clone();
+            self.falling_block_breaks(&f, broken);
+        }
     }
 
     /// `Entity.collide`'s `getEntityCollisions` for a body a piston or a

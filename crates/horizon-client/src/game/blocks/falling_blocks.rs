@@ -472,18 +472,19 @@ impl Game<'_> {
         moves
     }
 
-    /// `FrogspawnBlock.entityInside` at each of `cells`, which a falling block is inside. The
-    /// vanilla client's own falling block breaks them too, so a guest does not wait for the server.
-    pub(super) fn falling_block_breaks(&mut self, cells: Vec<BlockPos>) -> Result<()> {
+    /// `FrogspawnBlock.entityInside` at each of `cells`, which `f` is inside. The vanilla client's
+    /// own falling block breaks them too, so a guest does not wait for the server. The level events
+    /// stay queued for the pass that moves `f`: what they set off could change its entity lists.
+    pub(super) fn falling_block_breaks(&mut self, f: &FallingBlock, cells: Vec<BlockPos>) {
         if cells.is_empty() {
-            return Ok(());
+            return;
         }
+        let _cause = self.falling_block_cause(f);
         self.with_level(|b, level, ticks| {
             for pos in cells {
                 b.falling_block_inside(level, ticks, pos);
             }
         });
-        self.process_level_events()
     }
 
     /// One `FallingBlockEntity.tick` move of `f`.
@@ -673,7 +674,7 @@ impl Game<'_> {
             )
         };
         // Before the landing below reads the cell it broke the spawn in.
-        self.falling_block_breaks(spawn)?;
+        self.falling_block_breaks(f, spawn);
         if let Some(multiplier) = effects.stuck {
             f.stuck = multiplier;
         }

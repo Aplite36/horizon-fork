@@ -199,6 +199,7 @@ spawn('powder-lands-in-it', [falling('white_concrete_powder')],
       'setblock 0 -61 4 minecraft:oak_slab[type=top,waterlogged=true]')
 spawn('dead-bush', [falling('dead_bush')], [], 'setblock 0 -61 4 minecraft:stone')
 # One that hangs still, and one that a piston pushes into the spawn's cell from beside it.
+# Its own next tick would break it there too: the unit test of the push is the proof for the piston.
 STILL = '{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b}'
 spawn('still', [cmd(f'summon minecraft:falling_block 0.5 -59.9 4.5 {STILL}')])
 spawn('still-beside', [cmd(f'summon minecraft:falling_block 1.5 -59.9 4.5 {STILL}')])
@@ -211,9 +212,8 @@ spawn('tnt', [cmd('summon minecraft:tnt 0.5 -58 4.5 {fuse:80}')])
 spawn('boat', [cmd('summon minecraft:oak_boat 0.5 -58 4.5')])
 spawn('pig', [cmd('summon minecraft:pig 0.5 -58 4.5 {Silent:1b}')])
 
-# Vanilla's answers that the cases rest on: `pass` means that the spawn is still there.
-SPAWN_LEFT = {'spawn-nothing': 'pass', 'spawn-sand': 'fail', 'spawn-beside': 'pass', 'spawn-still-beside': 'pass',
-              'spawn-still': 'fail', 'spawn-piston': 'fail', 'spawn-lands-in-it': 'fail', 'spawn-tnt': 'pass'}
+# In vanilla the spawn is still there after these, and gone after every other spawn case.
+SPAWN_KEPT = {f'spawn-{name}' for name in ('nothing', 'beside', 'still-beside', 'item', 'tnt', 'boat', 'pig')}
 
 
 def script():
@@ -271,11 +271,12 @@ def check(vanilla, _):
               'dripleaf heard minecraft:block.big_dripleaf.tilt_down']
     names = [c[0] for c in CASES]
     # The first read of a spawn case is the frogspawn, the second a dropped item.
-    for name, expected in SPAWN_LEFT.items():
-        if name in names:
+    for name, _, _, reads in CASES:
+        if name.startswith('spawn-'):
             replies = [line for line in vanilla if line.startswith(f'{name} ')]
-            if replies[:1] != [f'{name} {expected}']:
-                return f'{name}: expected the frogspawn read to {expected}, got {replies}'
+            expected = 'pass' if name in SPAWN_KEPT else 'fail'
+            if len(replies) != len(reads) or replies[0] != f'{name} {expected}':
+                return f'{name}: expected {len(reads)} answers and the first {expected}, got {replies}'
     for name, expected in TIMED_READS.items():
         if name in names:
             replies = [line for line in vanilla if line.startswith(f'{name} ')]

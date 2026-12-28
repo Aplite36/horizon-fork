@@ -128,12 +128,39 @@ fn a_falling_block_breaks_the_frogspawn_on_its_way() {
             game.world.set(0, y, 0, state).unwrap();
         }
         sand_at(game, 71);
-        game.falling.update(0, |f| f.velocity.y = -10.0);
+        game.falling
+            .update(0, |f| (f.velocity.y, f.drop_item) = (-10.0, true));
         game.tick_one_falling(0, &[]).unwrap();
         assert!(game.falling.is_empty(), "it landed in one tick");
         assert_eq!(game.world.block(0, 68, 0), state("minecraft:air"));
         assert_eq!(game.world.block(0, 65, 0), state("minecraft:sand"));
         assert!(game.dropped.is_empty(), "nothing drops");
+    });
+}
+
+/// `FrogspawnBlock.entityInside` asks for no server level: a guest's own falling block breaks the
+/// spawn before the server says so, and the break is played in that tick.
+#[test]
+#[ignore = "daily"]
+fn a_guests_falling_block_breaks_the_frogspawn_itself() {
+    with_game(|game| {
+        game.options.execution_role = crate::game::execution_role::ExecutionRole::Client;
+        game.options.dedicated = None;
+        let (client, _server) = horizon_protocol::connection::Pipe::pair();
+        game.connect_local(client, "Guest").unwrap();
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let registry = game.pack.assets.registry;
+        let spawn = registry.default_state("minecraft:frogspawn").unwrap();
+        let air = registry.default_state("minecraft:air").unwrap();
+        game.world.set(0, 68, 0, spawn).unwrap();
+        sand_at(game, 71);
+        game.falling.update(0, |f| f.velocity.y = -3.0);
+        game.tick_remote_projectiles(|_, at| at);
+        assert_eq!(game.falling.len(), 1);
+        assert_eq!(game.world.block(0, 68, 0), air);
+        assert!(game.level_events.is_empty(), "the break is played");
     });
 }
 
