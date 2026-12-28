@@ -173,16 +173,19 @@ SPAWN = is_block('frogspawn', '0 -60 4')
 def spawn(name, action, reads=(), water='fill 0 -63 4 0 -61 4 minecraft:water', *before):
     """`action` on frogspawn at 0 -60 4, by default on water 3 deep: is it still there, and did anything drop?"""
     CASES.append((f'spawn-{name}', [water, 'setblock 0 -60 4 minecraft:frogspawn', *before], action,
-                  [SPAWN, 'execute if entity @e[type=minecraft:item]', *reads]))
+                  [SPAWN, 'execute if entity @e[type=minecraft:item,x=0.5,y=-60,z=4.5,distance=..4]', *reads]))
 
 
 def falling(name='sand', pos='0.5 -58 4.5', motion='0.0,0.0,0.0'):
-    return cmd(f'summon minecraft:falling_block {pos} {{BlockState:{{Name:"minecraft:{name}"}},Time:1,Motion:[{motion}]}}')
+    return cmd(f'summon minecraft:falling_block {pos} {{BlockState:"minecraft:{name}",Time:1,Motion:[{motion}]}}')
 
 
 spawn('nothing', [])
-for carried in ('sand', 'red_sand', 'gravel', 'anvil', 'white_concrete_powder', 'dragon_egg', 'stone'):
-    spawn(carried, [falling(carried)], [is_block('water', '0 -61 4')])
+# The block at the bottom of the water shows that the game read which block falls: a state that it does not
+# understand is sand. The powder hardens in the first water.
+for carried in ('sand', 'red_sand', 'gravel', 'anvil', 'dragon_egg', 'stone'):
+    spawn(carried, [falling(carried)], [is_block(carried, '0 -63 4')])
+spawn('powder', [falling('white_concrete_powder')], [is_block('white_concrete', '0 -61 4')])
 spawn('shallow', [falling()], (), 'fill 0 -61 4 0 -61 4 minecraft:water')
 spawn('no-griefing', [falling()], (), 'fill 0 -63 4 0 -61 4 minecraft:water', 'gamerule minecraft:mob_griefing false')
 spawn('fast', [falling(motion='0.0,-3.0,0.0')])
@@ -195,12 +198,17 @@ spawn('edge', [falling(pos='1.2 -58 4.5')])
 spawn('lands-in-it', [falling()], [is_block('sand', '0 -60 4')],
       'setblock 0 -61 4 minecraft:oak_slab[type=top,waterlogged=true]')
 spawn('powder-lands-in-it', [falling('white_concrete_powder')],
-      [is_block(s, p) for p in ('0 -60 4', '0 -61 4') for s in ('white_concrete', 'white_concrete_powder', 'air')],
+      [is_block(state, '0 -60 4') for state in ('white_concrete', 'white_concrete_powder')],
       'setblock 0 -61 4 minecraft:oak_slab[type=top,waterlogged=true]')
-spawn('dead-bush', [falling('dead_bush')], [], 'setblock 0 -61 4 minecraft:stone')
+# A dead bush cannot stay on stone: the bush drops, and the spawn does not.
+spawn('dead-bush', [falling('dead_bush')],
+      [is_block('air', '0 -60 4'),
+       'execute if entity @e[type=minecraft:item,distance=..9,nbt={Item:{id:"minecraft:dead_bush"}}]',
+       'execute if entity @e[type=minecraft:item,distance=..9,nbt={Item:{id:"minecraft:frogspawn"}}]'],
+      'setblock 0 -61 4 minecraft:stone')
 # One that hangs still, and one that a piston pushes into the spawn's cell from beside it.
 # Its own next tick would break it there too: the unit test of the push is the proof for the piston.
-STILL = '{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b}'
+STILL = '{BlockState:"minecraft:sand",Time:1,NoGravity:1b}'
 spawn('still', [cmd(f'summon minecraft:falling_block 0.5 -59.9 4.5 {STILL}')])
 spawn('still-beside', [cmd(f'summon minecraft:falling_block 1.5 -59.9 4.5 {STILL}')])
 spawn('piston', [cmd(f'summon minecraft:falling_block 1.5 -59.9 4.5 {STILL}'),
