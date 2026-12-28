@@ -77,6 +77,8 @@ SWIFT = fn('set_potion', id='minecraft:swiftness')
 ATTACK = {'id': 'example:x', 'attribute': 'minecraft:attack_damage', 'amount': 3,
           'operation': 'add_value', 'slot': ['mainhand', 'offhand']}
 REACH = {'type': 'attack_damage', 'id': 'example:x', 'amount': 0.1, 'operation': 'add_value'}
+BEE = {'entity_data': {'id': 'bee'}, 'ticks_in_hive': 1, 'min_ticks_in_hive': 2}
+SIGN = {'messages': ['a', '', '', '']}
 INNER = patch(container=[{'slot': 0, 'item': {'id': 'diamond_pickaxe', 'components': {'damage': 5}}}])
 BRANCH = dict(on_pass=count(2), on_fail=count(7))
 
@@ -411,6 +413,42 @@ CASES = [
         [REACH | {'display': {'type': 'override', 'value': value}}] for value in ('x', 'minecraft:x')]),
     exact('attribute bare ids', attribute_modifiers=[
         [REACH | {'id': 'x'}], [REACH | {'id': 'minecraft:x', 'type': 'minecraft:attack_damage'}]]),
+    exact('big model floats', custom_model_data=[{'floats': [16777216]}, {'floats': [16777217]}]),
+    exact('bee data', bees=[[BEE | {'entity_data': {'id': 'bee', 'k': 1}}], [BEE | {'entity_data': {'id': 'bee', 'k': 1000}}]]),
+    exact('bee ids', bees=[[BEE], [BEE | {'entity_data': {'id': 'minecraft:bee'}}]]),
+    exact('decoration turn', map_decorations=[
+        {'a': {'type': 'red_x', 'x': 0, 'z': 0, 'rotation': turn}} for turn in (0.1, 0.10000000149)]),
+    exact('decoration place', map_decorations=[
+        {'a': {'type': 'red_x', 'x': place, 'z': 0, 'rotation': 0}} for place in (0.1, 0.10000000149)]),
+    exact('pot side as an id', pot_decorations=[{'back': 'brick'}, {'back': 'minecraft:brick'}]),
+    exact('pot side as a record', pot_decorations=[{'back': 'brick'}, {'back': {'id': 'brick'}}]),
+    exact('bundled id', bundle_contents=[['stick'], [{'id': 'stick'}]]),
+    exact('cube content', sulfur_cube_content=['stone', 'minecraft:stone']),
+    exact('profile name', profile=['a', {'name': 'a'}]),
+    exact('sign defaults', sign_text_front=[SIGN, SIGN | {
+        'filtered_messages': SIGN['messages'], 'color': 'black', 'has_glowing_text': False}]),
+    exact('filtered sign', sign_text_front=[SIGN, SIGN | {'filtered_messages': ['b', '', '', '']}]),
+    exact('blocks attacks', blocks_attacks=[{}, {
+        'block_delay_seconds': 0, 'disable_cooldown_scale': 1,
+        'damage_reductions': [{'base': 0, 'factor': 1}], 'item_damage': {'threshold': 1, 'base': 0, 'factor': 1}}]),
+    exact('kinetic weapon', kinetic_weapon=[{'damage_conditions': {'max_duration_ticks': 5}}, {
+        'contact_cooldown_ticks': 10, 'delay_ticks': 0, 'forward_movement': 0, 'damage_multiplier': 1,
+        'damage_conditions': {'max_duration_ticks': 5, 'min_speed': 0, 'min_relative_speed': 0}}]),
+    exact('equippable', equippable=[{'slot': 'head'}, {
+        'slot': 'head', 'dispensable': True, 'swappable': True, 'damage_on_hurt': True,
+        'equip_on_interact': False, 'can_be_sheared': False}]),
+    exact('tool', tool=[{'rules': []}, {
+        'rules': [], 'default_mining_speed': 1, 'damage_per_block': 1, 'can_destroy_blocks_in_creative': True}]),
+    exact('piercing weapon', piercing_weapon=[{}, {'deals_knockback': True, 'dismounts': False}]),
+    exact('death protection', death_protection=[{}, {'death_effects': []}]),
+    exact('food', food=[{'nutrition': 1, 'saturation': 0.1}, {
+        'nutrition': 1, 'saturation': 0.10000000149, 'can_always_eat': False}]),
+    exact('compass', lodestone_tracker=[{}, {'tracked': True}]),
+    exact('swing', attack_animation=[{}, {'type': 'whack', 'duration': 6}]),
+    exact('blank book', writable_book_content=[{}, {'pages': []}]),
+    exact('written book', written_book_content=[{'title': 'a', 'author': 'b'}, {
+        'title': 'a', 'author': 'b', 'generation': 0, 'pages': [], 'resolved': False}]),
+    exact('loot seed', container_loot=[{'loot_table': 'a'}, {'loot_table': 'a', 'seed': 0}]),
     exact('attack range', attack_range=[{}, {'min_reach': 0.0, 'max_reach': 3.0, 'hitbox_margin': 0.3}]),
     exact('weapon', weapon=[{}, {'item_damage_per_attack': 1, 'disable_blocking_for_seconds': 0.0}]),
     # `ItemStack.getComponents` of an empty stack is empty, so the old contents are gone.

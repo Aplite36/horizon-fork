@@ -310,6 +310,7 @@ pub fn same_component(id: &str, have: &Tag, want: &Tag) -> bool {
             | "minecraft:use_remainder",
             _,
         ) => stacks_equal(&saved, &wanted),
+        ("minecraft:bees", _) => bees_equal(&saved, &wanted),
         // Codecs with plain strings: `decoded` names the ids beside them.
         (
             "minecraft:custom_name"
@@ -321,7 +322,6 @@ pub fn same_component(id: &str, have: &Tag, want: &Tag) -> bool {
             | "minecraft:block_state"
             | "minecraft:profile"
             | "minecraft:potion_contents"
-            | "minecraft:bees"
             | "minecraft:attribute_modifiers"
             | "minecraft:sign_text_front"
             | "minecraft:sign_text_back",
@@ -350,6 +350,21 @@ fn stacks_equal(a: &Tag, b: &Tag) -> bool {
         _ => a == b,
     }
 }
+/// Two lists of a hive's occupants: the ticks by value, the entity's raw NBT type for type.
+fn bees_equal(a: &Tag, b: &Tag) -> bool {
+    let (Tag::List(a), Tag::List(b)) = (a, b) else {
+        return a == b;
+    };
+    let ticks = |bee: &Tag, key| bee.get(key).and_then(int_of);
+    let alike = |(a, b): (&Tag, &Tag)| {
+        a.get("entity_data") == b.get("entity_data")
+            && ["ticks_in_hive", "min_ticks_in_hive"]
+                .iter()
+                .all(|key| ticks(a, key) == ticks(b, key))
+    };
+    a.len() == b.len() && a.iter().zip(b).all(alike)
+}
+
 fn patches_equal(a: &Tag, b: &Tag) -> bool {
     let (Tag::Compound(x), Tag::Compound(y)) = (a, b) else {
         return a == b;
@@ -449,8 +464,12 @@ fn fireworks(tag: &Tag) -> Tag {
     filled(tag, fields)
 }
 
-/// A saved `ItemStackTemplate`: a count of 1 and an empty patch are the defaults.
+/// A saved `ItemStackTemplate`: an id alone, or a record whose defaults are a count of 1 and
+/// an empty patch.
 fn template(tag: &Tag) -> Tag {
+    if let Tag::String(_) = tag {
+        return Tag::compound([("id", named(tag))]);
+    }
     let mut tag = with(tag, &[("id", named), ("components", patch)]);
     if let Tag::Compound(fields) = &mut tag {
         if fields.get(&"count".into()).and_then(int_of) == Some(1) {
@@ -481,7 +500,7 @@ fn patch(tag: &Tag) -> Tag {
 }
 
 /// The optional fields of a component's codec, and what each one is when it isn't there.
-/// A field whose absence differs from every value isn't here.
+/// A field without such a value isn't here, nor are the fields inside an inline registry entry.
 fn defaults(id: &str) -> Vec<(&'static str, Tag)> {
     let flag = |on: bool| Tag::Byte(i8::from(on));
     let float = |value: f32| Tag::Float(value.to_bits());
@@ -587,7 +606,8 @@ fn defaults(id: &str) -> Vec<(&'static str, Tag)> {
 }
 
 /// Components whose decimals `Codec.FLOAT` reads: two numbers with the same `f32` are one.
-/// `attribute_modifiers` and `map_decorations` hold doubles, and raw NBT keeps its types.
+/// `attribute_modifiers` and the place in `map_decorations` are doubles, and raw NBT keeps
+/// its types.
 const FLOATS: [&str; 20] = [
     "minecraft:attack_range",
     "minecraft:blocks_attacks",
@@ -622,6 +642,14 @@ fn floats(tag: &Tag) -> Tag {
             Tag::Compound(fields.iter().map(field).collect())
         }
         _ => tag.clone(),
+    }
+}
+
+/// A saved number as `Codec.FLOAT` reads it: a big whole one is rounded too.
+fn float(tag: &Tag) -> Tag {
+    match double_of(tag) {
+        Some(value) => Tag::Float((value as f32).to_bits()),
+        None => tag.clone(),
     }
 }
 
@@ -746,15 +774,30 @@ fn decoded_fields(id: &str, tag: &Tag) -> Tag {
             ],
         ),
         ("minecraft:custom_model_data", _) => {
+            let numbers = |tag: &Tag| each(tag, float);
             let colors = |tag: &Tag| each(tag, color);
-            with(tag, &[("colors", colors)])
+            with(tag, &[("floats", numbers), ("colors", colors)])
         }
         ("minecraft:dyed_color", _) => color(tag),
+        ("minecraft:map_decorations", Tag::Compound(entries)) => {
+            let rotated = |tag: &Tag| with(tag, &[("rotation", floats)]);
+            let entry =
+                |(key, tag): (&horizon_core::nbt::JavaString, &Tag)| (key.clone(), rotated(tag));
+            Tag::Compound(entries.iter().map(entry).collect())
+        }
         ("minecraft:attribute_modifiers", _) => each(tag, attribute),
         ("minecraft:entity_data" | "minecraft:block_entity_data", _) => with_ids(tag),
         ("minecraft:bees", Tag::List(bees)) => {
             let bee = |bee: &Tag| with(bee, &[("entity_data", with_ids)]);
             Tag::List(bees.iter().map(bee).collect())
+        }
+        ("minecraft:profile", Tag::String(_)) => Tag::compound([("name", tag.clone())]),
+        ("minecraft:sign_text_front" | "minecraft:sign_text_back", Tag::Compound(side)) => {
+            let mut side = side.clone();
+            if let Some(messages) = side.get(&"messages".into()).cloned() {
+                side.entry("filtered_messages".into()).or_insert(messages);
+            }
+            Tag::Compound(side)
         }
         ("minecraft:profile", _) => with(
             tag,
@@ -817,8 +860,11 @@ fn same_value(a: &Tag, b: &Tag, ids: bool) -> bool {
         }
         (Tag::Compound(x), Tag::Compound(y)) => {
             x.len() == y.len()
-                && x.iter()
-                    .all(|(key, a)| y.get(key).is_some_and(|b| same_value(a, b, ids)))
+                && x.iter().all(|(key, a)| {
+                    // An inline instrument, trim or song has a text beside its ids.
+                    let ids = ids && &*key.to_string_lossy() != "description";
+                    y.get(key).is_some_and(|b| same_value(a, b, ids))
+                })
         }
         (Tag::Compound(_), Tag::String(_)) => plain(a).as_ref() == Some(b),
         (Tag::String(_), Tag::Compound(_)) => plain(b).as_ref() == Some(a),

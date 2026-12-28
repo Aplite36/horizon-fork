@@ -80,9 +80,14 @@ def cases(cmd, setup):
     # An exact filter compares decoded components.
     for component, value, wanted in [
             ('custom_model_data', '{floats:[0.1f]}', '{floats:[0.1]}'),
+            ('custom_model_data', '{floats:[0.1f]}', '{floats:[0.1001]}'),
             ('custom_model_data', '{strings:["a"]}', '{strings:["a"],flags:[]}'),
+            ('custom_model_data', '{strings:["a"]}', '{strings:["a"],flags:[false]}'),
             ('tooltip_display', '{}', '{hide_tooltip:false}'),
-            ('potion_contents', '{potion:"healing"}', '{potion:"healing",custom_effects:[]}')]:
+            ('potion_contents', '{potion:"healing"}', '{potion:"healing",custom_effects:[]}'),
+            ('potion_contents', '{potion:"healing",custom_color:255}', '"healing"'),
+            ('bees', '[{entity_data:{id:"bee",k:1b},ticks_in_hive:1,min_ticks_in_hive:2}]',
+             '[{entity_data:{id:"bee",k:1},ticks_in_hive:1,min_ticks_in_hive:2}]')]:
         ops += [cmd(f'/item replace {target} with minecraft:diamond[{component}={value}]'),
                 cmd(f'/item modify {target} {{type:"minecraft:filtered",item_filter:{{components:{{'
                     f'"minecraft:{component}":{wanted}}}}},on_pass:{{type:"minecraft:set_count",count:2}},'

@@ -970,7 +970,13 @@ fn decoded_component(id: &str, want: &horizon_core::nbt::Tag) -> horizon_core::n
 /// Whether a wanted component equals the stack's. A prototype keeps the numbers
 /// and defaults its data file wrote, so both sides are read before comparing.
 fn same_component(id: &str, want: &horizon_core::nbt::Tag, have: &horizon_core::nbt::Tag) -> bool {
-    if horizon_world::loot::same_component(id, have, want) {
+    // A mod's codec isn't known, and these three hold predicates with texts of their own.
+    let shared = id.starts_with("minecraft:")
+        && !matches!(
+            id,
+            "minecraft:can_break" | "minecraft:can_place_on" | "minecraft:lock"
+        );
+    if shared && horizon_world::loot::same_component(id, have, want) {
         return true;
     }
     let want = decoded_component(id, want);
@@ -1304,7 +1310,9 @@ pub fn item(v: &Value, it: &ItemView, w: &dyn World) -> bool {
     // the stack's, both read the way a `set_components` patch is.
     for (key, want) in comps.as_object().into_iter().flatten() {
         let id = full(key);
-        if (id == "minecraft:potion_contents" && want.is_string())
+        // A view without its components knows only the potion, tested above.
+        let potion_only = it.component(&id).is_none() && it.potion.is_some();
+        if (id == "minecraft:potion_contents" && want.is_string() && potion_only)
             || (id == "minecraft:damage" && want.is_u64())
         {
             continue;

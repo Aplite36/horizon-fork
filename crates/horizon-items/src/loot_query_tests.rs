@@ -609,7 +609,11 @@ fn a_potion_set_on_an_emptied_stack_drops_the_old_contents() {
     ] {
         let colored = roll(json!([color, potion]));
         let emptied = roll(json!([color, count(0), potion, count(1)]));
-        assert_eq!(colored.data().unwrap().potion_extra.len(), 1);
+        assert_eq!(colored.potion(), Some("minecraft:swiftness"));
+        let color = &colored.data().unwrap().potion_extra;
+        assert_eq!(color.len(), 1);
+        assert_eq!(color[0].0, "custom_color");
+        assert_eq!(horizon_world::item_predicate::int_of(&color[0].1), Some(255));
         assert_eq!(emptied.potion(), Some("minecraft:swiftness"));
         assert_eq!(emptied.data().unwrap().potion_extra, []);
     }

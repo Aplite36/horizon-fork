@@ -390,6 +390,21 @@ fn a_filter_tests_every_part_of_its_item_predicate() {
             ],
             true,
         ),
+        exact(
+            "pot_decorations",
+            [json!({"back": "brick"}), json!({"back": "minecraft:brick"})],
+            true,
+        ),
+        exact(
+            "bundle_contents",
+            [json!(["stick"]), json!([{"id": "stick"}])],
+            true,
+        ),
+        exact(
+            "custom_model_data",
+            [json!({"floats": [16777216]}), json!({"floats": [16777217]})],
+            true,
+        ),
         // A field at its codec's default is the same as no field.
         exact(
             "tooltip_display",
