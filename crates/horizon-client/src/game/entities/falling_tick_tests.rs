@@ -157,10 +157,12 @@ fn a_guests_falling_block_breaks_the_frogspawn_itself() {
         game.world.set(0, 68, 0, spawn).unwrap();
         sand_at(game, 71);
         game.falling.update(0, |f| f.velocity.y = -3.0);
+        game.audio.heard.clear();
         game.tick_remote_projectiles(|_, at| at);
         assert_eq!(game.falling.len(), 1);
         assert_eq!(game.world.block(0, 68, 0), air);
-        assert!(game.level_events.is_empty(), "the break is played");
+        let heard = game.audio.heard.get("minecraft:block.frogspawn.break");
+        assert_eq!(heard, Some(&1), "the break is played once");
     });
 }
 
