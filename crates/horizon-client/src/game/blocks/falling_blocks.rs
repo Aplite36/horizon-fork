@@ -472,6 +472,20 @@ impl Game<'_> {
         moves
     }
 
+    /// `FrogspawnBlock.entityInside` at each of `cells`, which a falling block is inside. The
+    /// vanilla client's own falling block breaks them too, so a guest does not wait for the server.
+    pub(super) fn falling_block_breaks(&mut self, cells: Vec<BlockPos>) -> Result<()> {
+        if cells.is_empty() {
+            return Ok(());
+        }
+        self.with_level(|b, level, ticks| {
+            for pos in cells {
+                b.falling_block_inside(level, ticks, pos);
+            }
+        });
+        self.process_level_events()
+    }
+
     /// One `FallingBlockEntity.tick` move of `f`.
     pub(super) fn fall_step(
         &mut self,
@@ -621,6 +635,8 @@ impl Game<'_> {
         let facts = self.res.facts();
         let (registry, collision) = (self.pack.assets.registry, self.collision);
         let mut tops = Vec::new();
+        let behaviours = self.res.behaviours();
+        let mut spawn = Vec::new();
         let dims = horizon_client::pose::Dimensions::from_array(f.dims());
         let effects = if through_air {
             Default::default()
@@ -637,7 +653,11 @@ impl Game<'_> {
                 &mut tops,
                 |p| {
                     use horizon_client::falling_block::Inside;
-                    let name = &*facts.get(world.block(p.x, p.y, p.z)).name;
+                    let state = world.block(p.x, p.y, p.z);
+                    if behaviours.breaks_for_falling_block(state) {
+                        spawn.push(p);
+                    }
+                    let name = &*facts.get(state).name;
                     if name == "minecraft:cobweb" {
                         Inside::Cobweb
                     } else if name == "minecraft:lava_cauldron" {
@@ -652,6 +672,8 @@ impl Game<'_> {
                 },
             )
         };
+        // Before the landing below reads the cell it broke the spawn in.
+        self.falling_block_breaks(spawn)?;
         if let Some(multiplier) = effects.stuck {
             f.stuck = multiplier;
         }

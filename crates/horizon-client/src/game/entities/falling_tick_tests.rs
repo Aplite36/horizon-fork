@@ -112,6 +112,31 @@ fn a_block_that_fell_through_water_falls_on_without_a_fall() {
     });
 }
 
+/// `FrogspawnBlock.entityInside` runs before the landing: a fast block breaks the spawn it passes in
+/// one tick and the one in the cell it lands in, where it is then placed.
+#[test]
+#[ignore = "daily"]
+fn a_falling_block_breaks_the_frogspawn_on_its_way() {
+    with_game(|game| {
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let registry = game.pack.assets.registry;
+        let state = |name: &str| registry.default_state(name).unwrap();
+        for (y, name) in [(64, "stone"), (65, "frogspawn"), (68, "frogspawn")] {
+            let state = state(&format!("minecraft:{name}"));
+            game.world.set(0, y, 0, state).unwrap();
+        }
+        sand_at(game, 71);
+        game.falling.update(0, |f| f.velocity.y = -10.0);
+        game.tick_one_falling(0, &[]).unwrap();
+        assert!(game.falling.is_empty(), "it landed in one tick");
+        assert_eq!(game.world.block(0, 68, 0), state("minecraft:air"));
+        assert_eq!(game.world.block(0, 65, 0), state("minecraft:sand"));
+        assert!(game.dropped.is_empty(), "nothing drops");
+    });
+}
+
 fn sand_at(game: &mut crate::game::Game<'_>, id: u32) {
     let sand = game
         .pack

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""What a firework rocket does to the block it hits, against vanilla's server.
+"""What a firework rocket does to the block it hits, and a falling block to frogspawn, against vanilla's server.
 
 `FireworkRocketEntity.onHitBlock` always ends in `Projectile.onHitBlock`, so the block's `onProjectileHit` runs.
+`FrogspawnBlock.entityInside` breaks the spawn for a falling block and for no other entity.
 
 A dropper with one item beside the target keeps the answer: a pulse of any length empties it.
 """
@@ -166,6 +167,55 @@ TIMED_READS = {
 }
 
 
+SPAWN = is_block('frogspawn', '0 -60 4')
+
+
+def spawn(name, action, reads=(), water='fill 0 -63 4 0 -61 4 minecraft:water', *before):
+    """`action` on frogspawn at 0 -60 4, by default on water 3 deep: is it still there, and did anything drop?"""
+    CASES.append((f'spawn-{name}', [water, 'setblock 0 -60 4 minecraft:frogspawn', *before], action,
+                  [SPAWN, 'execute if entity @e[type=minecraft:item]', *reads]))
+
+
+def falling(name='sand', pos='0.5 -58 4.5', motion='0.0,0.0,0.0'):
+    return cmd(f'summon minecraft:falling_block {pos} {{BlockState:{{Name:"minecraft:{name}"}},Time:1,Motion:[{motion}]}}')
+
+
+spawn('nothing', [])
+for carried in ('sand', 'red_sand', 'gravel', 'anvil', 'white_concrete_powder', 'dragon_egg', 'stone'):
+    spawn(carried, [falling(carried)], [is_block('water', '0 -61 4')])
+spawn('shallow', [falling()], (), 'fill 0 -61 4 0 -61 4 minecraft:water')
+spawn('no-griefing', [falling()], (), 'fill 0 -63 4 0 -61 4 minecraft:water', 'gamerule minecraft:mob_griefing false')
+spawn('fast', [falling(motion='0.0,-3.0,0.0')])
+spawn('sideways', [falling(pos='0.5 -59.5 2.5', motion='0.0,0.0,0.6')])
+spawn('rising', [falling(pos='0.5 -62.5 4.5', motion='0.0,1.2,0.0')])
+# Beside it: a box 0.98 wide in the next cell does not reach it, and one over the edge breaks it.
+spawn('beside', [falling(pos='1.5 -58 4.5')], [is_block('sand', '1 -60 4')])
+spawn('edge', [falling(pos='1.2 -58 4.5')])
+# It lands in the spawn's own cell: the spawn is gone before the landing is decided, so the sand is placed.
+spawn('lands-in-it', [falling()], [is_block('sand', '0 -60 4')],
+      'setblock 0 -61 4 minecraft:oak_slab[type=top,waterlogged=true]')
+spawn('powder-lands-in-it', [falling('white_concrete_powder')],
+      [is_block(s, p) for p in ('0 -60 4', '0 -61 4') for s in ('white_concrete', 'white_concrete_powder', 'air')],
+      'setblock 0 -61 4 minecraft:oak_slab[type=top,waterlogged=true]')
+spawn('dead-bush', [falling('dead_bush')], [], 'setblock 0 -61 4 minecraft:stone')
+# One that hangs still, and one that a piston pushes into the spawn's cell from beside it.
+STILL = '{BlockState:{Name:"minecraft:sand"},Time:1,NoGravity:1b}'
+spawn('still', [cmd(f'summon minecraft:falling_block 0.5 -59.9 4.5 {STILL}')])
+spawn('still-beside', [cmd(f'summon minecraft:falling_block 1.5 -59.9 4.5 {STILL}')])
+spawn('piston', [cmd(f'summon minecraft:falling_block 1.5 -59.9 4.5 {STILL}'),
+                 cmd('setblock 3 -60 4 minecraft:redstone_block')], [is_block('piston_head', '1 -60 4')],
+      'fill 0 -63 4 0 -61 4 minecraft:water', 'setblock 2 -60 4 minecraft:piston[facing=west]')
+# No other entity breaks it.
+spawn('item', [cmd('summon minecraft:item 0.5 -58 4.5 {Item:{id:"minecraft:sand",count:1}}')])
+spawn('tnt', [cmd('summon minecraft:tnt 0.5 -58 4.5 {fuse:80}')])
+spawn('boat', [cmd('summon minecraft:oak_boat 0.5 -58 4.5')])
+spawn('pig', [cmd('summon minecraft:pig 0.5 -58 4.5 {Silent:1b}')])
+
+# Vanilla's answers that the cases rest on: `pass` means that the spawn is still there.
+SPAWN_LEFT = {'spawn-nothing': 'pass', 'spawn-sand': 'fail', 'spawn-beside': 'pass', 'spawn-still-beside': 'pass',
+              'spawn-still': 'fail', 'spawn-piston': 'fail', 'spawn-lands-in-it': 'fail', 'spawn-tnt': 'pass'}
+
+
 def script():
     steps = [('prepare', ['chat on', 'sounds on', cmd('gamerule minecraft:spawn_mobs false'), cmd(HOME),
                           cmd('gamemode survival @s'),
@@ -176,10 +226,13 @@ def script():
                  'scoreboard players set @s shots 0', 'scoreboard players set @s rings 0',
                  'fill -9 -60 4 -3 -58 4 minecraft:air', 'fill -2 -60 2 3 -55 5 minecraft:air',
                  'effect give @s minecraft:instant_health 1 4 true', 'defaultgamemode survival', 'gamemode survival @s',
+                 'fill 0 -63 4 0 -62 4 minecraft:dirt', 'setblock 0 -61 4 minecraft:grass_block',
                  'kill @e[type=!minecraft:player]',
                  'item replace entity @s hotbar.0 with minecraft:air', HOME]
         steps.append((f'{name}:setup', [cmd(c) for c in clean + setup]))
         steps.append((f'{name}:act', actions))
+        if name.startswith('spawn-'):  # a fall takes longer than a rocket's flight
+            steps.append((f'{name}:wait', []))
         if reads:
             steps.append((f'{name}:read', [cmd(c) for c in reads]))
     return steps
@@ -217,6 +270,12 @@ def check(vanilla, _):
               'bell-side heard minecraft:block.bell.use', 'pot fail', 'pot-shot-adventure pass',
               'dripleaf heard minecraft:block.big_dripleaf.tilt_down']
     names = [c[0] for c in CASES]
+    # The first read of a spawn case is the frogspawn, the second a dropped item.
+    for name, expected in SPAWN_LEFT.items():
+        if name in names:
+            replies = [line for line in vanilla if line.startswith(f'{name} ')]
+            if replies[:1] != [f'{name} {expected}']:
+                return f'{name}: expected the frogspawn read to {expected}, got {replies}'
     for name, expected in TIMED_READS.items():
         if name in names:
             replies = [line for line in vanilla if line.startswith(f'{name} ')]
