@@ -76,6 +76,7 @@ DAMAGED = fn('set_damage', damage=0.5)
 SWIFT = fn('set_potion', id='minecraft:swiftness')
 ATTACK = {'id': 'example:x', 'attribute': 'minecraft:attack_damage', 'amount': 3,
           'operation': 'add_value', 'slot': ['mainhand', 'offhand']}
+REACH = {'type': 'attack_damage', 'id': 'example:x', 'amount': 0.1, 'operation': 'add_value'}
 INNER = patch(container=[{'slot': 0, 'item': {'id': 'diamond_pickaxe', 'components': {'damage': 5}}}])
 BRANCH = dict(on_pass=count(2), on_fail=count(7))
 
@@ -367,6 +368,58 @@ CASES = [
     ('inner empty stew effects', 'shulker_box',
      [patch(container=[{'slot': 0, 'item': {'id': 'diamond', 'components': {'suspicious_stew_effects': []}}}]),
       fn('modify_contents', component='container', modifier=ench('unbreaking', 1))]),
+    # Exact filters compare decoded values (#30531): a float has 32 bits, a double 64.
+    ('exact model float', 'diamond',
+     [fn('set_custom_model_data', floats={'values': [0.1], 'mode': 'replace_all'}),
+      when(components={'custom_model_data': {'floats': [0.1]}}, **BRANCH), without('custom_model_data')]),
+    ('exact other model float', 'diamond',
+     [fn('set_custom_model_data', floats={'values': [0.1], 'mode': 'replace_all'}),
+      when(components={'custom_model_data': {'floats': [0.1001]}}, **BRANCH), without('custom_model_data')]),
+    exact('close floats', custom_model_data=[{'floats': [0.1]}, {'floats': [0.10000000149]}]),
+    exact('close doubles', attribute_modifiers=[[REACH | {'amount': 0.5}], [REACH | {'amount': 0.5000000001}]]),
+    exact('attribute defaults', attribute_modifiers=[[REACH], [REACH | {'slot': 'any', 'display': {'type': 'default'}}]]),
+    exact('model colours', custom_model_data=[{'colors': [[1, 0, 0]]}, {'colors': [-65536]}]),
+    # A default that is written out is no difference, and another value is one.
+    exact('shown tooltip', tooltip_display=[{}, {'hide_tooltip': False}]),
+    exact('tooltip defaults', tooltip_display=[
+        {'hidden_components': ['lore']}, {'hidden_components': ['lore'], 'hide_tooltip': False, 'split_lines': True}]),
+    exact('no hidden components', tooltip_display=[{'hidden_components': []}, {}]),
+    exact('hidden tooltip', tooltip_display=[{}, {'hide_tooltip': True}]),
+    exact('no model flags', custom_model_data=[{'strings': ['a']}, {
+        'strings': ['a'], 'flags': [], 'floats': [], 'colors': []}]),
+    exact('model flags', custom_model_data=[{'strings': ['a']}, {'strings': ['a'], 'flags': [False]}]),
+    exact('no potion effects', potion_contents=[{'potion': 'healing'}, {'potion': 'healing', 'custom_effects': []}]),
+    exact('potion effect defaults', potion_contents=[{'custom_effects': [{'id': 'speed'}]}, {'custom_effects': [
+        {'id': 'speed', 'amplifier': 0, 'duration': 0, 'ambient': False, 'show_particles': True, 'show_icon': True}]}]),
+    exact('potion effect icon', potion_contents=[
+        {'custom_effects': [{'id': 'speed', 'show_particles': False}]},
+        {'custom_effects': [{'id': 'speed', 'show_particles': False, 'show_icon': True}]}]),
+    exact('use effects', use_effects=[{}, {'can_sprint': False, 'interact_vibrations': True, 'speed_multiplier': 0.2}]),
+    exact('consumable', consumable=[{}, {
+        'consume_seconds': 1.6, 'animation': 'eat', 'has_consume_particles': True, 'on_consume_effects': []}]),
+    exact('consume effects', consumable=[
+        {'on_consume_effects': [{'type': 'apply_effects', 'effects': [{'id': 'speed'}]}, {'type': 'teleport_randomly'}]},
+        {'on_consume_effects': [
+            {'type': 'apply_effects', 'effects': [{'id': 'speed', 'duration': 0}], 'probability': 1.0},
+            {'type': 'teleport_randomly', 'diameter': 16.0, 'directional_particles': True}]}]),
+    exact('inner empty patch', bundle_contents=[[{'id': 'stick'}], [{'id': 'stick', 'components': {}}]]),
+    exact('inner pot side', pot_decorations=[
+        {'back': {'id': 'brick'}}, {'back': {'id': 'minecraft:brick', 'count': 1, 'components': {}}}]),
+    exact('profile defaults', profile=[{'name': 'a'}, {'name': 'a', 'properties': []}]),
+    exact('sound range', break_sound=[{'sound_id': 'a', 'range': 0.1}, {'sound_id': 'a', 'range': 0.10000000149}]),
+    exact('attribute text', attribute_modifiers=[
+        [REACH | {'display': {'type': 'override', 'value': value}}] for value in ('x', 'minecraft:x')]),
+    exact('attribute bare ids', attribute_modifiers=[
+        [REACH | {'id': 'x'}], [REACH | {'id': 'minecraft:x', 'type': 'minecraft:attack_damage'}]]),
+    exact('attack range', attack_range=[{}, {'min_reach': 0.0, 'max_reach': 3.0, 'hitbox_margin': 0.3}]),
+    exact('weapon', weapon=[{}, {'item_damage_per_attack': 1, 'disable_blocking_for_seconds': 0.0}]),
+    # `ItemStack.getComponents` of an empty stack is empty, so the old contents are gone.
+    ('potion on empty', 'potion', [
+        patch(potion_contents={'potion': 'healing', 'custom_color': 255, 'custom_name': 'a'}), EMPTY, SWIFT, ONE]),
+    ('potion on a coloured one', 'potion', [patch(potion_contents={'custom_color': 255}), SWIFT]),
+    ('random potion on empty', 'potion', [
+        patch(potion_contents={'custom_color': 255}), EMPTY,
+        fn('set_random_potion', options=['minecraft:swiftness']), ONE]),
 ]
 
 # A pool's condition, then a random count. A chest gives no tool, so level 0 counts.

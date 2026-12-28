@@ -970,6 +970,9 @@ fn decoded_component(id: &str, want: &horizon_core::nbt::Tag) -> horizon_core::n
 /// Whether a wanted component equals the stack's. A prototype keeps the numbers
 /// and defaults its data file wrote, so both sides are read before comparing.
 fn same_component(id: &str, want: &horizon_core::nbt::Tag, have: &horizon_core::nbt::Tag) -> bool {
+    if horizon_world::loot::same_component(id, have, want) {
+        return true;
+    }
     let want = decoded_component(id, want);
     component_tag_eq(Some(&want), Some(have))
         || component_tag_eq(Some(&want), Some(&decoded_component(id, have)))

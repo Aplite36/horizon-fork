@@ -77,4 +77,14 @@ def cases(cmd, setup):
             cmd('/clear @s')]
     for function in ('type:"minecraft:set_random_dyes",number_of_dyes:1', 'type:"minecraft:set_item",item:"stone"'):
         ops += [cmd(f'/item modify {target} {{{function}}}'), cmd(held)]
+    # An exact filter compares decoded components.
+    for component, value, wanted in [
+            ('custom_model_data', '{floats:[0.1f]}', '{floats:[0.1]}'),
+            ('custom_model_data', '{strings:["a"]}', '{strings:["a"],flags:[]}'),
+            ('tooltip_display', '{}', '{hide_tooltip:false}'),
+            ('potion_contents', '{potion:"healing"}', '{potion:"healing",custom_effects:[]}')]:
+        ops += [cmd(f'/item replace {target} with minecraft:diamond[{component}={value}]'),
+                cmd(f'/item modify {target} {{type:"minecraft:filtered",item_filter:{{components:{{'
+                    f'"minecraft:{component}":{wanted}}}}},on_pass:{{type:"minecraft:set_count",count:2}},'
+                    'on_fail:{type:"minecraft:set_count",count:7}}'), cmd(f'{held}.count')]
     return ops + setup('/clear @s')
