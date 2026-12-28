@@ -8725,6 +8725,8 @@ impl Game<'_> {
         // Its `getSoundSource()`, read now: a love-mode hook may remove the mob.
         let mob_source = m.sound_source();
         let mut handled = true;
+        // The answer is `SUCCESS.withoutItem()`.
+        let mut without_item = false;
         let mut ignited_creeper = false;
         let mut clear_wolf_target = false;
         let mut drops: Vec<(String, u32)> = Vec::new();
@@ -8916,6 +8918,7 @@ impl Game<'_> {
             Species::Wolf
                 if m.extra.tame && m.extra.owner == Some(acting) && !(is_food && takes_food(m)) =>
             {
+                without_item = true;
                 m.extra.sitting = !m.extra.sitting;
                 // The goal's stop normally clears the pose, but a goal that
                 // never started (a loaded pose) has no stop to run.
@@ -9290,7 +9293,12 @@ impl Game<'_> {
             });
         }
         // For PlayerInteractTrigger below: a mod's drops hook may take the mob away before it.
-        let target = (!fed_mob_left && held.is_some()).then(|| self.mob_entity(&self.mobs[index]));
+        let used = if without_item {
+            Some(ItemStack::new("minecraft:air", 0))
+        } else {
+            held.clone()
+        };
+        let target = (!fed_mob_left && used.is_some()).then(|| self.mob_entity(&self.mobs[index]));
         // Turtle.ageBoundaryReached: food that finishes a baby's growth.
         if baby_turtle && !self.mobs[index].is_baby() {
             self.handle_mob_events(vec![MobEvent::GiftLoot {
@@ -9429,7 +9437,7 @@ impl Game<'_> {
             }
         }
         // PlayerInteractTrigger: the item used on the mob, once the interaction took.
-        if let (Some(stack), Some(target)) = (&held, &target) {
+        if let (Some(stack), Some(target)) = (&used, &target) {
             self.trigger_item_entity("minecraft:player_interacted_with_entity", stack, target);
         }
         Ok(true)

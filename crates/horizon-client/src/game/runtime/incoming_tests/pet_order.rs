@@ -163,42 +163,52 @@ fn a_dyed_collar_plays_the_dye_sound() {
 }
 
 /// The same click on a server's client: every dye ends the owner's click with a swing
-/// (SUCCESS), and only a new colour changes the collar and plays DYE_USE there.
+/// (SUCCESS). A wolf's collar takes a new colour there with DYE_USE, bound to the wolf, and
+/// a cat's waits for the server.
 #[test]
 #[ignore = "daily"]
 fn a_client_takes_the_collars_own_dye_in_silence() {
     crate::game::native_entity_refs::tests::with_client_game(|game| {
         let (client, _server) = horizon_protocol::connection::Pipe::pair();
-        game.connect_local(client, "wolf-click-test").unwrap();
+        game.connect_local(client, "pet-click-test").unwrap();
         let profile = game.remote.as_ref().unwrap().profile();
         let owner = horizon_client::lan::playerdata::uuid_ints(profile);
-        let kind = game.res.mob_types().get("minecraft:wolf").unwrap().clone();
-        let mut wolf = Mob::new(WOLF, kind, Vec3::new(0.5, 64.0, 2.0), 0.0);
-        horizon_client::mobs::tame::set_tame(&mut wolf, true);
-        wolf.extra.owner = Some(owner);
-        wolf.extra.color = 14;
-        game.mobs.clear();
-        game.mobs.push(wolf);
-        for (dye, color, sounds) in [("red", 14, 0), ("blue", 11, 1), ("blue", 11, 0)] {
-            let stack = ItemStack::new(&format!("minecraft:{dye}_dye"), 1);
-            game.inventory[game.selected] = Some(stack);
-            game.audio.capture = Some(Vec::new());
-            let hand = horizon_client::first_person::Hand::Main;
-            assert!(game.remote_mob_takes(0, hand), "{dye}");
-            assert!(game.remote_mob_swings(0, hand), "{dye}");
-            assert_eq!(game.mobs[0].extra.color, color, "{dye}");
-            assert_eq!(game.audio.capture.take().unwrap().len(), sounds, "{dye}");
-        }
-        // The stack's own `minecraft:dye` decides the colour, and without one it only sits.
-        let red = ("minecraft:dye", Tag::String("red".into()));
-        let removed = ("!minecraft:dye", Tag::Compound(Default::default()));
-        for ((key, value), color) in [(removed, 11), (red, 14)] {
-            let mut stack = ItemStack::new("minecraft:blue_dye", 1);
-            stack.data_mut().set_other(key, Some(value));
-            game.inventory[game.selected] = Some(stack);
-            let hand = horizon_client::first_person::Hand::Main;
-            assert!(game.remote_mob_takes(0, hand), "{key}");
-            assert_eq!(game.mobs[0].extra.color, color, "{key}");
+        // The stack's own `minecraft:dye` decides the colour, not the item.
+        let made = |color: &str| Some(("minecraft:dye", Tag::String(color.into())));
+        let removed = || Some(("!minecraft:dye", Tag::Compound(Default::default())));
+        let (red, blue) = (14, 11);
+        for (dye, component, new) in [
+            ("red", None, None),
+            ("blue", None, Some(blue)),
+            ("blue", removed(), None),
+            ("blue", made("red"), None),
+            ("red", made("blue"), Some(blue)),
+        ] {
+            for pet in ["wolf", "cat"] {
+                let case = format!("{pet}, {dye} dye, {component:?}");
+                let kind = game.res.mob_types().get(&format!("minecraft:{pet}"));
+                let mut mob = Mob::new(WOLF, kind.unwrap().clone(), Vec3::new(0.5, 64.0, 2.0), 0.0);
+                horizon_client::mobs::tame::set_tame(&mut mob, true);
+                mob.extra.owner = Some(owner);
+                mob.extra.color = red;
+                game.mobs.clear();
+                game.mobs.push(mob);
+                let mut stack = ItemStack::new(&format!("minecraft:{dye}_dye"), 1);
+                if let Some((key, value)) = component.clone() {
+                    stack.data_mut().set_other(key, Some(value));
+                }
+                game.inventory[game.selected] = Some(stack);
+                game.audio.capture = Some(Vec::new());
+                let hand = horizon_client::first_person::Hand::Main;
+                assert!(game.remote_mob_takes(0, hand), "{case}");
+                assert!(game.remote_mob_swings(0, hand), "{case}");
+                let sounds = game.audio.capture.take().unwrap().into_iter();
+                let sounds = sounds.map(|s| (s.event.to_string(), s.source, s.entity));
+                let dyed = new.filter(|_| pet == "wolf");
+                let heard = dyed.map(|_| ("minecraft:item.dye.use".to_owned(), 7, Some(WOLF)));
+                assert_eq!(sounds.collect::<Vec<_>>(), Vec::from_iter(heard), "{case}");
+                assert_eq!(game.mobs[0].extra.color, dyed.unwrap_or(red), "{case}");
+            }
         }
     });
 }
