@@ -222,6 +222,8 @@ spawn('pig', [cmd('summon minecraft:pig 0.5 -58 4.5 {Silent:1b}')])
 
 # In vanilla the spawn is still there after these, and gone after every other spawn case.
 SPAWN_KEPT = {f'spawn-{name}' for name in ('nothing', 'beside', 'still-beside', 'item', 'tnt', 'boat', 'pig')}
+# What vanilla answers to the reads after the item. In the other cases each of them passes.
+SPAWN_READS = {'spawn-powder-lands-in-it': ['fail', 'pass'], 'spawn-dead-bush': ['pass', 'pass_count', 'fail']}
 
 
 def script():
@@ -282,9 +284,10 @@ def check(vanilla, _):
     for name, _, _, reads in CASES:
         if name.startswith('spawn-'):
             replies = [line for line in vanilla if line.startswith(f'{name} ')]
-            expected = 'pass' if name in SPAWN_KEPT else 'fail'
-            if len(replies) != len(reads) or replies[0] != f'{name} {expected}':
-                return f'{name}: expected {len(reads)} answers and the first {expected}, got {replies}'
+            rest = SPAWN_READS.get(name, ['pass'] * (len(reads) - 2))
+            expected = [f'{name} {answer}' for answer in ['pass' if name in SPAWN_KEPT else 'fail', *rest]]
+            if len(replies) != len(reads) or [replies[0], *replies[2:]] != expected:
+                return f'{name}: expected {expected} around the item read, got {replies}'
     for name, expected in TIMED_READS.items():
         if name in names:
             replies = [line for line in vanilla if line.startswith(f'{name} ')]
