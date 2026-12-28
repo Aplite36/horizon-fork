@@ -405,6 +405,23 @@ fn a_filter_tests_every_part_of_its_item_predicate() {
             [json!({"floats": [16777216]}), json!({"floats": [16777217]})],
             true,
         ),
+        // `Codec.INT` cuts the decimals off where a float would round up.
+        exact(
+            "food",
+            [
+                json!({"nutrition": 4, "saturation": 1}),
+                json!({"nutrition": 3.99999999, "saturation": 1}),
+            ],
+            false,
+        ),
+        exact(
+            "food",
+            [
+                json!({"nutrition": 3, "saturation": 1}),
+                json!({"nutrition": 3.99999999, "saturation": 1}),
+            ],
+            true,
+        ),
         // A field at its codec's default is the same as no field.
         exact(
             "tooltip_display",

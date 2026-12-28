@@ -451,6 +451,18 @@ CASES = [
     exact('loot seed', container_loot=[{'loot_table': 'a'}, {'loot_table': 'a', 'seed': 0}]),
     exact('attack range', attack_range=[{}, {'min_reach': 0.0, 'max_reach': 3.0, 'hitbox_margin': 0.3}]),
     exact('weapon', weapon=[{}, {'item_damage_per_attack': 1, 'disable_blocking_for_seconds': 0.0}]),
+    # A whole number loses its decimals, and is not rounded like a float.
+    *(exact(f'{name} {whole}', **{name: [fields | {key: whole}, fields | {key: 3.99999999}]})
+      for name, key, fields in (
+          ('food', 'nutrition', {'saturation': 1}), ('tool', 'damage_per_block', {'rules': []}),
+          ('weapon', 'item_damage_per_attack', {}), ('kinetic_weapon', 'delay_ticks', {}),
+          ('kinetic_weapon', 'contact_cooldown_ticks', {}))
+      for whole in (3, 4)),
+    *(exact(f'condition ticks {whole}', kinetic_weapon=[
+        {'damage_conditions': {'max_duration_ticks': ticks}} for ticks in (whole, 3.99999999)]) for whole in (3, 4)),
+    *(exact(f'consume effect ticks {whole}', consumable=[{'on_consume_effects': [
+        {'type': 'apply_effects', 'effects': [{'id': 'speed', 'duration': ticks}]}]} for ticks in (whole, 3.99999999)])
+      for whole in (3, 4)),
     # `ItemStack.getComponents` of an empty stack is empty, so the old contents are gone.
     ('potion on empty', 'potion', [
         patch(potion_contents={'potion': 'healing', 'custom_color': 255, 'custom_name': 'a'}), EMPTY, SWIFT, ONE]),

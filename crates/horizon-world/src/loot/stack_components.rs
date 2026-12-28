@@ -631,14 +631,33 @@ const FLOATS: [&str; 20] = [
     "minecraft:weapon",
 ];
 
-/// Every double in a saved value as the float `Codec.FLOAT` reads.
+/// The whole numbers inside [`FLOATS`]: `Codec.INT` cuts a decimal off, it doesn't round.
+const WHOLE: [&str; 11] = [
+    "amplifier",
+    "burn_time",
+    "contact_cooldown_ticks",
+    "damage_per_block",
+    "delay_ticks",
+    "durability_damage",
+    "duration",
+    "item_damage_per_attack",
+    "max_duration_ticks",
+    "nutrition",
+    "uses",
+];
+
+/// Every double in a saved value as the float `Codec.FLOAT` reads, but [`WHOLE`] as integers.
 fn floats(tag: &Tag) -> Tag {
     match tag {
         Tag::Double(bits) => Tag::Float((f64::from_bits(*bits) as f32).to_bits()),
         Tag::List(values) => Tag::List(values.iter().map(floats).collect()),
         Tag::Compound(fields) => {
-            let field =
-                |(key, value): (&horizon_core::nbt::JavaString, &Tag)| (key.clone(), floats(value));
+            let field = |(key, value): (&horizon_core::nbt::JavaString, &Tag)| {
+                let whole = WHOLE.contains(&&*key.to_string_lossy());
+                let whole = whole.then(|| int_of(value)).flatten();
+                let value = whole.map_or_else(|| floats(value), |value| Tag::Int(value as i32));
+                (key.clone(), value)
+            };
             Tag::Compound(fields.iter().map(field).collect())
         }
         _ => tag.clone(),

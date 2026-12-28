@@ -866,6 +866,8 @@ fn item_predicate_reads_bare_component_keys() {
 fn exact_components_compare_decoded_values() {
     use horizon_core::nbt::Tag;
     let horn = |text: &str| json!({"sound_event": "a", "use_duration": 1.0, "range": 1.0, "description": text});
+    let bundled = |id: &str, value: serde_json::Value| json!([{"id": "minecraft:chest", "components": {id: value}}]);
+    let lock = |name: &str| json!({"components": {"minecraft:custom_name": name}});
     let bee = |health: Tag| {
         let bee = Tag::compound([("id", Tag::String("bee".into())), ("Health", health)]);
         let bee = Tag::compound([
@@ -900,6 +902,25 @@ fn exact_components_compare_decoded_values() {
             tag(horn("minecraft:x")),
             tag(horn("x")),
             false,
+        ),
+        // A text of a mod's component or of a lock is no id, also inside a stack.
+        (
+            "bundle_contents",
+            tag(bundled("example:label", json!("a"))),
+            tag(bundled("example:label", json!("minecraft:a"))),
+            false,
+        ),
+        (
+            "bundle_contents",
+            tag(bundled("lock", lock("a"))),
+            tag(bundled("minecraft:lock", lock("minecraft:a"))),
+            false,
+        ),
+        (
+            "bundle_contents",
+            tag(bundled("minecraft:lock", lock("a"))),
+            tag(bundled("minecraft:lock", lock("a"))),
+            true,
         ),
         ("bees", bee(Tag::Byte(1)), bee(Tag::Byte(1)), true),
         ("bees", bee(Tag::Byte(1)), bee(Tag::Int(1)), false),

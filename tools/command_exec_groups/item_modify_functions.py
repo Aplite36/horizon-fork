@@ -87,7 +87,10 @@ def cases(cmd, setup):
             ('potion_contents', '{potion:"healing"}', '{potion:"healing",custom_effects:[]}'),
             ('potion_contents', '{potion:"healing",custom_color:255}', '"healing"'),
             ('bees', '[{entity_data:{id:"bee",k:1b},ticks_in_hive:1,min_ticks_in_hive:2}]',
-             '[{entity_data:{id:"bee",k:1},ticks_in_hive:1,min_ticks_in_hive:2}]')]:
+             '[{entity_data:{id:"bee",k:1},ticks_in_hive:1,min_ticks_in_hive:2}]'),
+            *(('bundle_contents', '[{id:"chest",components:{lock:{components:{custom_name:"x"}}}}]',
+               f'[{{id:"chest",components:{{lock:{{components:{{custom_name:"{name}"}}}}}}}}]')
+              for name in ('x', 'minecraft:x'))]:
         ops += [cmd(f'/item replace {target} with minecraft:diamond[{component}={value}]'),
                 cmd(f'/item modify {target} {{type:"minecraft:filtered",item_filter:{{components:{{'
                     f'"minecraft:{component}":{wanted}}}}},on_pass:{{type:"minecraft:set_count",count:2}},'
