@@ -33,7 +33,7 @@ try:
     from . import fast_bins, lab, test_rust_parity as base
     from .integration_env import run_game
     from . import command_exec_corpus as corpus_module
-    from .command_exec_groups import mob_damage_protection, template_sources
+    from .command_exec_groups import mob_damage_protection, stand_soul_speed_slots, template_sources
     from . import seed_agent
     from .command_exec_groups import equipment_drop_attacker
 except ImportError:
@@ -44,7 +44,7 @@ except ImportError:
     import test_rust_parity as base
     from command_exec_groups import equipment_drop_attacker
     import command_exec_corpus as corpus_module
-    from command_exec_groups import mob_damage_protection, template_sources
+    from command_exec_groups import mob_damage_protection, stand_soul_speed_slots, template_sources
 
 SEED = 1
 
@@ -232,6 +232,9 @@ def main():
     # shared corpus world, even for a substring such as --only template.
     if args.only != template_sources.GROUP:
         groups = [g for g in groups if g[0] != template_sources.GROUP]
+    # This group's data pack changes Soul Speed for the whole world.
+    if args.only != stand_soul_speed_slots.GROUP:
+        groups = [g for g in groups if g[0] != stand_soul_speed_slots.GROUP]
     if not args.only:
         groups = [g for g in groups if g[0] not in corpus_module.ISOLATED_BOAT_TREE]
     if not args.only:
@@ -586,6 +589,9 @@ def main():
             mob_damage_protection.install(world)
         if any(name == template_sources.GROUP for name, _ in groups):
             template_sources.install(world, jars['server'], saved_folder)
+        if any(name == stand_soul_speed_slots.GROUP for name, _ in groups):
+            functions['stand_soul_speed:ready'] = 'return 1\n'
+            stand_soul_speed_slots.install(world, jars['server'])
         if any(name == equipment_drop_attacker.GROUP for name, _ in groups):
             functions['equipment_drops:ready'] = 'return 1\n'
             equipment_drop_attacker.install(world)

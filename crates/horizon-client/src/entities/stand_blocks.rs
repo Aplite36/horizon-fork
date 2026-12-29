@@ -80,9 +80,10 @@ impl ArmorStand {
             self.position,
             self.support.supporting_block,
         );
-        // Soul Speed's own modifier is not in the attribute map.
+        // Soul Speed's own modifiers are not in the attribute map.
         let own = self.attribute_or("minecraft:movement_efficiency", 0.0);
-        let efficiency = (own + self.soul_speed.unwrap_or(0.0)).clamp(0.0, 1.0) as f32;
+        let soul_speed: f64 = self.soul_speed.iter().flatten().sum();
+        let efficiency = (own + soul_speed).clamp(0.0, 1.0) as f32;
         factor + efficiency * (1.0 - factor)
     }
 
