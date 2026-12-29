@@ -11,7 +11,7 @@ def cases(cmd, setup):
     minecart, once for an armor stand. `Entity.restituteMovementAfterCollisions` turns a landing on slime or a bed
     round, and `Entity.move` ends with `getBlockSpeedFactor`. One lane for each entity, all in the same ticks."""
     x0, y0, z0 = 6880, 250, 6752
-    # What moves, its NBT, the lane's block, how far above it the entity starts, its speed along the lane.
+    # What moves, its NBT, the lane's block, how far above it the entity starts, its speed along the lane or [x, y, z].
     lanes = [(kind, nbt, 'slime_block', drop, 0.4) for kind, nbt in KINDS for drop in (0, 1.5)]
     lanes += [(kind, nbt, 'white_bed[part=head]', 1.5, 0.2) for kind, nbt in KINDS]
     lanes += [('armor_stand', nbt, block, 0, 0.4) for nbt in ('', 'Small:1b') for block in ('honey_block', 'soul_sand')]
@@ -43,6 +43,11 @@ def cases(cmd, setup):
     lanes += [(kind, nbt, 'slime_block', 0.02, 0.2) for kind, nbt in KINDS[::2]]
     # A minecart that rolls on rails over slime is not on the ground.
     lanes += [('minecart', '', 'rail', 0, 0.3)]
+    # Slime drags both horizontal speeds.
+    lanes += [(kind, nbt, 'slime_block', 0, [0.2, 0, 0.2]) for kind, nbt in KINDS[::2]]
+    # A boat that shoots through two blocks of water to the floor: `AbstractBoat.getWaterLevelAbove` then reads the
+    # speed that the landing left (`lastYd`), 0 on stone and upward on slime.
+    lanes += [('oak_boat', '', f'pool of {block}', 2.5, [0, -3.5, 0]) for block in ('stone', 'slime_block')]
     step = 4
     depth = len(lanes) * step
     chunks = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-1, 2) for dz in range(-1, (depth >> 4) + 2)]
@@ -52,7 +57,11 @@ def cases(cmd, setup):
         z = z0 + n * step + 1
         row = f'{x0} {y0 - 1} {z - 1} {x0 + 15} {y0 - 1} {z + 1}'
         over = {'rail': 'rail[shape=east_west]', 'white_carpet': 'white_carpet'}.get(block)
-        if over:
+        if block.startswith('pool of '):
+            ops += setup(f'/fill {x0} {y0 - 1} {z - 2} {x0 + 15} {y0 + 1} {z + 2} stone',
+                         f'/fill {x0 + 1} {y0 - 1} {z - 1} {x0 + 14} {y0 - 1} {z + 1} {block[8:]}',
+                         f'/fill {x0 + 1} {y0} {z - 1} {x0 + 14} {y0 + 1} {z + 1} water')
+        elif over:
             ops += setup(f'/fill {row} slime_block', f'/fill {x0} {y0} {z} {x0 + 15} {y0} {z} {over}')
         else:
             # A bed's head without its foot stays only with `strict`.
@@ -60,13 +69,14 @@ def cases(cmd, setup):
             ops += setup(f'/fill {x0} {y0 - 2} {z - 1} {x0 + 15} {y0 - 2} {z + 1} stone', f'/fill {row} {block}{strict}')
         top = {'honey_block': -0.0625, 'soul_sand': -0.125, 'white_bed[part=head]': -0.4375, 'rail': 0.0625,
                'white_carpet': 0.0625}
+        vx, vy, vz = speed if isinstance(speed, list) else (speed, 0, 0)
         uuids.append(f'0000d0e1-0000-0000-0000-{n + 1:04x}00000001')
         ops.append(cmd(f'/summon {kind} {x0 + 2}.5 {y0 + top.get(block, 0) + drop} {z}.5 '
-                       f'{{UUID:[I;{0xd0e1},0,{n + 1},1],Motion:[{speed}d,0.0d,0.0d]{"," if nbt else ""}{nbt}}}',
+                       f'{{UUID:[I;{0xd0e1},0,{n + 1},1],Motion:[{vx}d,{vy}d,{vz}d]{"," if nbt else ""}{nbt}}}',
                        expect_result=1))
     for ticks in (1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 4, 10):
         ops.append({'op': 'tick', 'n': ticks})
         ops += [cmd(f'/data get entity {uuid} {path}') for uuid in uuids for path in ('Pos', 'Motion', 'fall_distance')]
     return ops + setup(*(f'/kill {uuid}' for uuid in uuids), f'/kill @e[type=item,x={x0},y={y0 - 20},z={z0},dx=20,dy=40,dz={depth}]',
-                       *(f'/fill {x0} {y0 - 2} {z} {x0 + 15} {y0} {min(z + 63, z0 + depth)} air' for z in range(z0, z0 + depth, 64)),
+                       *(f'/fill {x0} {y0 - 2} {z} {x0 + 15} {y0 + 1} {min(z + 63, z0 + depth)} air' for z in range(z0, z0 + depth, 64)),
                        f'/forceload remove {x0} {z0} {x0 + 15} {z0 + depth}')
