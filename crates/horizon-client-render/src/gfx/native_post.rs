@@ -12,7 +12,8 @@ use horizon_shader_api::{
     check::CheckedStage,
     stages::{
         GROUP, MOTION_BINDING, POST_ALBEDO_BINDING, POST_HAND_MASK_BINDING,
-        POST_OPAQUE_COLOR_BINDING, POST_OPAQUE_DEPTH_BINDING, POST_TRANSLUCENT_SURFACE_BINDING,
+        POST_OPAQUE_COLOR_BINDING, POST_OPAQUE_DEPTH_BINDING, POST_SHADOW_SPRITE_BINDING,
+        POST_TRANSLUCENT_SURFACE_BINDING,
     },
 };
 
@@ -381,6 +382,7 @@ pub struct NativePost {
         wgpu::TextureView,
         wgpu::TextureView,
     ),
+    shadow_sprite: Option<wgpu::TextureView>,
     /// A black 1×1, in place of the pack's target a pass writes.
     blank: wgpu::Texture,
     /// One bind group per pass, for these world views.
@@ -1722,6 +1724,16 @@ impl NativePost {
             texture_entry(10, float),
             texture_entry(11, wgpu::TextureSampleType::Uint),
         ];
+        let shadow_sprite = manifest.shadow.as_ref().filter(|s| s.sprite).map(|_| {
+            entries.push(texture_entry(POST_SHADOW_SPRITE_BINDING, float));
+            // An option can turn the map off while the stage still declares the binding.
+            frame
+                .shadow_map
+                .sprite_view
+                .as_ref()
+                .unwrap_or(&frame.shadow_map.color_view)
+                .clone()
+        });
         if manifest.surface_albedo {
             entries.push(texture_entry(
                 POST_ALBEDO_BINDING,
@@ -1848,6 +1860,7 @@ impl NativePost {
                 frame.shadow_map.translucent_view.clone(),
                 frame.shadow_map.color_view.clone(),
             ),
+            shadow_sprite,
             linear: sampler("Native shader pack linear", wgpu::FilterMode::Linear),
             nearest: sampler("Native shader pack nearest", wgpu::FilterMode::Nearest),
             targets: None,
@@ -2141,6 +2154,12 @@ impl NativePost {
                     resource: wgpu::BindingResource::TextureView(&self.shadow.3),
                 },
             ];
+            if let Some(sprite) = &self.shadow_sprite {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: POST_SHADOW_SPRITE_BINDING,
+                    resource: wgpu::BindingResource::TextureView(sprite),
+                });
+            }
             if self
                 .entries
                 .iter()
@@ -2630,7 +2649,7 @@ pub fn frame_inputs(
         selected_block_padding: [0; 3],
         biome_key: pack.biome_key,
         has_float_atomics: 0,
-        float_atomics_padding: [0; 2],
+        held_light: pack.native_held_light,
     }
 }
 
@@ -3199,9 +3218,11 @@ file = "selection.wgsl"
     fn held_item_frame_inputs_copy_the_hands_material_ids() {
         let hud = crate::hud::HudBatch::scratch([4, 4]);
         let mut frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
+        frame.pack.native_held_light = [0, 14];
         frame.pack.held_item = [12, 0];
         let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
         assert_eq!(inputs.held_item, [12, 0]);
+        assert_eq!(inputs.held_light, [0, 14]);
         frame.pack.held_item = [0, 65535];
         let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
         assert_eq!(inputs.held_item, [0, 65535]);

@@ -645,12 +645,13 @@ pub struct SectionMesh {
     /// The narrow records carry each quad's source (`narrow::source_quads`).
     pub narrow_sourced: bool,
     /// The translucent quads as records (`fluid_records`), where they are smaller.
+    /// These carry their sources whenever `translucent_sources` is nonempty.
     pub translucent_packed: Vec<[u32; 6]>,
     /// Pre-built sub-section meshlets (`meshlet`) when hardware mesh shaders are enabled
     /// (`meshlet::packing_meshlets()`), built on the meshing worker thread in `sort_solid`.
     pub meshlets: Vec<meshlet::MeshletDesc>,
-    /// The tint of each solid quad as the mesher multiplied it (`packed::UNKNOWN_TINT` where
-    /// it does not say), for `packed`; dropped once that is made.
+    /// Each solid quad's RGB tint and, in the high byte, its baked corner order
+    /// (`packed::CubeHint`), or `packed::UNKNOWN_TINT` where unknown. Dropped after packing.
     pub(crate) solid_tints: Vec<u32>,
     /// Per-quad `[size_u, size_w]` dimensions for greedy-merged solid quads; empty when no
     /// quads were merged.
@@ -851,6 +852,11 @@ impl SectionMesh {
     pub fn sort_solid(&mut self) {
         self.solid_greedy.clear();
         if (self.merge || greedy_meshing()) && packed::packing() && packed::greedy_decodable() {
+            // A pack here leaves all terrain to Horizon. Block layer routing has
+            // already used the sources, and merged faces have no single owner.
+            if narrow::sourcing() {
+                self.solid_sources.clear();
+            }
             self.greedy_merge_solid_inner(narrow::narrowing());
         }
         let quads = self.solid.len() / 4;
@@ -908,9 +914,12 @@ impl SectionMesh {
             self.narrow_sourced = self.narrow && !sources.is_empty();
         }
         self.translucent_packed.clear();
-        // A shader pack draws translucent vertices.
-        if narrow::narrowing() && !narrow::sourcing() {
-            fluid_records::pack(&self.translucent, &mut self.translucent_packed);
+        if narrow::narrowing() {
+            fluid_records::pack_sourced(
+                &self.translucent,
+                &self.translucent_sources,
+                &mut self.translucent_packed,
+            );
         }
     }
 
@@ -3919,13 +3928,14 @@ impl Mesher<'_> {
                             && blocks[cell + 1] == id;
                         if !submerged_same {
                             let start = [out.solid.len(), out.translucent.len()];
-                            let shade = (
-                                self.nether_shading,
-                                self.shader_pack_lighting,
-                                self.separate_ao,
-                                self.shader_pack,
-                                self.looks,
-                            );
+                            let shade = fluid::Shading {
+                                nether: self.nether_shading,
+                                shader_pack_lighting: self.shader_pack_lighting,
+                                separate_ao: self.separate_ao,
+                                shader_pack: self.shader_pack,
+                                looks: self.looks,
+                                smooth_lighting: self.smooth_lighting,
+                            };
                             fluid::tesselate(
                                 self.tables,
                                 self.part_tables,
@@ -4464,7 +4474,8 @@ impl Mesher<'_> {
         match pick {
             Pick::Keep => {
                 let v = vertices(face_colors, uv_fixed);
-                self.quad(out, force_solid, own, v, tint, look)
+                let tagged = shape.cube.with_tint(tint.unwrap_or(packed::WHITE));
+                self.quad(out, force_solid, own, v, Some(tagged), look)
             }
             Pick::Tile(t) => {
                 let v = vertices(face_colors, uv_fixed);

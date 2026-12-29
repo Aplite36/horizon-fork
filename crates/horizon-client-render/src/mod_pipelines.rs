@@ -281,7 +281,7 @@ const HAND_ENTRY: &str = "
 @fragment fn horizon_fs_hand(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let color = entity_color(in, front);
     let uv = in.uv_glint.xy;
-    let texel = textureSample(atlas, atlas_sampler, uv);
+    let texel = textureSample(atlas, atlas_sampler, entity_atlas_uv(in));
     let screen = vec2<f32>(2.0, -2.0) * in.clip.xy / frame.viewport + vec2<f32>(-1.0, 1.0);
     let result = pipeline_fragment(PipelineInput(uv, horizon_decode_rgba(color), vec3<f32>(0.0),
         in.clip.xy, screen, front, horizon_decode_rgba(texel), horizon_decode(in.light_fog_y.xyz)));
@@ -603,6 +603,7 @@ pub fn pack_program_requests_of(
                 depth_sampler,
                 write_depth,
                 through_walls: pipeline.depth == WorldDepth::ThroughWalls,
+                depth_bias: pipeline.depth_bias.as_ref().map(Into::into),
                 uniforms: binding.map_or_else(Vec::new, |b| {
                     b.frame_uniforms
                         .iter()
@@ -641,6 +642,8 @@ pub struct Built {
     pub shader: BuiltShader,
     pub blend: PipelineBlend,
     pub depth: WorldDepth,
+    /// Optional OpenGL polygon offset (factor, units), independent of the chosen shader.
+    pub depth_bias: Option<(f32, i32)>,
     /// Whether the load may go on without it ([`RenderPipeline::optional()`]).
     pub optional: bool,
     /// What its shader samples, if anything.
@@ -809,6 +812,7 @@ impl Pipelines {
                         shader,
                         blend: pipeline.blend,
                         depth: pipeline.depth,
+                        depth_bias: pipeline.depth_bias.as_ref().map(Into::into),
                         optional: pipeline.optional,
                         texture,
                         scene_depth: pipeline.scene_depth,

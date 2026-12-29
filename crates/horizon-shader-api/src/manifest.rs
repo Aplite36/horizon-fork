@@ -226,8 +226,9 @@ pub const MAX_POST_PASSES: usize = 40;
 /// Options a pack may declare: a port of a full Iris ray-traced pack (camera and lens presets,
 /// colour grading, cloud styles) offers about 810; the pages still bound what one screen lists.
 pub const MAX_OPTIONS: usize = 1024;
-/// Settings pages a pack may declare, and the items one page may hold.
-pub const MAX_PAGES: usize = 32;
+/// Large packs group their options into over 160 small settings pages.
+pub const MAX_PAGES: usize = 256;
+/// Items one settings page may hold, including links and empty slots.
 pub const MAX_PAGE_ITEMS: usize = 64;
 /// The most GPU time a pack may declare for itself, in milliseconds.
 pub const MAX_GPU_MS: f32 = 16.0;
@@ -363,6 +364,8 @@ pub struct Manifest {
     /// 0.2: `blocks = true`: the post, compute and `[[before_world]]` stages whose files name
     /// them get the blocks around the camera (`block_at`, `stages::BLOCK_NAMES`).
     pub blocks: bool,
+    /// Width, height and depth of the optional block grid in blocks.
+    pub block_grid_size: [u32; 3],
     /// 0.2: kept resources and compute passes.
     pub kept: crate::kept::Kept,
 }
@@ -449,6 +452,9 @@ pub struct Shadow {
     /// the terrain is drawn, and entities keep vanilla's round shadows as without a map.
     #[serde(default)]
     pub entities_option: Option<String>,
+    /// Also retain the untinted translucent terrain sample for post passes.
+    #[serde(default)]
+    pub sprite: bool,
 }
 
 impl Default for Shadow {
@@ -462,6 +468,7 @@ impl Default for Shadow {
             resolution_option: None,
             distance_option: None,
             entities_option: None,
+            sprite: false,
         }
     }
 }
@@ -806,9 +813,8 @@ pub struct Stage {
     /// other than 0), if any; while it is 0 the moon is Minecraft's.
     #[serde(default)]
     pub moon_period_option: Option<String>,
-    /// A post pass, or the sky stage: its target's size against the world's, 1, 0.5 or 0.25 (1
-    /// when absent); below 1 a post pass writes an `output`, and the sky is drawn that small and
-    /// stretched over the world.
+    /// Size relative to the world, 1 by default. A smaller post pass writes a named
+    /// output. Sky uses the shared scales only and stretches over the world.
     #[serde(default)]
     pub scale: Option<f32>,
     /// A post pass only: the pack target it writes in place of the chain of passes. The
@@ -823,7 +829,7 @@ pub struct Stage {
     #[serde(default)]
     pub dispatch: Option<crate::kept::Dispatch>,
     /// 0.2, a compute pass only: its workgroup's size.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::kept::dimensions")]
     pub workgroup: Option<[u32; 3]>,
     /// 0.2: the `[[resource]]` names the pass reads, `x` this frame's, `x_previous` last frame's.
     #[serde(default)]
@@ -837,8 +843,10 @@ pub struct Stage {
     pub option: Option<String>,
 }
 
-/// The scales a post pass may draw at.
+/// The scales shared by sky, kept textures and post passes.
 pub const POST_SCALES: [f32; 3] = [1.0, 0.5, 0.25];
+/// Transient post outputs can continue a bloom pyramid down to 1/128.
+const OUTPUT_SCALES: [f32; 8] = [1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0078125];
 /// The scales the water mirror (`[reflection] scale`) may draw at.
 pub const REFLECTION_SCALES: [f32; 2] = [1.0, 0.5];
 /// The tilts `[sky] sun_path_rotation` may take, in degrees.
@@ -967,6 +975,8 @@ struct Raw {
     post_opaque: bool,
     #[serde(default)]
     blocks: bool,
+    #[serde(default, deserialize_with = "crate::kept::dimensions")]
+    block_grid_size: Option<[u32; 3]>,
     kept: Option<crate::kept::RawKept>,
     #[serde(default)]
     resource: Vec<crate::kept::RawResource>,
@@ -1080,7 +1090,7 @@ pub(crate) fn target_name(name: &str) -> bool {
         && !name.starts_with("horizon_")
 }
 
-/// `[[post]] scale` and `output`: scales from `POST_SCALES`, below 1 only with an output,
+/// `[[post]] scale` and `output`: scales from `OUTPUT_SCALES`, below 1 only with an output,
 /// the last pass drawing the picture itself, outputs named as WGSL names no other resource
 /// takes (under `[ray_tracing]`, `ray_tracing`, nor its functions'; under `[motion]`, nor the
 /// guide's `scene_motion` and `motion_at`), each at one scale, `MAX_POST_TARGETS` at most, and
@@ -1100,9 +1110,9 @@ fn check_post_targets(
     let mut targets: Vec<(&str, f32)> = Vec::new();
     for (i, p) in post.iter().enumerate() {
         let scale = p.scale.unwrap_or(1.0);
-        if !POST_SCALES.contains(&scale) {
+        if !OUTPUT_SCALES.contains(&scale) {
             return Err(format!(
-                "{}: scale {scale} is not one of {POST_SCALES:?}",
+                "{}: scale {scale} is not one of {OUTPUT_SCALES:?}",
                 p.file
             ));
         }
@@ -1161,31 +1171,32 @@ fn check_post_targets(
             targets.len()
         ));
     }
-    // In sixteenths of a render-size `rgba16float` texture, exact: a scale's square is 16, 4 or 1
-    // of them, and a kept texture's two versions take that times its 4, 8 or 16 bytes a texel
-    // over 4, at least 1.
-    let sixteenths = |scale: f32| {
-        [16, 4, 1][POST_SCALES
+    // Count 1/128 × 1/128 tiles so even the smallest output has a nonzero cost.
+    // The scales above are exact powers of two. Kept textures have two versions.
+    const FULL: u32 = 128 * 128;
+    let tiles = |scale: f32| {
+        let level = OUTPUT_SCALES
             .iter()
             .position(|&s| s == scale)
-            .expect("a checked scale")]
+            .expect("a checked scale");
+        FULL >> (2 * level)
     };
-    let mut costs: Vec<(&str, u32)> = targets.iter().map(|&(n, s)| (n, sixteenths(s))).collect();
+    let mut costs: Vec<(&str, u32)> = targets.iter().map(|&(n, s)| (n, tiles(s))).collect();
     costs.extend(kept_targets.into_iter().map(|(n, format, scale)| {
         let bytes = u32::try_from(format.bytes()).expect("a texel's few bytes");
-        (n, sixteenths(scale) * bytes / 4)
+        (n, tiles(scale) * bytes / 4)
     }));
     let used: u32 = costs.iter().map(|c| c.1).sum();
-    if used > 16 * POST_TARGET_BUDGET {
+    if used > FULL * POST_TARGET_BUDGET {
         costs.sort_by_key(|c| std::cmp::Reverse(c.1));
         let largest: Vec<String> = (costs.iter().take(3))
-            .map(|&(n, c)| format!("{n} {}", f64::from(c) / 16.0))
+            .map(|&(n, c)| format!("{n} {}", f64::from(c) / f64::from(FULL)))
             .collect();
         return Err(format!(
             "post targets take {} render-size rgba16float textures (an `output` its scale², an \
              R-relative [[resource]] texture 2 × scale² × bytes a texel / 8); a pack may use \
              {POST_TARGET_BUDGET}; largest: {}",
-            f64::from(used) / 16.0,
+            f64::from(used) / f64::from(FULL),
             largest.join(", ")
         ));
     }
@@ -1485,6 +1496,21 @@ impl Manifest {
             return Err(err(
                 "[motion] needs a [[post]] pass: the motion guide is the post stage's".into(),
             ));
+        }
+        let block_grid_size = raw
+            .block_grid_size
+            .unwrap_or([crate::stages::BLOCK_GRID; 3]);
+        if raw.block_grid_size.is_some() && !raw.blocks {
+            return Err("block_grid_size needs blocks = true".into());
+        }
+        // Validate each dimension before multiplying. Even the largest permitted
+        // grid takes at most 16 MiB for the GPU texture and as much for staging.
+        if block_grid_size
+            .iter()
+            .any(|&s| !(32..=256).contains(&s) || s % 32 != 0)
+            || block_grid_size.iter().product::<u32>() > 4 * 1024 * 1024
+        {
+            return Err("block_grid_size needs three multiples of 32 from 32 to 256 and at most 4194304 cells".into());
         }
         if raw.blocks && raw.post.is_empty() && kept.before_world.is_empty() {
             return Err(err(
@@ -2175,6 +2201,7 @@ impl Manifest {
             motion: raw.motion,
             post_opaque: raw.post_opaque,
             blocks: raw.blocks,
+            block_grid_size,
             kept,
         })
     }

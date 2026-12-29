@@ -315,7 +315,8 @@ def install_runtime(pin, home):
         try:
             with os.fdopen(fd, 'wb') as out:
                 # mkstemp makes 0600; keep the modes a plain create gave.
-                os.fchmod(fd, 0o755 if entry.get('executable') else 0o644)
+                # Windows takes an open file here only from Python 3.13 on.
+                os.chmod(fd if os.chmod in os.supports_fd else partial, 0o755 if entry.get('executable') else 0o644)
                 digest = _fetch(raw['url'], _limit(raw), out.write)
             if digest != raw['sha1']:
                 raise SystemExit(f'{name}: checksum mismatch')
@@ -417,7 +418,7 @@ def failed(lines):
     # asynchronous log noise on slow hosts, not a failed scene command; the
     # legacy builder excludes it the same way (datafix_scene_12.FINE).
     return [l for l in lines if "can't keep up" not in l.lower()
-            and re.search(r'(Unknown|Expected|Incorrect|Invalid|Could not|Unable|Failed|That block|'
+            and re.search(r'(Unknown|Expected|Incorrect|Invalid|Could not|Unable|Failed|That block|No entity was found|'
                           r'error|Malformed|Can\'t)', l, re.I)]
 
 
@@ -507,10 +508,21 @@ class Bot:
             return False
 
     def idle(self):
+        # The pre-1.17 scene visits the End and Nether over 35 seconds. Echo
+        # the play keep-alive or the server kicks the bot before the second tp.
+        keep_alive = {
+            404: (0x21, 0x0E),  # 1.13.2
+            498: (0x20, 0x0F),  # 1.14.4
+            578: (0x21, 0x0F),  # 1.15.2
+            736: (0x20, 0x10),  # 1.16.1
+            754: (0x1F, 0x10),  # 1.16.5
+        }.get(self.protocol)
         self.sock.settimeout(1.0)
         while not self.stop.is_set():
             try:
-                self.receive()
+                pid, data = self.receive()
+                if keep_alive and pid == keep_alive[0]:
+                    self.send(keep_alive[1], data)
             except socket.timeout:
                 continue
             except (EOFError, OSError):
@@ -600,6 +612,37 @@ def build_scene(server, run, Bot, port, protocol, props, era, data_version):
     return bot
 
 
+def check_debug_spawn(world):
+    """1.13.2's debug generator must leave a complete spawn area before scene commands."""
+    import anvil_dump
+
+    data = anvil_dump.read_dat(str(world / 'level.dat'))['Data']
+    if data['DataVersion'] != 1631 or data['generatorName'] != 'debug_all_block_states':
+        raise ValueError(f'{world}: expected a 1.13.2 debug level')
+    # The server loads 25 by 25 full chunks around (0,0), surrounded by
+    # unfinished generation stages. A protochunk cannot substitute for one.
+    missing = {(x, z) for x in range(-12, 13) for z in range(-12, 13)}
+    for path in (world / 'region').glob('*.mca'):
+        for chunk in anvil_dump.region_chunks(str(path)).values():
+            level = chunk['Level']
+            if chunk['DataVersion'] == 1631 and level['Status'] in ('fullchunk', 'postprocessed'):
+                missing.discard((level['xPos'], level['zPos']))
+    if missing:
+        raise ValueError(f'{world}: missing {len(missing)} full debug spawn chunks, including {min(missing)}')
+
+
+def check_dimension_visit(world):
+    """Logout saves the player again after save-all. Check the actual input to the upgrade."""
+    import anvil_dump
+
+    path = world / 'playerdata' / f'{lab.offline_uuid(BOT)}.dat'
+    player = anvil_dump.plain(anvil_dump.read_dat(str(path)), full=True)
+    if player['Dimension'] not in (-1, 'minecraft:the_nether'):
+        raise ValueError(f'{path}: {BOT} did not reach the Nether')
+    if player['Health'] <= 0 or not player['Inventory']:
+        raise ValueError(f'{path}: {BOT} did not survive the dimension visits with its inventory')
+
+
 def build(name):
     # Older protocols probe the spawn and the available items into module
     # globals. 1.12.2 relies on the defaults; build_flat sets its own origin.
@@ -615,8 +658,16 @@ def build(name):
     work = LOCAL / 'gen' / name
     if work.exists():
         shutil.rmtree(work)
+    runtime = java(version)
+    if name == '1.13.2-debug':
+        # First generation leaves moving pistons without block entities. In
+        # 1.13.2 the temporary protochunk save then throws, but the subsequent
+        # full chunk save works. Check that save and reopen the same level
+        # before running any commands, including the checked save-all flush.
+        Server(work, jar, lab.free_port(), java=runtime, props_override=props).stop()
+        check_debug_spawn(work / 'world')
     port = lab.free_port()
-    server = Server(work, jar, port, scene.experiments(data_version), java(version), props)
+    server = Server(work, jar, port, scene.experiments(data_version), runtime, props)
     problems = []
 
     def run(command):
@@ -637,6 +688,8 @@ def build(name):
         server.stop()
     if data_version < 1631 and not props:
         scene12.fixtures(work / 'world')   # the few statistics a passive bot cannot cause, written by hand
+    elif not props and not problems and scene.world_commands(data_version):
+        check_dimension_visit(work / 'world')
     # Copy aside, then rename: an interrupted copy must not look like a finished world.
     partial = target.with_name(target.name + '.partial')
     shutil.rmtree(partial, ignore_errors=True)

@@ -727,6 +727,14 @@ pub trait PlayersBackend {
     #[access(WorldOnly)]
     fn player_connect_address(&self, player: PlayerRef) -> Option<ConnectAddress>;
     /// Side: server.
+    /// The network protocol number of the release the player's client is on: 769 for a 1.21.4
+    /// client on a server that accepts older ones, `game_protocol_version` for a client on this
+    /// build's own release and for the player running the server. Behind a Horizon proxy that
+    /// translates, it is still the client's own number, where `player_handshake` hears the
+    /// proxy's. None for a stale or unavailable player and one with no client (a fake player).
+    #[access(WorldOnly)]
+    fn player_protocol_version(&self, player: PlayerRef) -> Option<i32>;
+    /// Side: server.
     /// The stable name of a connected or acting player. None for a stale or
     /// unavailable player; displaced online players retain their identity.
     #[access(WorldOnly)]
@@ -929,6 +937,12 @@ pub trait PlayersBackend {
     /// for a stale or unavailable player.
     #[access(WorldOnly)]
     fn player_text_filtering(&self, player: PlayerRef) -> Option<bool>;
+    /// Side: server.
+    /// The connected player's latest language code from `ClientInformation.language`,
+    /// such as `en_us`. The client supplies this string. None for a stale or unavailable
+    /// player or one without a client, including a fake player.
+    #[access(WorldOnly)]
+    fn player_locale(&self, player: PlayerRef) -> Option<String>;
     /// Side: server.
     /// Whether `player_set_sleep_ignored` left the player out of the night's sleep count. False
     /// for a player never ignored. None for a stale handle or a player who isn't online.
@@ -1655,7 +1669,9 @@ pub trait PlayersBackendMut {
     /// `StackCopySlot` and `ResourceHandlerSlot`): `places[n]` is what slot `n` shows. From then
     /// on a click or shift-click on those slots, and an `ItemPlace::MenuSlot` write, go through
     /// that storage's own handler, journalled; the client sees ordinary synced slots, mirrored
-    /// after each click and each write through an `ItemPlace` of that storage, never each tick.
+    /// after each click and each write through an `ItemPlace` of that storage, never each tick;
+    /// an entity's items also after each committed transaction, so what a hopper or another
+    /// player moves through its handler shows too.
     /// A slot past `places` stays the mods' own (`native_menu_clicked`). [`MenuSlotPlace::Result`]
     /// marks a take-only result slot; input changes fire `MenuPart::menu_slot_changed`. The menu
     /// closes once a place stops resolving or a held/mod place's bound stack changes, checked

@@ -390,7 +390,10 @@ uniform! {
         /// many invocations add to one element. Only a pack with an `atomic<f32>` buffer has
         /// this field.
         has_float_atomics: u32,
-        @pad float_atomics_padding: [u32; 2],
+        /// Light levels of the main-hand (x) and off-hand (y) items, 0..15. Empty hands and
+        /// unlit items give 0. Independent of dynamic lights and material mappings. Only a
+        /// pack whose files name `held_light` has this field.
+        held_light: [u32; 2],
     }
 }
 
@@ -417,6 +420,8 @@ pub struct OptionalFrameFields {
     /// `has_float_atomics` (`FLOAT_ATOMICS_FIELDS`), when the pack declares an `atomic<f32>`
     /// buffer.
     pub float_atomics: bool,
+    /// Light levels in hand order for packs that name `held_light`.
+    pub held_light: bool,
 }
 
 impl Frame {
@@ -474,6 +479,8 @@ impl Frame {
     /// Where `has_float_atomics` is: in what was padding after `biome_key`, so the uploaded
     /// struct keeps its size.
     pub const FLOAT_ATOMICS_FIELDS: std::ops::Range<usize> = 102..103;
+    /// The last eight bytes of the biome slot.
+    pub const HELD_LIGHT_FIELDS: std::ops::Range<usize> = 103..104;
 
     /// The fields the prelude declares, by index, for a pack that asks for the scene
     /// (`[ray_tracing]`) or not, keeps resources (`[[resource]]`) or not, and whose files name
@@ -499,6 +506,7 @@ impl Frame {
             selection,
             biome_key,
             float_atomics,
+            held_light,
         } = optional;
         let skipped = |i: usize| {
             (!ray_tracing && Self::RAY_FIELDS.contains(&i))
@@ -516,6 +524,7 @@ impl Frame {
                 || (!selection && Self::SELECTION_FIELDS.contains(&i))
                 || (!biome_key && Self::BIOME_KEY_FIELDS.contains(&i))
                 || (!float_atomics && Self::FLOAT_ATOMICS_FIELDS.contains(&i))
+                || (!held_light && Self::HELD_LIGHT_FIELDS.contains(&i))
         };
         (0..Self::WGSL.fields.len())
             .filter(|&i| !skipped(i))
@@ -751,6 +760,23 @@ pub const VERTEX_INPUT: Struct = Struct {
     },
 };
 
+/// The pass is available with a vertex hook. Keep the plain 0.2 prelude byte-for-byte.
+pub const VERTEX_TRANSLUCENT: Field = Field {
+    name: "translucent",
+    ty: "bool",
+    doc: "With `[vertex]`, whether this is the translucent terrain pass, including when drawing its shadow. True for stained glass and ice as well as water.",
+};
+
+pub fn vertex_input(shaded_tint: bool, vertex: bool) -> String {
+    let mut out = shaded(&VERTEX_INPUT, shaded_tint);
+    if vertex {
+        out.truncate(out.len() - 2);
+        let f = VERTEX_TRANSLUCENT;
+        out += &format!("    {}: {},\n}}\n", f.name, f.ty);
+    }
+    out
+}
+
 /// The weather stage's input: one point of a rain or snow streak.
 pub const WEATHER_INPUT: Struct = Struct {
     name: "WeatherInput",
@@ -924,7 +950,7 @@ mod tests {
     #[test]
     fn frame_fields_carry_their_docs() {
         let wgsl = Frame::WGSL;
-        assert_eq!(wgsl.fields.len(), 103);
+        assert_eq!(wgsl.fields.len(), 104);
         assert!(wgsl.fields.iter().all(|f| !f.doc.trim().is_empty()));
         // `luminance` is a `vec3`, on the next 16 bytes, the epochs after it, then the fog's
         // two pairs and the moon's phase and day count, to the end of the next 16; the full
@@ -933,7 +959,7 @@ mod tests {
         // on the next 32, the dynamic light list and count on 272 more, `boss_battle` on the
         // 16 after that, the player state fields on the next 80, the held item on the next
         // 16, and the selection position and material on the next 32, followed by the 16 of the biome
-        // key and `has_float_atomics`.
+        // key, `has_float_atomics` and `held_light`.
         let size = std::mem::size_of::<Frame>();
         assert_eq!(size, 1376);
         assert_eq!(
@@ -942,7 +968,7 @@ mod tests {
                 784, 796, 800, 804, 808, 816, 824, 828, 832, 844, 848, 856, 864, 876, 880, 892,
                 896, 900, 904, 912, 924, 928, 944, 1200, 1216, 1232, 1236, 1240, 1244, 1248, 1252,
                 1256, 1260, 1264, 1268, 1272, 1276, 1280, 1284, 1288, 1292, 1296, 1300, 1312, 1328,
-                1344, 1360, 1364
+                1344, 1360, 1364, 1368
             ]
         );
         // The scene's two fields are only a `[ray_tracing]` pack's, the epochs only a

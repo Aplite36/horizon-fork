@@ -32,6 +32,21 @@ fn resource(name: &str, shape: &str) -> String {
     format!("[[resource]]\nname = \"{name}\"\n{shape}\nkeep = \"view\"\n")
 }
 
+#[test]
+fn size_and_workgroup_require_exact_dimensions() {
+    let pass = compute("");
+    parse(&format!("{RES}{pass}")).unwrap();
+    for size in ["[4, 4, 0]", "[4, 4, 4, 4]", "[4]"] {
+        refused(&RES.replace("[4, 4]", size), "expected 2 components");
+    }
+    for group in ["[4, 4]", "[4, 4, 1, 0]", "[4, 4, 1, 2]"] {
+        refused(
+            &pass.replace("workgroup = [4, 4, 1]", &format!("workgroup = {group}")),
+            "expected 3 components",
+        );
+    }
+}
+
 /// The design's example: a world cache, a 1×1 exposure and two histories.
 const EXAMPLE: &str = r#"
 [kept]
@@ -510,6 +525,31 @@ fn a_file_naming_a_resource_it_did_not_list_is_refused() {
                textureStore(ray_length, vec2<i32>(input.cell.xy), vec4<f32>(radiance_previous));\n    \
                }\n}\n";
     check(&example_with("ray_length.wgsl", ray)).unwrap();
+}
+
+#[test]
+fn only_post_compute_can_read_the_opted_in_shadow_sprite() {
+    let pass = compute("writes = [\"buf\"]");
+    let before = pass
+        .replace("[[post]]", "[[before_world]]")
+        .replace("compute = true\n", "");
+    let source = "fn compute(input: ComputeInput) {
+        if input.in_bounds { buf[0] = textureDimensions(horizon_shadow_sprite).x; }
+    }";
+    let last = "fn post(input: PostInput) -> vec4<f32> { return input.color; }";
+    let build = |stage: &str, enabled: bool| {
+        let manifest = format!("[shadow]\nsprite = {enabled}\n{RES}{stage}{LAST}");
+        check(&pack(&manifest, &[("c.wgsl", source), ("last.wgsl", last)]))
+    };
+    build(&pass, true).unwrap();
+    for (stage, enabled) in [(&pass, false), (&before, true)] {
+        let errors = build(stage, enabled).err().unwrap();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.to_string().contains("horizon_shadow_sprite"))
+        );
+    }
 }
 
 /// Two entries may share a file and differ in the rest: each is built as its own entry says.

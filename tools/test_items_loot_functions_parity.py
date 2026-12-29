@@ -8,8 +8,8 @@ and `data get` reports the whole block entity. The block cases replace a wool's 
 table, break it and read the dropped item. The tool cases mine one wool with each tool:
 its table has a pool per `match_tool` predicate, so the chest shows which ones hold. A black
 wool does the same for the component predicates, each of which vanilla must pass and fail. The mob
-cases roll `/loot ... kill` for a mob whose table copies its components, and an explosion breaks
-armor stands with such a table. Every record is compared whole, with no
+cases roll `/loot ... kill` for a mob whose table copies its components or saved data, and an
+explosion breaks armor stands with such a table. Every record is compared whole, with no
 masks. `test_loot_functions_parity` holds the same functions in the world's engine.
 """
 import sys
@@ -113,6 +113,12 @@ CASES = [case for case in shared.CASES if kinds(case[2]) <= SHARED] + [
         shared.patch(stored_enchantments={'minecraft:sharpness': 2}), lore('append', 'a')]),
     ('dyed and named', 'leather_boots', [
         shared.patch(dyed_color=255, custom_name={'text': 'N', 'color': 'red'}, repair_cost=3), lore('append', 'a')]),
+    ('potion on empty', 'potion', [
+        shared.patch(potion_contents={'potion': 'healing', 'custom_color': 255}),
+        shared.EMPTY, shared.SWIFT, shared.ONE]),
+    ('random potion on empty', 'potion', [
+        shared.patch(potion_contents={'custom_color': 255}), shared.EMPTY,
+        fn('set_random_potion', options=['minecraft:swiftness']), shared.ONE]),
 ]
 BLOCKS = [
     ('white', 'diamond', [lore('append', 'a')]),
@@ -214,7 +220,7 @@ COMPONENT_TOOLS = [
     'iron_axe[enchantments={sharpness:2}]', 'iron_axe[!enchantments]',
     'chest[container=[{slot:0,item:{id:"stick",components:{custom_data:{h:1b}}}}]]',
     'chest[container=[{slot:0,item:{id:"stick",components:{custom_data:{h:1}}}}]]']
-# What a killed mob drops, and which of the mob's components `copy_components` puts on it.
+# What a killed mob drops, and what its table copies from the mob.
 MOB_DROPS = {
     'chicken': ('egg', {'include': ['chicken/variant', 'minecraft:custom_data']}),
     'sheep': ('stick', {'include': ['sheep/color']}),
@@ -231,6 +237,7 @@ MOBS = [
     ('frog', 'variant:"minecraft:warm"'),
     ('villager', 'VillagerData:{type:"minecraft:desert",profession:"minecraft:none",level:1}'),
     ('zombie', 'CustomName:"Bob"'),
+    ('cow', 'data:{number:1,values:[2,3]}'),
 ]
 PACK_FILES = {
     **shared.PACK_FILES,
@@ -250,9 +257,24 @@ def loot_tables():
               for i, (_, name, functions) in enumerate(CASES)}
     for color, name, functions in BLOCKS:
         tables[f'minecraft:blocks/{color}_wool'] = table('block', name, functions, f'parity:{color}')
+    # APPEND's [] creates one child in an empty list. An index at the end
+    # never grows a list, even when getOrCreate just created its parent.
+    tables['minecraft:blocks/dropper'] = table('block', 'stick', [
+        data('{empty:[],full:[[7]],each:[{},{}],last:[{},{}]}'),
+        fn('copy_custom_data', source={'type': 'minecraft:context', 'target': 'block_entity'},
+           ops=[{'source': 'x', 'target': path, 'op': 'append'} for path in (
+               'empty[].tail[0]', 'fresh[][0]', 'missing[0]', 'full[1]', 'each[].b[0]', 'last[-1].b[0]')]),
+    ], 'parity:append_targets')
     for mob, (name, listed) in MOB_DROPS.items():
         tables[f'minecraft:entities/{mob}'] = table(
             'entity', name, fn('copy_components', source='this', **listed), f'parity:{mob}')
+    # One result per path match, including a list selected as a whole (#30874).
+    tables['minecraft:blocks/barrel'] = table('block', 'stick', [
+        data('{keep:[8]}'),
+        fn('copy_custom_data', source={'type': 'minecraft:context', 'target': 'block_entity'},
+           ops=[{'source': path, 'target': 'keep', 'op': 'append'}
+                for path in ('x', 'Items', 'Items[]')]),
+    ], 'parity:barrel')
     tables['minecraft:blocks/brown_wool'] = {'type': 'minecraft:block', 'pools': [
         {'rolls': 1, 'condition': {'type': 'minecraft:match_tool', 'predicate': predicate},
          'entries': [{'type': 'minecraft:item', 'name': f'minecraft:{drop}'}]}
@@ -263,6 +285,16 @@ def loot_tables():
             (key if i % 2 else f'minecraft:{key}'): value for key, value in predicates.items()}}},
          'entries': [{'type': 'minecraft:item', 'name': f'minecraft:{drop}'}]}
         for i, (drop, predicates) in enumerate(COMPONENT_PREDICATES.items())]}
+    # Both context provider forms read the live save, which omits the entity's own id (#30905).
+    tables['minecraft:entities/cow'] = table('entity', 'stick', [
+        data('{keep:[8]}'),
+        fn('copy_custom_data', source={'type': 'minecraft:context', 'target': 'this'},
+           ops=[{'source': 'data.number', 'target': 'number', 'op': 'replace'},
+                {'source': 'data.values', 'target': 'values', 'op': 'replace'}]),
+        fn('copy_custom_data', source='this',
+           ops=[{'source': 'Health', 'target': 'health', 'op': 'replace'},
+                {'source': 'id', 'target': 'id', 'op': 'replace'}]),
+    ], 'parity:cow')
     return tables
 
 
@@ -298,6 +330,12 @@ def program():
         cmd(f'/setblock {at} air destroy', f'{color}: break', 1)
         cmd(f'/data get entity {drops} Item', f'{color}: drop', admission=False)
         cmd(f'/kill {drops}', f'{color}: clear', admission=False)
+    drops = '@e[type=item,x=1,y=223,z=1,distance=..3,nbt={Item:{id:"minecraft:stick"}},limit=1]'
+    cmd('/setblock 1 223 1 barrel{Items:[{Slot:0b,id:"minecraft:stone",count:2}]}', 'copy custom data: place', 1)
+    cmd('/data get block 1 223 1', 'copy custom data: source', 1)
+    cmd('/setblock 1 223 1 air destroy', 'copy custom data: break', 1)
+    cmd(f'/data get entity {drops} Item', 'copy custom data: drop', 3)
+    cmd(f'/kill {drops}', 'copy custom data: clear', 1)
     # The tool `mainhand` names: a stack, for `count`.
     cmd('/item replace entity @s weapon.mainhand with stick 3', 'tools: hold', 1)
     cmd('/setblock 14 207 14 brown_wool', 'tools: place', 1)
@@ -317,8 +355,11 @@ def program():
         label = f'{i} {mob}'
         cmd(f'/summon {mob} {1 + 2 * i}.5 215 5.5 {{NoAI:1b,NoGravity:1b,Tags:["lf_mob_{i}"],{nbt}}}',
             f'{label}: summon', 1)
+        target = f'@e[tag=lf_mob_{i},limit=1]'
+        if mob == 'cow':
+            cmd(f'/data modify entity {target} data.number set value 7', f'{label}: edit', 1)
         cmd(f'/setblock {at} chest', f'{label}: place', 1)
-        cmd(f'/loot replace block {at} container.0 kill @e[tag=lf_mob_{i},limit=1]', f'{label}: roll', admission=False)
+        cmd(f'/loot replace block {at} container.0 kill {target}', f'{label}: roll', admission=False)
         cmd(f'/data get block {at}', f'{label}: chest', admission=False)
     drops = '@e[type=item,x=1,y=219,z=1,distance=..3,limit=1]'
     for i, nbt in enumerate(['CustomName:"Bob",data:{boss:1}', '']):
@@ -327,6 +368,11 @@ def program():
         cmd('/damage @e[tag=lf_stand,limit=1] 1 explosion', f'{label}: break', admission=False)
         cmd(f'/data get entity {drops} Item', f'{label}: drop', admission=False)
         cmd(f'/kill {drops}', f'{label}: clear', admission=False)
+    drops = '@e[type=item,x=9,y=223,z=1,distance=..3,nbt={Item:{id:"minecraft:stick"}},limit=1]'
+    cmd('/setblock 9 223 1 dropper', 'append targets: place', 1)
+    cmd('/setblock 9 223 1 air destroy', 'append targets: break', 1)
+    cmd(f'/data get entity {drops} Item', 'append targets: drop', 3)
+    cmd(f'/kill {drops}', 'append targets: clear', 1)
     cmd('/forceload remove 0 0 15 31', 'cleanup-force', 2)
     return ops
 

@@ -967,9 +967,38 @@ fn decoded_component(id: &str, want: &horizon_core::nbt::Tag) -> horizon_core::n
     }
     decoded
 }
+/// Whether the loot comparison knows how component `id` decodes, and each one of a stack
+/// inside it. A mod's codec isn't known, and three hold predicates with texts of their own.
+fn known_codec(id: &str, value: &horizon_core::nbt::Tag) -> bool {
+    use horizon_core::nbt::Tag;
+    fn inner(tag: &Tag) -> bool {
+        match tag {
+            Tag::List(values) => values.iter().all(inner),
+            Tag::Compound(fields) => fields.iter().all(|(key, value)| match value {
+                Tag::Compound(patch) if &*key.to_string_lossy() == "components" => {
+                    patch.iter().all(|(id, value)| {
+                        let id = id.to_string_lossy();
+                        known_codec(&full(id.trim_start_matches('!')), value)
+                    })
+                }
+                _ => inner(value),
+            }),
+            _ => true,
+        }
+    }
+    id.starts_with("minecraft:")
+        && !matches!(
+            id,
+            "minecraft:can_break" | "minecraft:can_place_on" | "minecraft:lock"
+        )
+        && inner(value)
+}
 /// Whether a wanted component equals the stack's. A prototype keeps the numbers
 /// and defaults its data file wrote, so both sides are read before comparing.
 fn same_component(id: &str, want: &horizon_core::nbt::Tag, have: &horizon_core::nbt::Tag) -> bool {
+    if known_codec(id, want) && horizon_world::loot::same_component(id, have, want) {
+        return true;
+    }
     let want = decoded_component(id, want);
     component_tag_eq(Some(&want), Some(have))
         || component_tag_eq(Some(&want), Some(&decoded_component(id, have)))
@@ -1301,15 +1330,17 @@ pub fn item(v: &Value, it: &ItemView, w: &dyn World) -> bool {
     // the stack's, both read the way a `set_components` patch is.
     for (key, want) in comps.as_object().into_iter().flatten() {
         let id = full(key);
-        if (id == "minecraft:potion_contents" && want.is_string())
+        // A view without its components knows only the potion, tested above.
+        let potion_only = it.component(&id).is_none() && it.potion.is_some();
+        if (id == "minecraft:potion_contents" && want.is_string() && potion_only)
             || (id == "minecraft:damage" && want.is_u64())
         {
             continue;
         }
-        let wanted = crate::scoreboard::json_to_tag(want);
+        let wanted = crate::item_data::component_readings(&id, want);
         if !it
             .component(&id)
-            .is_some_and(|have| same_component(&id, &wanted, have))
+            .is_some_and(|have| wanted.iter().any(|want| same_component(&id, want, have)))
         {
             return false;
         }
@@ -1346,14 +1377,17 @@ pub fn item(v: &Value, it: &ItemView, w: &dyn World) -> bool {
         && let Some(actual) = it.custom_data.as_ref()
     {
         let parsed = match pattern {
-            Value::String(s) => crate::command::snbt::parse_fully(s).ok(),
-            Value::Object(_) => Some(crate::scoreboard::json_to_tag(pattern)),
-            _ => None,
+            Value::String(s) => crate::command::snbt::parse_fully(s)
+                .ok()
+                .into_iter()
+                .collect(),
+            Value::Object(_) => crate::item_data::component_readings("custom_data", pattern),
+            _ => Vec::new(),
         };
-        let Some(pattern @ horizon_core::nbt::Tag::Compound(_)) = parsed else {
-            return false;
-        };
-        if !crate::nbt_path::compare_nbt(&pattern, Some(actual)) {
+        if !parsed.iter().any(|pattern| {
+            matches!(pattern, horizon_core::nbt::Tag::Compound(_))
+                && crate::nbt_path::compare_nbt(pattern, Some(actual))
+        }) {
             return false;
         }
     }

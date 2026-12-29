@@ -51,6 +51,9 @@ my_pack 0.1.0 (shader API 0.2): FAILED
 ```
 
 `--json` prints the same for tools (`ok`, `id`, `version`, `api`, `sha256`, `stages`, `problems`).
+Successful checks also report `buffer_bytes` and `fixed_texture_bytes`, including zero in JSON.
+These are the declared costs against the two resource limits. Fixed textures count both versions.
+The totals exclude scaled targets and do not measure GPU memory use.
 
 ## Trying a pack in the game
 
@@ -610,6 +613,7 @@ description = "Shadows and the light of blocks."   # the tooltip of the button o
 items = ["shadow_softness", "block_light"]
 ```
 
+A pack can declare up to 256 pages with up to 64 items each, counting links and empty slots.
 Every page has to be reached from the first and every option has to be on a page, or the check refuses the pack.
 
 Each `[[options]]` entry is a WGSL `override` of the same name, set when the game builds the pipeline: no text
@@ -621,6 +625,13 @@ override saturation: f32 = 1.15;   // type = "float"; bool → bool, int → i32
 
 The game shows the options on the pack's settings screen. Branches on an option are on a constant, so the GPU
 skips the side that isn't taken.
+
+For light shafts that need the sprite separately from tinted transmission, set `sprite = true` in
+`[shadow]`. In a raster or compute post pass, when `frame.has_shadow != 0u`, use
+`textureLoad(horizon_shadow_sprite, p, 0)` at the same texel `p` as `shadow_color`. It gives the nearest
+surviving translucent terrain sample before tint and colour conversion, with its sampled alpha even on
+water. Empty texels are transparent black. This adds one RGBA16Float map (32 MiB at 2048²).
+Older API 0.2 builds reject the new key. Omit it to keep the original layout.
 
 The shadow map is most of what a pack with `[shadow]` costs: each frame the terrain in the light's square is drawn again.
 Options can size it, so players pick their own quality. While `option` is off there is no map and no shadow pass

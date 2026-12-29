@@ -422,6 +422,10 @@ impl Game<'_> {
         let leaving_mod_screen = self.screen == Screen::Mod && screen != Screen::Mod;
         let abandoning_menu =
             leaving_mod_screen && screen != Screen::Inventory && self.mod_screen_menu().is_some();
+        // An overlay can close from its own opened hook, before the next touch poll.
+        if self.screen == Screen::Playing && screen != Screen::Playing {
+            self.touch_cancel_jump();
+        }
         self.screen = screen;
         if leaving_mod_screen {
             self.native_mod_screen = None;
@@ -4416,10 +4420,7 @@ impl Game<'_> {
             if !m.default_enabled {
                 self.settings.mods.default_off.insert(m.id.clone());
             }
-            self.settings.mods.info.insert(
-                m.id.clone(),
-                horizon_client::mod_list::ModInfo::of(m, package.icon.as_ref()),
-            );
+            super::mods::list_package_info(&mut self.settings.mods.info, m, package.icon.as_ref());
             Installed {
                 id: m.id.clone(),
                 title: [m.name.as_str(), " ", m.version.as_str()].concat(),
@@ -4432,9 +4433,10 @@ impl Game<'_> {
         let refused: Vec<_> = (native.refused().iter())
             .map(|package| {
                 let m = &package.manifest;
-                self.settings.mods.info.insert(
-                    m.id.clone(),
-                    horizon_client::mod_list::ModInfo::of(m, package.icon.as_ref()),
+                super::mods::list_package_info(
+                    &mut self.settings.mods.info,
+                    m,
+                    package.icon.as_ref(),
                 );
                 Installed {
                     id: m.id.clone(),

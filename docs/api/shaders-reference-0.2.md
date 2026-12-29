@@ -278,6 +278,7 @@ One corner of a block's surface, for `fn vertex(input: VertexInput) -> vec3<f32>
 | `face` | `u32` | As `MaterialInput.face`. |
 | `fluid` | `u32` | As `MaterialInput.fluid`: 0 not a fluid, 1 water, 2 lava. |
 | `shaded_tint` | `vec4<f32>` | Only in a pack whose files name `shaded_tint`: the colour vanilla multiplies the texture by with the face's shade and ambient occlusion in it, `tint.rgb * shade * ao` as vanilla's vertex carries it (vanilla multiplies them at each corner in 8-bit integers, so it is within two steps of 255 of that product); alpha 1. Draw vanilla's colour with it; `tint`, `shade` and `ao` are for lighting faces yourself, and reading them from `MaterialInput` or `VertexInput` makes the world load again when the pack starts and terrain take a third again its memory. For the cost of reading those fields on a terrain hit, see `RayHit`. On `RayHit` it is linear light. Terrain hits interpolate the baked vertex colour, entity hits use `tint.rgb * shade` and keep their `tint`'s alpha, and misses return 0. |
+| `translucent` | `bool` | With `[vertex]`, whether this is the translucent terrain pass, including when drawing its shadow. True for stained glass and ice as well as water. |
 
 Resources (bind group 3):
 
@@ -468,7 +469,7 @@ Helpers:
 - `fn shadow_distort(xy: vec2<f32>) -> vec2<f32>`: the map's distortion of a point at shadow clip `xy`.
 
 A `[[post]]` entry with `output = "<name>"` writes a target of the pack's own, at its `scale` of the
-world's size (1, 0.5 or 0.25), instead of the next pass's `previous`; the prelude of every pass declares
+world's size (1 through 1/128 in powers of two), instead of the next pass's `previous`; the prelude of every pass declares
 `var <name>: texture_2d<f32>` (group 3 from binding 32), which holds last frame's until written again (a
 pass reads a blank one in place of the target it writes).
 
@@ -480,6 +481,11 @@ With `post_opaque = true` at the manifest root, raster and compute `[[post]]` pa
 Both are at the world's render size. Use the pass's UV and the texture's dimensions when the pass runs
 at a different size. The engine captures them only when a stage reads them. `scene_color` and
 `scene_depth` still contain the scene after translucency.
+
+With `sprite = true` in `[shadow]`, raster and compute post passes can also read `horizon_shadow_sprite` (binding 87,
+`texture_2d<f32>`). While `frame.has_shadow` is 1, it holds the nearest translucent terrain sprite sample
+before vertex tint, colour conversion and fluid alpha encoding, or transparent black where none passed.
+Use the same texel as `shadow_color`. The additional map costs 8 bytes per shadow texel.
 
 ### Ray tracing
 
@@ -766,8 +772,10 @@ compute pass, `[[before_world]]` and `[[post]]` together, counted as whole workg
 
 With `blocks = true` at the manifest root (it needs a `[[post]]` or `[[before_world]]` pass), the post, compute
 and `[[before_world]]` stages whose files name one of the names below get them all; the others, and a pack
-without the key, have none of them, and pay nothing for the grid. They read a grid of 128³ blocks around the
-player's camera, one cell a block, moved in steps of 16 blocks so the camera stays near its middle. The game
+without the key, have none of them, and pay nothing for the grid. The default is 128³ blocks.
+At the root, `block_grid_size = [192, 96, 192]` sets width, height and depth. Each must be a multiple of
+32 from 32 to 256, with at most 4,194,304 cells in all. Use `textureDimensions(block_ids)` for the size.
+Each cell holds one block. The grid moves in steps of 16 blocks with the camera near its middle. The game
 builds it off the render thread when the camera moves on to another step and, at most every 100 ms, when blocks
 change or chunks load, and uploads the 16-block slices that changed; the grid can lag a frame or two behind an
 edit.
@@ -1064,6 +1072,7 @@ The frame, as `frame` in every stage. Positions and directions are in world axes
 | `selected_block_material` | `u32` | 1344 | The pack's material ID for the selected block's particle sprite, or 0 if unassigned or no block is selected. |
 | `biome_key` | `u32` | 1360 | The pack's key for the biome at the camera (`[[biomes]]`): the `key` of the first entry naming that biome, 0 when none matches or the camera's chunk isn't loaded. Only a pack with `[[biomes]]` has this field. |
 | `has_float_atomics` | `u32` | 1364 | 1 where the GPU adds to an `atomic<f32>` buffer in one instruction (Vulkan and Metal, where the GPU has it), 0 where `<name>_add` is a compare-and-swap loop, slow where many invocations add to one element. Only a pack with an `atomic<f32>` buffer has this field. |
+| `held_light` | `vec2<u32>` | 1368 | Light levels of the main-hand (x) and off-hand (y) items, 0..15. Empty hands and unlit items give 0. Independent of dynamic lights and material mappings. Only a pack whose files name `held_light` has this field. |
 
 ## Anti-aliasing
 
@@ -1109,7 +1118,7 @@ Each `[[options]]` entry sets the WGSL `override` of the same name when the pipe
 
 - 40 post passes, 1024 options, `budget.gpu_ms` up to 16.
 - Post targets: 16 `output`s, and 6 render-size `rgba16float` textures of memory with the
-  R-relative kept textures: an `output` takes its `scale`² (1, 0.25 or 0.0625), an R-relative kept texture its two
+  R-relative kept textures: an `output` takes its `scale`², an R-relative kept texture its two
   versions at their size, `2 × scale² × bytes a texel / 8` (`rgba16float` at scale 0.5 takes 0.5, `r32uint` at
   scale 1 takes 1, `rgba32float` at scale 1 takes 4).
 - The device: each pass binds the earlier `output`s beside the frame's textures, so a device's sampled textures a

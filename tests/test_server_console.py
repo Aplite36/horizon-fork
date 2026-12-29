@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.environment import patched_environment
 from tools import test_dedicated_server_parity as dedicated
 from tools import test_locator_bar_parity as locator
 from tools.test_dedicated_server_parity import Server, game_time
@@ -51,8 +52,23 @@ for reply in ['The time is 41', 'The game time is 42']:
                     server.wait_for('never printed', timeout=5)
             finally:
                 server.stop()
-                server.process.stdin.close()
                 server.process.stdout.close()
+
+    def test_stop_ends_a_server_that_closed_its_console(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root) / 'server'
+            directory.mkdir()
+            # Still running, so stop() has to write to the closed pipe.
+            script = "import os, time; os.close(0); print('closed', flush=True); time.sleep(60)"
+            server = Server([sys.executable, '-c', script], directory, 'console')
+            try:
+                server.wait_for('closed', timeout=30)
+            finally:
+                server.stop()
+                server.process.stdout.close()
+            self.assertIsNotNone(server.process.poll())
+            self.assertTrue(server.process.stdin.closed)
+            self.assertTrue(server.log.closed)
 
 
 class FlatWorld(unittest.TestCase):
@@ -65,7 +81,7 @@ class FlatWorld(unittest.TestCase):
 
     def test_busy_template_falls_back_to_a_private_world(self):
         with tempfile.TemporaryDirectory() as root, patch.object(locator.lab, 'LOCAL', Path(root)), \
-                patch.dict(os.environ, PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''), \
+                patched_environment(PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''), \
                 patch.object(locator, 'TEMPLATE_WAIT_SECONDS', 0), patch.object(locator, '_generate_world', self.generate):
             template = locator.template_dir()
             build = Path(root) / 'private'
@@ -83,7 +99,7 @@ class FlatWorld(unittest.TestCase):
 
     def test_only_the_pristine_world_is_shared_and_only_within_one_run(self):
         with tempfile.TemporaryDirectory() as root, patch.object(locator.lab, 'LOCAL', Path(root)), \
-                patch.dict(os.environ, PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''):
+                patched_environment(PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''):
             def copy(name):
                 return locator.generate_world(['java'], Path(root) / name, share=True) / 'level.dat'
 
@@ -100,7 +116,7 @@ class FlatWorld(unittest.TestCase):
 
     def test_chunk_write_variants_do_not_replace_each_other(self):
         with tempfile.TemporaryDirectory() as root, patch.object(locator.lab, 'LOCAL', Path(root)), \
-                patch.dict(os.environ, PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''), \
+                patched_environment(PARITY_SHIM_RUN='first', PARITY_SHIM_REAL_PATH='java', PARITY_SHIM_HARNESS=''), \
                 patch.object(locator, '_generate_world', self.generate):
             def copy(name):
                 world = locator.generate_world(['java'], Path(root) / name, share=True)

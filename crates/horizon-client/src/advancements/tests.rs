@@ -860,6 +860,93 @@ fn item_predicate_reads_bare_component_keys() {
     let bare = json!({"components": {"minecraft:potion_contents": "swiftness"}});
     assert!(item(&bare, &potion, &Flat));
 }
+/// `DataComponentExactPredicate.test` compares decoded values: a codec's default may be
+/// written out and a float has 32 bits, but a text or an entity's raw NBT is as written.
+#[test]
+fn exact_components_compare_decoded_values() {
+    use horizon_core::nbt::Tag;
+    let horn = |text: &str| json!({"sound_event": "a", "use_duration": 1.0, "range": 1.0, "description": text});
+    let bundled = |id: &str, value: serde_json::Value| json!([{"id": "minecraft:chest", "components": {id: value}}]);
+    let lock = |name: &str| json!({"components": {"minecraft:custom_name": name}});
+    let bee = |health: Tag| {
+        let bee = Tag::compound([("id", Tag::String("bee".into())), ("Health", health)]);
+        let bee = Tag::compound([
+            ("entity_data", bee),
+            ("ticks_in_hive", Tag::Int(1)),
+            ("min_ticks_in_hive", Tag::Int(2)),
+        ]);
+        Tag::List(vec![bee])
+    };
+    let tag = |v: serde_json::Value| crate::scoreboard::json_to_tag(&v);
+    let cases = [
+        (
+            "tooltip_display",
+            tag(json!({})),
+            tag(json!({"hide_tooltip": false})),
+            true,
+        ),
+        (
+            "tooltip_display",
+            tag(json!({})),
+            tag(json!({"hide_tooltip": true})),
+            false,
+        ),
+        (
+            "custom_model_data",
+            tag(json!({"floats": [0.1]})),
+            tag(json!({"floats": [0.10000000149], "flags": []})),
+            true,
+        ),
+        (
+            "instrument",
+            tag(horn("minecraft:x")),
+            tag(horn("x")),
+            false,
+        ),
+        // A text of a mod's component or of a lock is no id, also inside a stack.
+        (
+            "bundle_contents",
+            tag(bundled("example:label", json!("a"))),
+            tag(bundled("example:label", json!("minecraft:a"))),
+            false,
+        ),
+        (
+            "bundle_contents",
+            tag(bundled("lock", lock("a"))),
+            tag(bundled("minecraft:lock", lock("minecraft:a"))),
+            false,
+        ),
+        (
+            "bundle_contents",
+            tag(bundled("minecraft:lock", lock("a"))),
+            tag(bundled("minecraft:lock", lock("a"))),
+            true,
+        ),
+        ("bees", bee(Tag::Byte(1)), bee(Tag::Byte(1)), true),
+        ("bees", bee(Tag::Byte(1)), bee(Tag::Int(1)), false),
+    ];
+    for (id, have, want, equal) in cases {
+        let id = format!("minecraft:{id}");
+        assert_eq!(
+            same_component(&id, &want, &have),
+            equal,
+            "{id} {have:?} {want:?}"
+        );
+    }
+    // A bare potion is contents without a color.
+    let potion = |contents: serde_json::Value| ItemView {
+        id: "minecraft:potion".into(),
+        count: 1,
+        potion: Some("minecraft:healing".into()),
+        prototype: Some(tag(json!({"minecraft:potion_contents": contents}))),
+        ..Default::default()
+    };
+    let bare = json!({"components": {"minecraft:potion_contents": "healing"}});
+    let plain = json!({"potion": "minecraft:healing"});
+    let colored = json!({"potion": "minecraft:healing", "custom_color": 255});
+    assert!(item(&bare, &potion(plain), &Flat));
+    assert!(!item(&bare, &potion(colored), &Flat));
+}
 /// `JukeboxPlayablePredicate`: "Sound of Music"
 /// (`adventure/play_jukebox_in_meadows`) tests its tool with only
 /// `{"predicates": {"minecraft:jukebox_playable": {}}}`, so a stack without the
@@ -3633,4 +3720,106 @@ fn a_tick_filter_keeps_criteria_that_ask_for_an_empty_slot() {
     ] {
         assert_eq!(mask(&item), 1, "{item}");
     }
+}
+
+/// An advancement or predicate that names a crafted item's data in JSON finds it, numbers
+/// and all; also on an item from before a result's `1` became a byte.
+#[test]
+fn an_item_predicate_finds_a_crafted_items_data() {
+    let data = json!({"id": "minecraft:pig", "a": 1, "b": 0.5, "c": [300, 0.1]});
+    for id in [
+        "minecraft:custom_data",
+        "minecraft:entity_data",
+        "minecraft:block_entity_data",
+        "minecraft:bucket_entity_data",
+    ] {
+        let made = crate::crafting::Template::parse(
+            &json!({"id": "minecraft:stick", "count": 1, "components": {id: data}}),
+        )
+        .unwrap()
+        .create();
+        let mut older = crate::items::ItemStack::new("minecraft:stick", 1);
+        older
+            .data_mut()
+            .set_loot_component(id, &Some(crate::scoreboard::json_to_tag(&data)));
+        for (stack, age) in [(&made, "crafted now"), (&older, "crafted before")] {
+            let view = ItemView::of(stack, None);
+            let exact = |want: &Value| item(&json!({"components": {id: want}}), &view, &Flat);
+            assert!(exact(&data), "{id}, {age}, exact");
+            assert!(
+                !exact(&json!({"id": "minecraft:pig", "a": 2})),
+                "{id}, {age}"
+            );
+            if id == "minecraft:custom_data" {
+                let part = |want: Value| item(&json!({"predicates": {id: want}}), &view, &Flat);
+                assert!(part(json!({"a": 1})), "{id}, {age}, a part");
+                assert!(part(json!({"b": 0.5})), "{id}, {age}, a part");
+                assert!(!part(json!({"a": 2})), "{id}, {age}");
+            }
+        }
+    }
+}
+
+/// The same for a crafted item inside a bundle.
+#[test]
+fn a_bundle_predicate_finds_a_crafted_items_data() {
+    let find = |inside: &serde_json::Value, a: i32| {
+        let mut bundle = crate::items::ItemStack::new("minecraft:bundle", 1);
+        let contents = crate::item_data::item_json_to_tag(&json!([inside]));
+        let id = "minecraft:bundle_contents";
+        bundle.data_mut().set_loot_component(id, &Some(contents));
+        let want = json!({"components": {"minecraft:custom_data": {"a": a}}});
+        let want = json!({"predicates": {id: {"items": {"contains": [want]}}}});
+        item(&want, &ItemView::of(&bundle, None), &Flat)
+    };
+    let stick = json!({"id": "minecraft:stick", "count": 1,
+        "components": {"minecraft:custom_data": {"a": 1}}});
+    assert!(find(&stick, 1));
+    assert!(!find(&stick, 2));
+}
+
+/// Items are counted by whether either reading of the numbers fits each, not by one reading for all.
+#[test]
+fn a_bundle_predicate_counts_items_of_any_age() {
+    use horizon_core::nbt::Tag;
+
+    let data = json!({"a": 1});
+    let id = "minecraft:bundle_contents";
+    let old = crate::scoreboard::json_to_tag(&data);
+    let new = horizon_core::json_nbt::json_to_tag(&data).unwrap();
+    assert_ne!(old, new);
+    let holds = |inside: &[&Tag], test: &serde_json::Value, count: i32| {
+        let sticks = inside.iter().map(|data| {
+            let components = Tag::compound([("minecraft:custom_data", (*data).clone())]);
+            Tag::compound([
+                ("id", Tag::String("minecraft:stick".into())),
+                ("count", Tag::Int(1)),
+                ("components", components),
+            ])
+        });
+        let mut bundle = crate::items::ItemStack::new("minecraft:bundle", 1);
+        let contents = Tag::List(sticks.collect());
+        bundle.data_mut().set_loot_component(id, &Some(contents));
+        let want = json!({"items": {"count": [{"test": test, "count": count}]}});
+        item(
+            &json!({"predicates": {id: want}}),
+            &ItemView::of(&bundle, None),
+            &Flat,
+        )
+    };
+    for matcher in ["components", "predicates"] {
+        let test = json!({matcher: {"minecraft:custom_data": data}});
+        for inside in [vec![], vec![&old], vec![&new], vec![&old, &new, &new]] {
+            for count in 0..5 {
+                assert_eq!(
+                    holds(&inside, &test, count),
+                    count as usize == inside.len(),
+                    "{matcher}, {inside:?}, {count}"
+                );
+            }
+        }
+    }
+    // Text is read one way.
+    let test = json!({"predicates": {"minecraft:custom_data": "{a:1}"}});
+    assert!(holds(&[&old, &new], &test, 1));
 }

@@ -792,7 +792,11 @@ impl Game<'_> {
         if driven.contains(&id) {
             let mut b = self.boats[i].clone();
             self.boat_stuck_in_blocks(&mut b);
+            let ticks = self.ticks;
             self.boats.update(i, |boat| {
+                // The guest supplies movement, but this is still the boat's
+                // server tick for `ServerLevel.tickPassenger`.
+                boat.last_tick = Some(ticks);
                 boat.stuck = b.stuck;
                 boat.fall_distance = b.fall_distance;
             });
@@ -1786,7 +1790,8 @@ impl Game<'_> {
     }
     /// Whether a spectator must be refused this boat's menu.
     pub(super) fn boat_loot_pending(&self, id: u32) -> bool {
-        (self.persist.raw.get(&id)).is_some_and(|tag| horizon_client::save::PendingContainerLoot::from_tag(tag).is_some())
+        (self.persist.raw.get(&id))
+            .is_some_and(|tag| horizon_client::save::PendingContainerLoot::from_tag(tag).is_some())
     }
 
     /// Existing boat access routes all use the shared unpack operation.
