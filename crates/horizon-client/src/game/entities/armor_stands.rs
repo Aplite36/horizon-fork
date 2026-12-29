@@ -1757,12 +1757,13 @@ impl Game<'_> {
                 a.fall_flying = false;
             }
         }
-        let (world, registry, facts, collision, climbing) = (
+        let (world, registry, facts, collision, climbing, movement) = (
             &self.world,
             self.pack.assets.registry,
             self.res.facts(),
             self.collision,
             world_climbing!(self),
+            world_movement!(self),
         );
         let mut scene = horizon_client::collisions::SceneCollisions {
             world,
@@ -1803,6 +1804,7 @@ impl Game<'_> {
         if let Some(step) = a.tick_move_looking(
             &mut scene,
             facts,
+            Some(movement),
             climbing,
             medium,
             Some(self.border.geometry()),
@@ -1812,6 +1814,7 @@ impl Game<'_> {
         ) {
             // LivingEntity.aiStep: `travel` first, then the blocks' push.
             a.tick_settle(medium, step);
+            a.slime_step_on(world, facts, movement);
             a.push_by_bubble_column_over(world, registry, facts, collision, |pos| tops.push(pos));
         }
         let section_step = (a.id, a.previous, a.position);

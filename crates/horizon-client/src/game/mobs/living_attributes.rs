@@ -15,6 +15,14 @@ use horizon_world::attributes::{
 use std::convert::Infallible;
 use std::sync::Arc;
 
+/// What a stand's own move reads of its attributes (`ArmorStand::tick_move_looking`).
+const MOVE_ATTRIBUTES: [&str; 4] = [
+    "minecraft:gravity",
+    "minecraft:bounciness",
+    "minecraft:air_drag_modifier",
+    "minecraft:movement_efficiency",
+];
+
 /// One mob's `collectEquipmentChanges`: each slot whose stack is not the one
 /// the map holds swaps the old stack's attribute modifiers for the new one's,
 /// full stacks with their components compared, as the tick's pass and a write
@@ -241,12 +249,13 @@ impl Game<'_> {
         }
     }
 
-    /// Builds the live map of every stand whose saved or written gravity no
-    /// map holds yet, before the stands tick: a stand's fall reads
-    /// `LivingEntity.getDefaultGravity` (the `minecraft:gravity` attribute)
-    /// from its first tick, not the 0.08 a mapless stand answers. The stands
-    /// tick before the equipment pass, which then reuses the built maps. A
-    /// built map is kept, so a stand that names no gravity costs one check,
+    /// Builds the live map of every stand with a saved or written attribute of
+    /// [`MOVE_ATTRIBUTES`] that no map holds yet, before the stands tick: a
+    /// stand's fall reads `LivingEntity.getDefaultGravity` (the
+    /// `minecraft:gravity` attribute) from its first tick, not the 0.08 a
+    /// mapless stand answers, and its bounce and block speed read the others.
+    /// The stands tick before the equipment pass, which then reuses the built
+    /// maps. A built map is kept, so a stand that names none costs one check,
     /// looked at without a `&mut` (which the list counts as a touch).
     pub(in crate::game) fn build_stand_gravity_maps(&self) {
         if self.remote.is_some() || self.options.execution_role.is_client() {
@@ -254,7 +263,11 @@ impl Game<'_> {
         }
         let catalog = self.motion.attributes.clone();
         for a in &self.armor_stands {
-            if a.live.built().is_none() && a.live.unbuilt_names("minecraft:gravity") {
+            if a.live.built().is_none()
+                && MOVE_ATTRIBUTES
+                    .iter()
+                    .any(|name| a.live.unbuilt_names(name))
+            {
                 let _ = a.live.read(
                     &catalog,
                     "minecraft:armor_stand",

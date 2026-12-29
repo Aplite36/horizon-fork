@@ -147,6 +147,7 @@ fn slime_at(world: &World, facts: &BlockFacts, position: BlockPos) -> bool {
     slime_support_name(block, moving_moved)
 }
 
+pub mod body_blocks;
 mod fluids;
 mod item_damage;
 pub use item_damage::ItemHits;
@@ -158,6 +159,7 @@ mod item_move;
 mod item_no_physics;
 pub mod nameplate;
 mod obstacles;
+mod stand_blocks;
 pub use fluids::{
     fall_reset_hit, fluid_flow, update_entity_fluids, update_entity_fluids_with_budget,
     update_entity_water, water_clip,
@@ -485,16 +487,7 @@ impl crate::entity_rules::EntityRules for ArmorStand {
     /// the built map's computed gravity (base 0.08 with its modifiers), 0.08
     /// while no map holds one.
     fn get_default_gravity(&self) -> f64 {
-        self.live
-            .built()
-            .and_then(|map| {
-                map.value_of(
-                    "minecraft:gravity",
-                    horizon_world::attribute_map::ValueKind::Computed,
-                )
-                .ok()
-            })
-            .unwrap_or(0.08)
+        self.attribute_or("minecraft:gravity", 0.08)
     }
     /// The code's reading of `Entity.isPushedByFluid` for a marker stand: it
     /// takes no fluid push and is never in water.
@@ -2371,6 +2364,9 @@ pub struct ArmorStand {
     pub stuck: Vec3,
     /// Last equipment seen by `collectEquipmentChanges`; not saved to NBT.
     pub enchantment_equipment: horizon_items::equipment::Equipment,
+    /// Its boots' Soul Speed is active (`LivingEntity.activeLocationDependentEnchantments`),
+    /// so the block under it does not slow it; not saved to NBT.
+    pub soul_speed: bool,
     /// The live attribute map (`AttributeMap`), built when an item with
     /// attribute modifiers is worn or it is read.
     pub live: crate::living_attributes::LivingAttributes,
@@ -2869,6 +2865,7 @@ impl ArmorStand {
             enchantment_fall_distance: 0.0,
             stuck: Vec3::ZERO,
             enchantment_equipment: Default::default(),
+            soul_speed: false,
             live: Default::default(),
             first_tick: true,
             support: Default::default(),
@@ -3302,6 +3299,7 @@ impl ArmorStand {
         self.tick_move_looking(
             scene,
             facts,
+            None,
             climbing,
             medium,
             border,
@@ -3313,10 +3311,12 @@ impl ArmorStand {
     /// [`ArmorStand::tick_move`], with `after_move` run where `Entity.move` calls
     /// `checkFallDamage`: after the move, before a collided axis loses its speed (and before
     /// the travel's drag and gravity), so a current it adds is treated as the mob's is.
+    /// Without `blocks` (a stand moved on its own) no block bounces or slows it.
     pub fn tick_move_looking(
         &mut self,
         scene: &mut crate::collisions::SceneCollisions,
         facts: &BlockFacts,
+        blocks: Option<&horizon_world::movement_properties::BoundMovementProperties>,
         climbing: &horizon_world::climbing::ClimbingRegistry<'_>,
         medium: StandMedium,
         border: Option<&BorderGeometry>,
@@ -3424,16 +3424,29 @@ impl ArmorStand {
             self.velocity = velocity;
             after_move(self);
             velocity = self.velocity;
-            if (wanted.x - moved.x).abs() >= f64::from(1.0e-5_f32) {
-                horizontal_collision = true;
-                velocity.x = 0.0;
-            }
-            if moved.y != wanted.y {
-                velocity.y = 0.0;
-            }
-            if (wanted.z - moved.z).abs() >= f64::from(1.0e-5_f32) {
-                horizontal_collision = true;
-                velocity.z = 0.0;
+            let blocked = horizon_world::entity_move::horizontal_axis_blocked;
+            let (hit_x, hit_z) = (blocked(wanted.x, moved.x), blocked(wanted.z, moved.z));
+            horizontal_collision = hit_x || hit_z;
+            if let Some(blocks) = blocks {
+                velocity = self.on_blocks(scene.world, facts, blocks).restitute(
+                    self.bounce_rules(),
+                    velocity,
+                    wanted,
+                    moved,
+                );
+                // Entity.move's last step: soul sand and honey slow the stand.
+                let factor = self.block_speed_factor(scene.world, blocks, context);
+                velocity = horizon_world::entity_move::scale_by_block_speed(velocity, factor);
+            } else {
+                if hit_x {
+                    velocity.x = 0.0;
+                }
+                if moved.y != wanted.y {
+                    velocity.y = 0.0;
+                }
+                if hit_z {
+                    velocity.z = 0.0;
+                }
             }
         }
         if !gliding

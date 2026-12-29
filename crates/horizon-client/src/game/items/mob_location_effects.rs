@@ -192,6 +192,49 @@ impl Game<'_> {
         }
     }
 
+    /// Soul Speed's part of a stand's `runLocationChangedEffects`, for the slots in `run`: while
+    /// it is active soul sand does not slow the stand, as vanilla adds 1.0 to its
+    /// `movement_efficiency`. A `changed` slot first stops the effects of what it held. Nothing
+    /// else of the enchantment reaches a stand yet.
+    pub(super) fn stand_soul_speed(&mut self, index: usize, changed: [bool; 8], run: [bool; 8]) {
+        let a = &self.armor_stands[index];
+        let mut active = a.soul_speed && !changed[FEET];
+        let runs = self
+            .stations()
+            .enchantments
+            .get(SOUL_SPEED)
+            .is_some_and(|def| {
+                (0..8).any(|i| {
+                    run[i]
+                        && slot_matches(&def.slots, SLOT_NAMES[i])
+                        && (a.equipment[i].as_ref())
+                            .is_some_and(|stack| stack.enchantment_level(SOUL_SPEED) > 0)
+                })
+            });
+        if runs {
+            let on = horizon_client::motion::block_support_at(
+                &self.world,
+                self.world_movement(),
+                a.position,
+                a.support.supporting_block,
+                horizon_world::movement_support::MOVEMENT_SUPPORT_OFFSET,
+            );
+            let name = &self
+                .res
+                .facts()
+                .get(self.world.block(on.x, on.y, on.z))
+                .name;
+            let on_soul = world_items!(self)
+                .block_tags
+                .get("minecraft:soul_speed_blocks")
+                .is_some_and(|blocks| blocks.contains(&**name));
+            active = a.vehicle.is_none() && !a.fall_flying && (on_soul || (active && !a.on_ground));
+        }
+        if active != a.soul_speed {
+            self.armor_stands[index].soul_speed = active;
+        }
+    }
+
     /// `EnchantmentAttributeEffect.onDeactivated`: Soul Speed's modifiers come off.
     fn stop_mob_soul_speed(&mut self, state: &mut LocationEffects) {
         state.soul_speed = 0;
