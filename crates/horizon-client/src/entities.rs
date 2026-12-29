@@ -2364,9 +2364,9 @@ pub struct ArmorStand {
     pub stuck: Vec3,
     /// Last equipment seen by `collectEquipmentChanges`; not saved to NBT.
     pub enchantment_equipment: horizon_items::equipment::Equipment,
-    /// Its boots' Soul Speed is active (`LivingEntity.activeLocationDependentEnchantments`),
-    /// so the block under it does not slow it; not saved to NBT.
-    pub soul_speed: bool,
+    /// What its boots' Soul Speed adds to its `movement_efficiency` while it is active
+    /// (`LivingEntity.activeLocationDependentEnchantments`); not saved to NBT.
+    pub soul_speed: Option<f64>,
     /// The live attribute map (`AttributeMap`), built when an item with
     /// attribute modifiers is worn or it is read.
     pub live: crate::living_attributes::LivingAttributes,
@@ -2865,7 +2865,7 @@ impl ArmorStand {
             enchantment_fall_distance: 0.0,
             stuck: Vec3::ZERO,
             enchantment_equipment: Default::default(),
-            soul_speed: false,
+            soul_speed: None,
             live: Default::default(),
             first_tick: true,
             support: Default::default(),
@@ -3232,7 +3232,7 @@ impl ArmorStand {
                 wanted,
                 self.pitch,
                 self.yaw,
-                self.get_gravity(),
+                self.effective_gravity(clamped.y <= 0.0),
             );
         } else if climbable {
             // LivingEntity.handleOnClimbable; suppressing slide is Player-only.
@@ -3366,7 +3366,11 @@ impl ArmorStand {
             )
             .unwrap_or(false)
         };
-        if climbable {
+        // LivingEntity.aiStep resets it before the travel, and the climb in it.
+        if climbable
+            || self.has_effect("minecraft:slow_falling")
+            || self.has_effect("minecraft:levitation")
+        {
             self.enchantment_fall_distance = 0.0;
         }
         // After the climb: powder snow reads the fall `handleOnClimbable` may have forgotten.
@@ -3420,7 +3424,7 @@ impl ArmorStand {
             );
             self.on_ground = wanted.y < 0.0 && moved.y > wanted.y;
             // Entity.setOnGroundWithMovement: the block under the feet.
-            self.ground_support(scene, wanted);
+            self.ground_support(scene, moved);
             self.velocity = velocity;
             after_move(self);
             velocity = self.velocity;
@@ -3471,8 +3475,8 @@ impl ArmorStand {
     /// border and `entities` (the boxes `getEntityCollisions` gives the stand)
     /// cut the move short, a move cut to almost nothing is not made, and an
     /// axis that hits something loses its speed
-    /// (`restituteMovementAfterCollisions`: a stand does not bounce, so the
-    /// speed becomes `-speed * 0`). The move sets `on_ground` and the block
+    /// (`restituteMovementAfterCollisions` without the bounce of the block or
+    /// of the stand's own `bounciness`: the speed becomes `-speed * 0`). The move sets `on_ground` and the block
     /// under the feet itself, as `Entity.move` does after any move: the
     /// stand's own travel this tick runs before the push when it joined
     /// before the shulker and after it when it joined after (the game's
@@ -3656,7 +3660,12 @@ impl ArmorStand {
             gliding,
         } = step;
         let velocity = self.velocity;
-        let gravity = self.get_gravity();
+        // `travelInFluid` reads it before the move, `travelInAir` after it.
+        let gravity = self.effective_gravity(if medium == StandMedium::Air {
+            velocity.y <= 0.0
+        } else {
+            falling
+        });
         self.velocity = if let StandMedium::Lava { shallow } = medium {
             // travelInLava: halve it (a shallow lava also slows the fall by
             // 0.8 with `getFluidFallingAdjustedMovement`), then sink by
@@ -3681,7 +3690,7 @@ impl ArmorStand {
             // already nearly stopped).
             let slow = f64::from(0.8f32);
             let y = velocity.y * slow;
-            let sink = self.get_gravity() / 16.0;
+            let sink = gravity / 16.0;
             let adjusted = if falling && (y - 0.005).abs() >= 0.003 && (y - sink).abs() < 0.003 {
                 -0.003
             } else {
@@ -3691,10 +3700,10 @@ impl ArmorStand {
         } else if gliding {
             velocity
         } else {
-            let drag = f64::from(friction * 0.91f32);
+            let drag = f64::from(friction * self.air_drag(0.91));
             Vec3::new(
                 velocity.x * drag,
-                (velocity.y - self.get_gravity()) * f64::from(0.98f32),
+                (velocity.y - gravity) * f64::from(self.air_drag(0.98)),
                 velocity.z * drag,
             )
         };

@@ -1352,6 +1352,7 @@ impl Game<'_> {
         // stand whose saved gravity no map holds yet builds its map before
         // any stand falls, so its first tick already reads it.
         self.build_stand_gravity_maps();
+        self.collect_stand_equipment();
         // ServerLevel.tick: only entities in entity-ticking chunks tick.
         let ticking = self.entity_ticking_area();
         let mut round = self.native_tick_round();

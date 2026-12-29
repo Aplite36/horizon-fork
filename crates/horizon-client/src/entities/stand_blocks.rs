@@ -36,18 +36,31 @@ impl ArmorStand {
         }
     }
 
+    /// `LivingEntity.getEffectiveGravity`: Slow Falling holds a `falling` stand's at 0.01.
+    pub fn effective_gravity(&self, falling: bool) -> f64 {
+        let gravity = self.get_gravity();
+        if falling && self.has_effect("minecraft:slow_falling") {
+            gravity.min(0.01)
+        } else {
+            gravity
+        }
+    }
+
+    /// Its `air_drag_modifier` attribute.
+    pub fn air_drag_modifier(&self) -> f32 {
+        self.attribute_or("minecraft:air_drag_modifier", 1.0) as f32
+    }
+
+    /// `LivingEntity.computeModifiedFriction` of an air drag.
+    pub(super) fn air_drag(&self, drag: f32) -> f32 {
+        (1.0 - (1.0 - drag) * self.air_drag_modifier()).clamp(0.0, 1.0)
+    }
+
     /// `LivingEntity`'s `getEffectiveGravity`, `getAirDrag` and `getEntityBounciness`.
     pub(super) fn bounce_rules(&self) -> BounceRules {
-        let slow = self.velocity.y <= 0.0
-            && self
-                .effects
-                .iter()
-                .any(|e| e.id == "minecraft:slow_falling");
-        let gravity = self.get_gravity();
-        let modifier = self.attribute_or("minecraft:air_drag_modifier", 1.0) as f32;
         BounceRules {
-            gravity: if slow { gravity.min(0.01) } else { gravity },
-            air_drag: (1.0 - (1.0 - 0.98_f32) * modifier).clamp(0.0, 1.0),
+            gravity: self.effective_gravity(self.velocity.y <= 0.0),
+            air_drag: self.air_drag(0.98),
             bounciness: self.attribute_or("minecraft:bounciness", 0.0),
             living: true,
         }
@@ -60,10 +73,6 @@ impl ArmorStand {
         blocks: &BoundMovementProperties,
         context: &LoopContext,
     ) -> f32 {
-        // Its `movement_efficiency` of 1.0, which no attribute map of a stand holds yet.
-        if self.soul_speed {
-            return 1.0;
-        }
         let factor = crate::motion::block_speed_factor_at(
             world,
             blocks,
@@ -71,7 +80,9 @@ impl ArmorStand {
             self.position,
             self.support.supporting_block,
         );
-        let efficiency = self.attribute_or("minecraft:movement_efficiency", 0.0) as f32;
+        // Soul Speed's own modifier is not in the attribute map.
+        let own = self.attribute_or("minecraft:movement_efficiency", 0.0);
+        let efficiency = (own + self.soul_speed.unwrap_or(0.0)).clamp(0.0, 1.0) as f32;
         factor + efficiency * (1.0 - factor)
     }
 

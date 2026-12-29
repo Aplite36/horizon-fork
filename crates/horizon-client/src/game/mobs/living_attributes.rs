@@ -197,24 +197,15 @@ pub(in crate::game) fn write_unspawned_attribute(
 }
 
 impl Game<'_> {
-    /// `LivingEntity.tick`'s `collectEquipmentChanges` for what the server
-    /// simulates besides players: each slot whose item is not the one the map
-    /// holds swaps the old item's attribute modifiers for the new one's. An
-    /// entity that changed nothing costs a compare of its eight slots, and
-    /// one that wears nothing and never wore anything is skipped outright.
-    pub(super) fn tick_equipment_attributes(&mut self) {
+    /// `LivingEntity.tick`'s `detectEquipmentUpdates` for the armor stands: before their move,
+    /// which reads the attributes, and again with the other entities' pass.
+    pub(in crate::game) fn collect_stand_equipment(&mut self) {
         if self.remote.is_some() || self.options.execution_role.is_client() {
             return;
         }
         let catalog = self.motion.attributes.clone();
         let items = world_items!(self);
         let enchantments = &*world_stations!(self).enchantments;
-        for m in self.mobs.iter_mut().filter(|m| !m.removed) {
-            if m.extra.equipment.is_empty() && !m.extra.live.has_worn() {
-                continue;
-            }
-            collect_equipment(&catalog, items, enchantments, m);
-        }
         for i in 0..self.armor_stands.len() {
             // Looked at without a `&mut`, which the list counts as a touch: most stands wear
             // nothing and never did.
@@ -232,6 +223,27 @@ impl Game<'_> {
                 Vec::new,
             );
             warn_failed(a.id, "minecraft:armor_stand", changed);
+        }
+    }
+
+    /// `LivingEntity.tick`'s `collectEquipmentChanges` for what the server
+    /// simulates besides players: each slot whose item is not the one the map
+    /// holds swaps the old item's attribute modifiers for the new one's. An
+    /// entity that changed nothing costs a compare of its eight slots, and
+    /// one that wears nothing and never wore anything is skipped outright.
+    pub(super) fn tick_equipment_attributes(&mut self) {
+        if self.remote.is_some() || self.options.execution_role.is_client() {
+            return;
+        }
+        self.collect_stand_equipment();
+        let catalog = self.motion.attributes.clone();
+        let items = world_items!(self);
+        let enchantments = &*world_stations!(self).enchantments;
+        for m in self.mobs.iter_mut().filter(|m| !m.removed) {
+            if m.extra.equipment.is_empty() && !m.extra.live.has_worn() {
+                continue;
+            }
+            collect_equipment(&catalog, items, enchantments, m);
         }
         for d in self.dragon.iter_mut() {
             if d.equipment.is_empty() && !d.live.has_worn() {

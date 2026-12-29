@@ -27,6 +27,8 @@ fn moved(game: &mut Game<'_>, block: &str, along: f64, down: f64) -> [[f64; 2]; 
     let delta = cart.velocity;
     game.move_cart(&mut cart, delta);
     assert!(boat.on_ground && cart.on_ground);
+    // AbstractBoat.checkFallDamage runs after the bounce.
+    assert_eq!(boat.last_yd, boat.velocity.y);
     [boat.velocity, cart.velocity].map(|v| [v.x, v.y])
 }
 

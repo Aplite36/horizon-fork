@@ -553,8 +553,6 @@ impl Game<'_> {
                 None,
                 &mut b.support,
             );
-            // checkFallDamage saves lastYd before the collisions below zero it.
-            b.last_yd = b.velocity.y;
             // `Entity.applyEffectsFromBlocks` sums the drop from the positions.
             b.fall_distance = self.boat_fall(&b, b.position.y - from_y);
             let rules = BounceRules {
@@ -567,6 +565,8 @@ impl Game<'_> {
             b.velocity = self
                 .on_blocks(b.position, b.support.supporting_block)
                 .restitute(rules, b.velocity, movement, moved);
+            // checkFallDamage saves lastYd from applyEffectsFromBlocks, after the whole move.
+            b.last_yd = b.velocity.y;
         }
         // AbstractBoat.tick's applyEffectsFromBlocks: powder snow or a cobweb makes the
         // boat stuck, which slows its next move, and resets its fall.
