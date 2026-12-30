@@ -378,6 +378,43 @@ fn refresh_dimensions_fudges_a_mob_whose_grown_box_no_longer_fits() {
     });
 }
 
+/// A mod that holds a horse at one size at every age: a feed that grows it up does not move it.
+#[test]
+#[ignore = "daily"]
+fn a_fed_horse_that_a_mod_keeps_small_stays_beside_a_wall() {
+    let size = Arc::new(Mutex::new([0.9, 1.0, 0.8]));
+    let mods = vec![mod_api::ModEntry::new("set_size", Box::new(SetSize(size)))].into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            let id = game
+                .spawn_mob_spawned(
+                    "horse",
+                    [8.5, 64.0, 8.5],
+                    crate::game::creatures::SpawnSite::Plain,
+                )
+                .unwrap();
+            let i = game.mobs.iter().position(|m| m.id == id).unwrap();
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            game.world.set(9, 64, 8, stone).unwrap();
+            game.mobs[i].age = 1;
+            horizon_client::mobs::finalize::set_age(&mut game.mobs[i], -100, None);
+            game.native_mob_sizes();
+            let before = game.mobs[i].position;
+            assert_eq!(game.age_up_fed_mount(i, 20), Some(i));
+            assert!(!game.mobs[i].is_baby());
+            assert_eq!(game.mobs[i].position, before);
+        })
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn refresh_dimensions_reports_a_grown_mobs_section_crossing() {

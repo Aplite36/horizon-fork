@@ -570,7 +570,11 @@ impl Game<'_> {
     /// `refreshDimensions` of its new size, which moves it clear of the blocks around it, before
     /// `forcedAge` sets its age. Returns where the mount is in the list after the mods told of
     /// that move, or None when it is gone.
-    pub(super) fn age_up_fed_mount(&mut self, index: usize, seconds: i32) -> Option<usize> {
+    pub(in crate::game) fn age_up_fed_mount(
+        &mut self,
+        index: usize,
+        seconds: i32,
+    ) -> Option<usize> {
         let m = &mut self.mobs[index];
         let id = m.id;
         let (old_w, old_h, _) = m.dims();
@@ -579,7 +583,7 @@ impl Game<'_> {
         if age < 0 {
             return Some(index);
         }
-        self.fudge_grown_mob(index, old_w, old_h);
+        self.mob_size_changed(index, old_w, old_h);
         let index = self.feeding_animal_index(index, id)?;
         let m = &mut self.mobs[index];
         let forced_age = m.extra.forced_age;

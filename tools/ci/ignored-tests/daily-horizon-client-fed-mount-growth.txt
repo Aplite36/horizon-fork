@@ -1,0 +1,1 @@
+horizon-client game::entity_sizes::tests::a_fed_horse_that_a_mod_keeps_small_stays_beside_a_wall lib daily resources
