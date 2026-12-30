@@ -12,6 +12,10 @@ def install(world, jar):
     with zipfile.ZipFile(jar) as archive:
         soul_speed = json.loads(archive.read(name))
     soul_speed['slots'] = ['armor']
+    # Without the 4% chance to wear the piece, which would destroy boots that are broken already.
+    effects = soul_speed['effects']['minecraft:location_changed']
+    effects[:] = [effect for effect in effects if effect['effect']['type'] != 'minecraft:change_item_damage']
+    assert len(effects) == 1, 'vanilla changed soul_speed.json'
     parts = [part for effect in soul_speed['effects']['minecraft:location_changed']
              for part in effect['effect'].get('effects', ())]
     efficiency = [part for part in parts if part.get('attribute') == 'minecraft:movement_efficiency']
@@ -38,11 +42,13 @@ def cases(cmd, setup):
              (tuple(pieces), (('legs', None), ('chest', None))), ((), (('head', 'helmet'),)),
              (('feet',), (('head', 'helmet'),)), (('head',), (('head', None), ('feet', 'boots'))),
              (('feet',), (('feet', 'broken'),)), (('feet',), (('feet', 'broken'),)),
-             (('feet', 'head'), ()), (('feet', 'head'), ()), (('feet', 'head'), ())]
+             (('feet', 'head'), ()), (('feet', 'head'), ()), (('feet', 'head'), ()),
+             ((), (('feet', 'copy'),)), ((), (('feet', 'copy'),)), ((), (('feet', 'copy'),))]
     # Other modifiers of the same attribute, by lane: vanilla adds Soul Speed before the multipliers and the bounds.
     modifiers = {15: '-0.5 add_multiplied_total', 16: '-0.25 add_value', 17: '1 add_multiplied_base'}
-    # In this lane a new block and the change of equipment come in one tick.
-    new_block = 14
+    # In these lanes a new block and the change of equipment come in one tick. A `copy` is of the
+    # broken boots of lane 14, because `/item replace ... with` refuses full damage.
+    new_block, plain_boots = (14, 18, 19), 19
     step = 4
     depth = len(lanes) * step
     chunks = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-1, 2) for dz in range(-1, (depth >> 4) + 2)]
@@ -56,6 +62,8 @@ def cases(cmd, setup):
         ops.append(cmd(f'/summon armor_stand {x0 + 2}.5 {y0 - 0.125} {z0 + n * step + 1}.5 '
                        f'{{UUID:[I;{0xd0e2},0,{n + 1},1]}}', expect_result=1))
         ops += setup(*(f'/item replace entity {uuids[n]} armor.{slot} with {_item(pieces[slot])}' for slot in worn))
+        if n == plain_boots:
+            ops += setup(f'/item replace entity {uuids[n]} armor.feet with minecraft:diamond_boots')
         if n in modifiers:
             ops += setup(f'/attribute {uuids[n]} minecraft:movement_efficiency modifier add horizon:test {modifiers[n]}')
     ops.append({'op': 'tick', 'n': 2})
@@ -64,9 +72,11 @@ def cases(cmd, setup):
             for uuid, (_, changes) in zip(uuids, lanes):
                 ops += [cmd(f'/item modify entity {uuid} armor.{slot} {{type:"minecraft:set_damage",damage:0}}'
                             if piece == 'broken' else
+                            f'/item replace entity {uuid} armor.{slot} from entity {uuids[14]} armor.feet'
+                            if piece == 'copy' else
                             f'/item replace entity {uuid} armor.{slot} with {_item(piece) if piece else "air"}',
                             expect_result=1) for slot, piece in changes]
-            ops += setup(f'/execute as {uuids[new_block]} at @s run tp @s ~1 ~ ~')
+            ops += setup(*(f'/execute as {uuids[n]} at @s run tp @s ~1 ~ ~' for n in new_block))
         # Each round starts with the same speed, so that every one shows the slowing.
         ops += [cmd(f'/data merge entity {uuid} {{Motion:[0.3d,0.0d,0.0d]}}') for uuid in uuids]
         for _ in range(3):
