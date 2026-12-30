@@ -26,7 +26,7 @@ impl Game<'_> {
             && m.extra.tame
             && m.extra.age == 0
             && m.extra.in_love <= 0;
-        let Some((index, loved)) = self.animal_love_decision(index, eligible) else {
+        let Some((mut index, loved)) = self.animal_love_decision(index, eligible) else {
             return true;
         };
         let cause = self.acting_player_uuid();
@@ -69,7 +69,11 @@ impl Game<'_> {
                 "happy_villager",
                 horizon_client::particles::Burst::HORSE_EATING,
             );
-            self.age_up_fed_mount(index, age_up);
+            let Some(grown) = self.age_up_fed_mount(index, age_up) else {
+                self.consume_held();
+                return true;
+            };
+            index = grown;
             used = true;
         }
         let m = &mut self.mobs[index];

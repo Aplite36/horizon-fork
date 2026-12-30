@@ -13,6 +13,8 @@ MOUNTS = [
     ('trader_llama', 'Age:-102', 0.85, 'wheat'),
     ('horse', 'Age:-102,ForcedAge:300', 1.125, 'wheat'),  # ageUp ends in setAge(forcedAge)
     ('llama', 'Age:-102,ForcedAge:300', 0.85, 'wheat'),
+    ('horse', 'Age:-102,ForcedAge:-300', 1.125, 'wheat'),  # moved as an adult, then a foal again
+    ('llama', 'Age:-102,ForcedAge:-300', 0.85, 'wheat'),
     ('horse', 'Age:-2000', 1.125, 'wheat'),  # still a foal afterwards
     ('horse', 'Age:-102', 3.5, 'wheat'),  # nothing in the way
 ]

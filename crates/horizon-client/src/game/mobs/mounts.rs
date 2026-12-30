@@ -567,14 +567,24 @@ impl Game<'_> {
         true
     }
     /// `AgeableMob.ageUp(seconds)` for a baby mount that ate: one that grows up gets the
-    /// `refreshDimensions` of its new size, which moves it clear of the blocks around it.
-    pub(super) fn age_up_fed_mount(&mut self, index: usize, seconds: i32) {
+    /// `refreshDimensions` of its new size, which moves it clear of the blocks around it, before
+    /// `forcedAge` sets its age. Returns where the mount is in the list after the mods told of
+    /// that move, or None when it is gone.
+    pub(super) fn age_up_fed_mount(&mut self, index: usize, seconds: i32) -> Option<usize> {
         let m = &mut self.mobs[index];
+        let id = m.id;
         let (old_w, old_h, _) = m.dims();
-        horizon_client::mobs::ai::age_up(m, seconds, false);
-        if !m.is_baby() {
-            self.fudge_grown_mob(index, old_w, old_h);
+        let age = (m.extra.age + seconds * 20).min(0);
+        horizon_client::mobs::finalize::set_age(m, age, None);
+        if age < 0 {
+            return Some(index);
         }
+        self.fudge_grown_mob(index, old_w, old_h);
+        let index = self.feeding_animal_index(index, id)?;
+        let m = &mut self.mobs[index];
+        let forced_age = m.extra.forced_age;
+        horizon_client::mobs::finalize::set_age(m, forced_age, None);
+        Some(index)
     }
     /// `AbstractHorse.handleEating`.
     fn feed_mount(&mut self, index: usize, item: &str) -> bool {
@@ -583,7 +593,7 @@ impl Game<'_> {
         };
         let m = &self.mobs[index];
         let eligible = love && m.extra.tame && m.extra.age == 0 && m.extra.in_love <= 0;
-        let Some((index, loved)) = self.animal_love_decision(index, eligible) else {
+        let Some((mut index, loved)) = self.animal_love_decision(index, eligible) else {
             return true;
         };
         let cause = self.acting_player_uuid();
@@ -621,7 +631,11 @@ impl Game<'_> {
                 horizon_client::particles::Burst::HORSE_EATING,
                 |_, _| {},
             );
-            self.age_up_fed_mount(index, age_up);
+            let Some(grown) = self.age_up_fed_mount(index, age_up) else {
+                self.consume_held();
+                return true;
+            };
+            index = grown;
             used = true;
         }
         let m = &mut self.mobs[index];
