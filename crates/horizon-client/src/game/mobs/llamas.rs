@@ -43,17 +43,7 @@ impl Game<'_> {
             m.heal(&self.loop_context, heal);
             used = true;
         }
-        let mut happy = false;
         if m.is_baby() && !m.extra.age_locked {
-            m.extra.age = (m.extra.age + age_up * 20).min(0);
-            used = true;
-            happy = true;
-        }
-        if (used || !m.extra.tame) && equine::temper(m) < llama::MAX_TEMPER {
-            equine::modify_temper(m, temper);
-            used = true;
-        }
-        if happy {
             // `Llama.handleEating`: the HAPPY_VILLAGER's `getRandomX(1.0)`,
             // `getRandomY() + 0.5` and `getRandomZ(1.0)` each draw a double
             // from the llama's own random. The discards advance its stream
@@ -79,6 +69,13 @@ impl Game<'_> {
                 "happy_villager",
                 horizon_client::particles::Burst::HORSE_EATING,
             );
+            self.age_up_fed_mount(index, age_up);
+            used = true;
+        }
+        let m = &mut self.mobs[index];
+        if (used || !m.extra.tame) && equine::temper(m) < llama::MAX_TEMPER {
+            equine::modify_temper(m, temper);
+            used = true;
         }
         if !used {
             return false;

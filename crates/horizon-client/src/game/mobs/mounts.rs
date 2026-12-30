@@ -566,6 +566,16 @@ impl Game<'_> {
         self.start_riding(id);
         true
     }
+    /// `AgeableMob.ageUp(seconds)` for a baby mount that ate: one that grows up gets the
+    /// `refreshDimensions` of its new size, which moves it clear of the blocks around it.
+    pub(super) fn age_up_fed_mount(&mut self, index: usize, seconds: i32) {
+        let m = &mut self.mobs[index];
+        let (old_w, old_h, _) = m.dims();
+        horizon_client::mobs::ai::age_up(m, seconds, false);
+        if !m.is_baby() {
+            self.fudge_grown_mob(index, old_w, old_h);
+        }
+    }
     /// `AbstractHorse.handleEating`.
     fn feed_mount(&mut self, index: usize, item: &str) -> bool {
         let Some((heal, age_up, temper, love)) = eating(self.mobs[index].species(), item) else {
@@ -611,9 +621,10 @@ impl Game<'_> {
                 horizon_client::particles::Burst::HORSE_EATING,
                 |_, _| {},
             );
-            m.extra.age = (m.extra.age + age_up * 20).min(0);
+            self.age_up_fed_mount(index, age_up);
             used = true;
         }
+        let m = &mut self.mobs[index];
         if temper > 0 && (used || !m.extra.tame) && equine::temper(m) < 100 {
             equine::modify_temper(m, i32::from(temper));
             used = true;

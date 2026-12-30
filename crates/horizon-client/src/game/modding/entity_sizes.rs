@@ -368,7 +368,7 @@ impl Game<'_> {
     /// Vanilla's `fudgePositionAfterSizeChange` for the mob at `i`, which just grew from
     /// `old_w` by `old_h`. `mob_world_base` borrows the game, so the list is set aside for the
     /// move; it keeps its identity (a `JoinList` moved out and back).
-    fn fudge_grown_mob(&mut self, i: usize, old_w: f64, old_h: f64) {
+    pub(in crate::game) fn fudge_grown_mob(&mut self, i: usize, old_w: f64, old_h: f64) {
         let id = self.mobs[i].id;
         let from = self.mobs[i].position;
         let mut mobs = std::mem::take(&mut self.mobs);

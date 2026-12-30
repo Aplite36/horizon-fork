@@ -48,6 +48,15 @@ def cases(cmd, setup):
         ops.append({'op': 'tick', 'n': 1})
         ops += reads()
         ops += setup(f'/tp {uuid} {x0 + 8} -200 {z0 + 8}', f'/kill {uuid}')
+    # A horse that grew into the fence is pushed out through it by the herd behind it.
+    fed, x = f'{31803:08x}-0000-0000-0000-000100000000', x0 + 6 - 0.125
+    ops += [cmd(f'/summon horse {x} {y0} {z0 + 8}.5 {{UUID:[I;31803,0,1,0],Age:-102,Tame:1b,OnGround:1b}}', expect_result=1)]
+    ops += setup(f'/attribute {fed} movement_speed base set 0', f'/attribute {fed} jump_strength base set 0',
+                 f'/tp @s {x} {y0} {z0 + 11}', '/item replace entity @s weapon.mainhand with wheat 4')
+    ops += [{'op': 'tick', 'n': 2}, {'op': 'mob_interact', 'uuid': fed}]
+    for n in range(6):
+        ops += setup(f'/summon horse {x - 1.425 + n / 10} {y0} {z0 + 8}.5 {{NoAI:1b,Tame:1b,OnGround:1b}}')
+    ops += [{'op': 'tick', 'n': 10}, cmd(f'/data get entity {fed} Age'), cmd(f'/data get entity {fed} Pos[0] 10000')]
     return ops + setup('/clear @s', '/gamemode creative @s',
                        f'/kill @e[type=!player,x={x0},y={y0 - 8},z={z0},dx=16,dy=16,dz=16]',
                        f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 + 3} {z0 + 15} air',
