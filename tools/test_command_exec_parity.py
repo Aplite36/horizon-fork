@@ -228,13 +228,14 @@ def main():
             sys.exit(f'{name} failed ({result.returncode}):\n{tail}')
 
     groups = corpus_module.groups()
-    # This group's filter hides built-in templates. Never install it in a
-    # shared corpus world, even for a substring such as --only template.
-    if args.only != template_sources.GROUP:
-        groups = [g for g in groups if g[0] != template_sources.GROUP]
-    # This group's data pack changes Soul Speed for the whole world.
-    if args.only != stand_soul_speed_slots.GROUP:
-        groups = [g for g in groups if g[0] != stand_soul_speed_slots.GROUP]
+    # The first group's filter hides built-in templates, and the second one's
+    # data pack changes Soul Speed. Never install them in a shared corpus
+    # world, even for a substring such as --only template.
+    for own_world in (template_sources.GROUP, stand_soul_speed_slots.GROUP):
+        if args.only != own_world:
+            groups = [g for g in groups if g[0] != own_world]
+            if args.only and args.only in own_world and not any(args.only in g[0] for g in groups):
+                parser.error(f'{own_world} requires exact --only group')
     if not args.only:
         groups = [g for g in groups if g[0] not in corpus_module.ISOLATED_BOAT_TREE]
     if not args.only:

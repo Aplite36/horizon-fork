@@ -89,7 +89,7 @@ fn boots_from_a_pre_hook_count_for_the_move_of_that_tick() {
 }
 
 /// `LivingEntity.activeLocationDependentEnchantments` is kept for each slot: a data pack's Soul
-/// Speed on the head stops when the helmet comes off, and not when the boots do.
+/// Speed on the head adds to that on the feet, and each stops when its own piece comes off.
 #[test]
 #[ignore = "daily"]
 fn soul_speed_is_active_for_each_slot_alone() {
@@ -99,37 +99,79 @@ fn soul_speed_is_active_for_each_slot_alone() {
         let resources = game.options.resources.clone();
         let tables = game.stage_world_tables(&packs, false, &resources);
         game.world_tables = tables.unwrap().0;
-        let tables = game.world_tables.as_mut().and_then(Arc::get_mut).unwrap();
-        let mut enchantments = (*tables.stations.enchantments).clone();
-        let soul_speed = (enchantments.list.iter_mut())
-            .find(|e| &*e.id == "minecraft:soul_speed")
-            .unwrap();
-        soul_speed.slots = vec!["armor".into()];
-        Arc::make_mut(&mut tables.stations).enchantments = Arc::new(enchantments);
         on_soul_sand(game);
         let bare = kept(game);
-        let worn = |item: &str| {
+        // What soul sand leaves is 0.4, and `efficiency` moves it toward 1.
+        let kept_of = |efficiency: f64| 0.4 + efficiency * 0.6;
+        let worn = |on: bool, item: &str| {
             let mut stack = ItemStack::new(item, 1);
             stack.enchant("minecraft:soul_speed", 1);
-            Some(stack)
+            on.then_some(stack)
         };
-        let mut wear = |feet: bool, head: bool| {
-            let stand = &mut game.armor_stands[0];
-            stand.equipment[FEET] = feet.then(|| worn("minecraft:diamond_boots")).flatten();
-            stand.equipment[HEAD] = head.then(|| worn("minecraft:diamond_helmet")).flatten();
-            stand.position.x = 4.5;
-            bare / kept(game)
-        };
-        for (feet, head, slowed) in [
-            (true, true, 0.4),
-            (false, true, 0.4),
-            (false, false, 1.0),
-            (false, true, 0.4),
-            (true, false, 0.4),
-            (false, false, 1.0),
-        ] {
-            let ratio = wear(feet, head);
-            assert!((ratio - slowed).abs() < 1.0e-6, "{feet} {head}: {ratio}");
+        for (amount, both) in [(0.25, 0.5), (0.75, 1.0)] {
+            soul_speed_on_all_armor(game, amount);
+            for (feet, head, efficiency) in [
+                (true, true, both),
+                (false, true, amount),
+                (false, false, 0.0),
+                (false, true, amount),
+                (true, false, amount),
+                (false, false, 0.0),
+            ] {
+                let stand = &mut game.armor_stands[0];
+                stand.equipment[FEET] = worn(feet, "minecraft:diamond_boots");
+                stand.equipment[HEAD] = worn(head, "minecraft:diamond_helmet");
+                stand.position.x = 4.5;
+                let ratio = kept(game) / bare;
+                let expected = kept_of(efficiency) / kept_of(0.0);
+                assert!(
+                    (ratio - expected).abs() < 1.0e-6,
+                    "{amount} {feet} {head}: {ratio}"
+                );
+            }
         }
+        // Off the ground the boots stay active over honey, which slows by the same 0.4 but is not
+        // in `#soul_speed_blocks`. A helmet put on there does not start.
+        soul_speed_on_all_armor(game, 0.25);
+        let honey = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:honey_block");
+        game.world.set(12, 63, 8, honey.unwrap()).unwrap();
+        let mut over_honey = |boots: bool| {
+            let stand = &mut game.armor_stands[0];
+            stand.equipment[FEET] = worn(boots, "minecraft:diamond_boots");
+            stand.equipment[HEAD] = None;
+            stand.position = Vec3::new(4.5, 63.875, 8.5);
+            kept(game);
+            let stand = &mut game.armor_stands[0];
+            stand.equipment[HEAD] = worn(boots, "minecraft:diamond_helmet");
+            stand.position = Vec3::new(12.3, 63.9375, 8.5);
+            stand.velocity = Vec3::new(0.2, 0.0, 0.0);
+            stand.on_ground = false;
+            stand.support = Default::default();
+            game.tick_armor_stands().unwrap();
+            game.armor_stands[0].velocity.x
+        };
+        let ratio = over_honey(true) / over_honey(false);
+        let expected = kept_of(0.25) / kept_of(0.0);
+        assert!((ratio - expected).abs() < 1.0e-6, "over honey: {ratio}");
     });
+}
+
+/// Vanilla's Soul Speed for every armor slot, with `amount` of `movement_efficiency`.
+fn soul_speed_on_all_armor(game: &mut Game<'_>, amount: f64) {
+    let tables = game.world_tables.as_mut().and_then(Arc::get_mut).unwrap();
+    let mut enchantments = (*tables.stations.enchantments).clone();
+    let soul_speed = (enchantments.list.iter_mut())
+        .find(|e| &*e.id == "minecraft:soul_speed")
+        .unwrap();
+    soul_speed.slots = vec!["armor".into()];
+    let effect = &mut soul_speed.effects["minecraft:location_changed"][0]["effect"];
+    let efficiency = (effect["effects"].as_array_mut().unwrap().iter_mut())
+        .find(|e| e["attribute"] == "minecraft:movement_efficiency")
+        .unwrap();
+    efficiency["amount"] = amount.into();
+    Arc::make_mut(&mut tables.stations).enchantments = Arc::new(enchantments);
 }

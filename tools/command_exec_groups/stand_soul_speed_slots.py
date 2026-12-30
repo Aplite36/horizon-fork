@@ -31,12 +31,18 @@ def cases(cmd, setup):
     (`collectEquipmentChanges`) stops the effect of that slot alone, and every slot adds a modifier of its own."""
     x0, y0, z0 = 6880, 250, 6752
     pieces = {'feet': 'boots', 'legs': 'leggings', 'chest': 'chestplate', 'head': 'helmet'}
-    # What a stand wears first, and what it takes off (None) or puts on after two ticks.
+    # What a stand wears first, and what it takes off (None), puts on or has broken later.
     lanes = [((), ()), (('feet',), ()), (('head',), ()), (('feet', 'head'), ()), (tuple(pieces), ()),
              (('head',), (('head', None),)), (('feet',), (('feet', None),)),
              (('feet', 'head'), (('feet', None),)), (('feet', 'head'), (('head', None),)),
              (tuple(pieces), (('legs', None), ('chest', None))), ((), (('head', 'helmet'),)),
-             (('feet',), (('head', 'helmet'),)), (('head',), (('head', None), ('feet', 'boots')))]
+             (('feet',), (('head', 'helmet'),)), (('head',), (('head', None), ('feet', 'boots'))),
+             (('feet',), (('feet', 'broken'),)), (('feet',), (('feet', 'broken'),)),
+             (('feet', 'head'), ()), (('feet', 'head'), ()), (('feet', 'head'), ())]
+    # Other modifiers of the same attribute, by lane: vanilla adds Soul Speed before the multipliers and the bounds.
+    modifiers = {15: '-0.5 add_multiplied_total', 16: '-0.25 add_value', 17: '1 add_multiplied_base'}
+    # In this lane a new block and the change of equipment come in one tick.
+    new_block = 14
     step = 4
     depth = len(lanes) * step
     chunks = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-1, 2) for dz in range(-1, (depth >> 4) + 2)]
@@ -50,12 +56,17 @@ def cases(cmd, setup):
         ops.append(cmd(f'/summon armor_stand {x0 + 2}.5 {y0 - 0.125} {z0 + n * step + 1}.5 '
                        f'{{UUID:[I;{0xd0e2},0,{n + 1},1]}}', expect_result=1))
         ops += setup(*(f'/item replace entity {uuids[n]} armor.{slot} with {_item(pieces[slot])}' for slot in worn))
+        if n in modifiers:
+            ops += setup(f'/attribute {uuids[n]} minecraft:movement_efficiency modifier add horizon:test {modifiers[n]}')
     ops.append({'op': 'tick', 'n': 2})
     for round_ in range(3):
         if round_ == 1:
             for uuid, (_, changes) in zip(uuids, lanes):
-                ops += setup(*(f'/item replace entity {uuid} armor.{slot} with {_item(piece) if piece else "air"}'
-                               for slot, piece in changes))
+                ops += [cmd(f'/item modify entity {uuid} armor.{slot} {{type:"minecraft:set_damage",damage:0}}'
+                            if piece == 'broken' else
+                            f'/item replace entity {uuid} armor.{slot} with {_item(piece) if piece else "air"}',
+                            expect_result=1) for slot, piece in changes]
+            ops += setup(f'/execute as {uuids[new_block]} at @s run tp @s ~1 ~ ~')
         # Each round starts with the same speed, so that every one shows the slowing.
         ops += [cmd(f'/data merge entity {uuid} {{Motion:[0.3d,0.0d,0.0d]}}') for uuid in uuids]
         for _ in range(3):

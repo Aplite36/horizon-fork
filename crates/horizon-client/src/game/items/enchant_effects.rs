@@ -2412,11 +2412,15 @@ impl Game<'_> {
         }
         // A newly worn stack runs none while it is broken.
         let stand = &self.armor_stands[index];
-        let run: [bool; 8] = std::array::from_fn(|i| {
-            let broken = || (stand.equipment[i].as_ref()).is_some_and(|s| self.stack_broken(s));
-            moved || landed || (changed[i] && !broken())
+        let broken: [bool; 8] = std::array::from_fn(|i| {
+            changed[i] && (stand.equipment[i].as_ref()).is_some_and(|s| self.stack_broken(s))
         });
-        self.stand_soul_speed(index, changed, run);
+        let run: [bool; 8] =
+            std::array::from_fn(|i| moved || landed || (changed[i] && !broken[i]));
+        // A new block runs them for a stack just put on broken too, but then the change of
+        // equipment stops the slot's active effects, and starts none again.
+        let stay = std::array::from_fn(|i| run[i] && !broken[i]);
+        self.stand_soul_speed(index, changed, stay);
         let stand = &self.armor_stands[index];
         let at = [stand.position.x, stand.position.y, stand.position.z];
         let who = Who::Mob(stand.id);
