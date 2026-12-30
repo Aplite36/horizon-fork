@@ -788,8 +788,10 @@ impl Game<'_> {
             !m.is_baby()
                 && horizon_client::mobs::finalize::ageable(m.species())
                 && !matches!(m.species(), Species::Goat | Species::Hoglin)
-                && m.width() >= super::boats::WIDTH as f32
-                && m.extra.mount.is_some_and(|v| self.boat_object(v).is_some())
+                && m.extra
+                    .mount
+                    .and_then(|v| self.boat_object(v))
+                    .is_some_and(|boat| m.width() >= boat.width())
         });
         if outgrown {
             self.dismount_mob(id);
