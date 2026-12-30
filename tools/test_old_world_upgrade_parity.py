@@ -21,7 +21,10 @@ force-loaded ones and those beside them that both servers saved as full:
 7. in the force-loaded chunks, the entities that don't despawn (KEPT) and the original's dropped items: the
    same UUIDs and data (MOVING is left out), and for STILL ones the position;
 8. the new chunks beside the old ones that both servers finished: every biome cell the same;
-9. block entities, entities and such new chunks were compared at all.
+9. block entities, entities and such new chunks were compared at all;
+10. a world from before 1.13 (OLDEST), finished chunks: at most CONNECTED_LIMIT blocks at Y>=0 are vanilla's block
+   with other properties. That version did not save how fences and panes connect, for one, so vanilla
+   works it out from the neighbours when the chunk is first live (`UpgradeData`).
 
 Worlds from 1.18 on (NEW_LAND) are opened the same way, with a rectangle that is mostly new land, and only these
 are checked: every old chunk is still saved, every chunk of the rectangle that vanilla finished is `full`, every
@@ -38,8 +41,6 @@ the blocks of chunks generated beside the old ones are not compared. The origina
 1.13 a world has no chunk status: the old chunks are those with TerrainPopulated (the others get their trees and
 ores on upgrade, in a different order each run). A missing sample world is made by tools/datafix_worlds.py,
 which also checks that an existing one is still as it was made.
-
-1.12.2 runs only when named: its blocks and biomes upgrade as in vanilla, but some item data does not yet.
 
   test_old_world_upgrade_parity.py [--binary HORIZON] [VERSION...]
   test_old_world_upgrade_parity.py --compare VANILLA_WORLD OTHER_WORLD VERSION   # two saved worlds, no servers
@@ -93,19 +94,17 @@ BELOW_TOTAL_LIMIT = 1200
 SHAPE_CHUNK_LIMIT = 60
 SHAPE_TOTAL_LIMIT = 100
 BEDROCK_TOP = 4  # the old floor is Y 0..4
+# No such block differed between four vanilla runs of 1.12.2 on 2026-12-29. Without `UpgradeData`, 254 did.
+CONNECTED_LIMIT = 10
 # Old chunks not finished on both sides. Against vanilla by block (worst 6 in a chunk and in all), and against the
 # original by air or not (worst 35 in a chunk, 50 in all).
 SAVED_CHUNK_LIMIT = 40
 SAVED_TOTAL_LIMIT = 100
 SAVED_SHAPE_LIMIT = 150
 SAVED_SHAPE_TOTAL_LIMIT = 600
-KNOWN_LOSS_UUID = (24576, 0, 0, 9)  # the sample scene's dropped book (tools/datafix_scene.py)
 OLDEST = ('1.12.2',)
-# name: (versions it applies to, what differs). `excuse_entity`, `excuse_block_entity` and `known_item` say
-# exactly when.
+# name: (versions it applies to, what differs). `excuse_entity` and `excuse_block_entity` say exactly when.
 KNOWN = {
-    'lost book': (('1.16.5', '1.17.1'), 'Horizon removes the dropped written book saved with Health 0 at '
-                  '(28.5, 100, 25.5) once the world ticks (item_hurt.rs looks like the cause); vanilla keeps it'),
     'numeric item': (OLDEST, 'Horizon keeps numeric-id item records inside nested shulker boxes unconverted; '
                      'vanilla drops them'),
     'armor_toughness': (('1.16.5',), "Horizon omits a horse's armor_toughness attribute of 0, the default, which "
@@ -396,14 +395,6 @@ def saved_entities(world, items):
     return out, twice
 
 
-def known_item(version, uuid, saved, original):
-    """The one dropped item Horizon is known to lose."""
-    kind, _, position, data = saved
-    return (version in KNOWN['lost book'][0] and kind == 'item' and uuid == KNOWN_LOSS_UUID
-            and original.get('Health') == 0 and data.get('Item', {}).get('id') == 'minecraft:written_book'
-            and max(abs(p - q) for p, q in zip(position, (28.5, 100.0, 25.5))) <= 0.5)
-
-
 def excuse(version, seen, name, when):
     """Whether this is the known difference `name`, counting it if so."""
     if version not in KNOWN[name][0] or not when:
@@ -514,8 +505,9 @@ def compare(version, vanilla_world, other_world, source, old, loaded):
     other = wc.read_chunks(wc.region_folder(str(other_world), 'overworld'))
     if version in NEW_LAND:
         return compare_new_land(version, vanilla, other, original, old)
-    names = ('chunks', 'blocks', 'underground', 'bedrock', 'old terrain', 'block entities', 'entities', 'biomes',
-             'new land', 'coverage')
+    names = ('chunks', 'blocks', 'connections', 'underground', 'bedrock', 'old terrain', 'block entities', 'entities',
+             'biomes', 'new land', 'coverage')
+    connected = []
     failures = {name: [] for name in names}
     for key in sorted(old):
         if key not in other:
@@ -544,6 +536,7 @@ def compare(version, vanilla_world, other_world, source, old, loaded):
         area = 'in' if key in loaded else 'out'
         every = block_differences(vanilla[key], other[key])
         different = [d for d in every if d[0] >= 0]
+        connected += [d for d in different if d[1][0] == d[2][0] and not same_state(d[1], d[2])]
         below = [d for d in every if d[0] < 0]
         reshaped = [d for d in below if shape(d[1]) != shape(d[2])]
         for name, found in (('blocks', different), ('below', below), ('shape', reshaped)):
@@ -607,6 +600,10 @@ def compare(version, vanilla_world, other_world, source, old, loaded):
                 failures['block entities'].append(f'chunk {key}, block {position}: originally '
                                                   f'{expected.get(position)}, Horizon {found.get(position)}')
 
+    if version in OLDEST and len(connected) > CONNECTED_LIMIT:
+        failures['connections'].append(f'{len(connected)} blocks have other properties than in vanilla (limit '
+                                       f'{CONNECTED_LIMIT}), mostly (vanilla, Horizon) {common(connected)}')
+
     for area, name, limit, what in (
             ('in', 'blocks', TOTAL_LIMIT, 'blocks differ at Y>=0'),
             ('in', 'below', BELOW_TOTAL_LIMIT, 'blocks differ below Y=0'),
@@ -635,9 +632,6 @@ def compare(version, vanilla_world, other_world, source, old, loaded):
             entity_count += a[0] != 'item'
             item_count += a[0] == 'item'
         if a is None or b is None:
-            if b is None and known_item(version, uuid, a, originals.get(uuid, {})):
-                seen['lost book'] += 1
-                continue
             failures['entities'].append(f'chunk {(a or b)[1]}: {(a or b)[0]} at {tuple(round(p, 1) for p in (a or b)[2])} '
                                         f'only in {"vanilla" if a else "Horizon"}')
             continue
@@ -665,8 +659,6 @@ def report(version, failures, facts, issues):
     for name, count in issues.items():
         if count:
             state = f'KNOWN ISSUE (not failing), {count}'
-        elif name == 'lost book':  # this harness freezes its servers, so its own runs never show it
-            state = 'KNOWN ISSUE not seen (it needs a ticking world)'
         else:
             state = 'KNOWN ISSUE fixed, 0'
         print(f'{version}: {state}: {KNOWN[name][1]}')
@@ -755,14 +747,14 @@ def serve(command, directory, label, area, running):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('versions', nargs='*', help=f'of {", ".join(AREAS)} (default: {", ".join(DEFAULT)})')
+    parser.add_argument('versions', nargs='*', help=f'of {", ".join(AREAS)} (default: all)')
     parser.add_argument('--binary', type=Path, help='prebuilt Horizon server (otherwise build fast)')
     parser.add_argument('--out', type=Path, default=lab.LOCAL / 'old-world-upgrade-parity', help='logs and report')
     parser.add_argument('--keep', action='store_true', help='keep the saved worlds')
     parser.add_argument('--compare', nargs=2, type=Path, metavar=('VANILLA_WORLD', 'OTHER_WORLD'),
                         help='compare two saved worlds of one version instead of running servers')
     args = parser.parse_args()
-    versions = list(dict.fromkeys(args.versions)) or list(DEFAULT)
+    versions = list(dict.fromkeys(args.versions)) or list(AREAS)
     unknown = [v for v in versions if v not in AREAS]
     if unknown:
         parser.error(f'no area for {", ".join(unknown)}: choose from {", ".join(AREAS)}')

@@ -281,7 +281,10 @@ impl Game<'_> {
                     self.observe_client_packet(&packet);
                     if let C::LevelChunkWithLight(p) = *packet {
                         horizon_client::spans::time("pr_chunk", || {
-                            self.remote_chunk(&p, Some((&format, column)))
+                            // Preserve the submitted-format backlog fields exposed to native mods.
+                            // If an ordered result does not match that slot, decode it afresh.
+                            let decoded = column.submitted_with(&format).then_some(column);
+                            self.remote_chunk(&p, decoded)
                         });
                     }
                     chunks += started.map_or(Duration::ZERO, |t| t.elapsed());
@@ -398,6 +401,7 @@ impl Game<'_> {
                         r.chat_tree_received = false;
                         r.abilities = None;
                         r.last_input = 0;
+                        r.sent_movement.take();
                         r.was_sprinting = false;
                     }
                 }

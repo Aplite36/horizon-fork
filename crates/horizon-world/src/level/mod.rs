@@ -166,6 +166,7 @@ mod survive;
 mod tick;
 mod timeline;
 mod update;
+mod upgrade_data;
 mod weather;
 
 #[cfg(test)]
@@ -245,6 +246,7 @@ pub use portal::PortalShape;
 pub use states::{BlockId, PropKey, StateTable};
 pub use tick::{Precipitation, PrecipitationKind, RandomTickMask, RandomTickMaskUpdate};
 pub use ticks::Ticks;
+pub use upgrade_data::UpgradeData;
 
 /// `Block.UPDATE_*` flags accepted by [`Behaviours::set_block`].
 pub mod flags {
@@ -1756,7 +1758,7 @@ impl Behaviours {
     pub fn load_with_shapes(
         registry: &BlockRegistry,
         resources_dir: &Path,
-        shapes: &crate::collision::CachedCollisionRegistry<'_>,
+        shapes: &crate::collision::CachedCollisionRegistry,
         read: Option<&data::snapshots::SourceStamps>,
     ) -> io::Result<Self> {
         data::load_with_shapes(registry, resources_dir, shapes, read)
@@ -1769,7 +1771,7 @@ impl Behaviours {
         resources_dir: &Path,
         behaviour: &serde_json::Value,
         gameplay: &[G],
-        shapes: &crate::collision::CachedCollisionRegistry<'_>,
+        shapes: &crate::collision::CachedCollisionRegistry,
         read: Option<&data::snapshots::SourceStamps>,
     ) -> io::Result<Self> {
         data::load_with_gameplay_and_shapes(

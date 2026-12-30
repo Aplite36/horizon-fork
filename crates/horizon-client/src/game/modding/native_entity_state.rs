@@ -93,6 +93,14 @@ impl Game<'_> {
         }
     }
 
+    /// A player's pose and `getScale`, on either side. None for any other entity.
+    pub(super) fn native_player_pose_and_scale(&self, entity: EntityRef) -> Option<(Pose, f32)> {
+        match self.native_own_state_body(entity)? {
+            Body::Player(p) => Some((p.pose, p.scale)),
+            _ => None,
+        }
+    }
+
     fn native_target_body(&self, target: Target) -> Option<Body<'_>> {
         Some(match target {
             Target::Player => Body::Player(self.player.as_ref()?),
@@ -283,7 +291,13 @@ impl Game<'_> {
             | Target::Trident(id) => id,
             _ => return None,
         };
-        Some(self.portals.entities.get(&id).map_or(0, |p| p.cooldown))
+        Some(
+            self.portals
+                .level
+                .entities
+                .get(&id)
+                .map_or(0, |p| p.cooldown),
+        )
     }
     /// `Entity.setPortalCooldown`: writes the value `entity_portal_cooldown`
     /// reads, where that read keeps it — the level's portal state for the
@@ -316,7 +330,7 @@ impl Game<'_> {
                 {
                     return false;
                 }
-                self.portals.entities.entry(id).or_default().cooldown = ticks;
+                self.portals.level.entities.entry(id).or_default().cooldown = ticks;
                 true
             }
             Some(Target::Mob(id))
@@ -327,7 +341,7 @@ impl Game<'_> {
             | Some(Target::Tnt(id))
             | Some(Target::Rocket(id))
             | Some(Target::Trident(id)) => {
-                self.portals.entities.entry(id).or_default().cooldown = ticks;
+                self.portals.level.entities.entry(id).or_default().cooldown = ticks;
                 true
             }
             _ => false,

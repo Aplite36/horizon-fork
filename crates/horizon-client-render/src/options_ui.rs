@@ -2516,10 +2516,14 @@ impl OptionsUi {
             self.native_box = Some((at, edit));
         }
     }
-    /// Puts text typed into a mod's field (`type_text`, `shortcut`, a key) into its setting,
-    /// answering with the event that has the game keep it.
+    /// Puts text typed into a mod's field or a settings page's (`type_text`, `shortcut`, a key)
+    /// into its setting, answering with the event that has the game keep it.
     pub fn take_typed(&mut self, s: &mut Settings) -> Vec<Event> {
         use crate::mod_list::NativeSettingValue as V;
+        if let Some(shell) = self.shell_mut() {
+            let outputs = shell.take_typed(s);
+            return self.shell_events(s, outputs);
+        }
         if !std::mem::take(&mut self.native_typed) {
             return Vec::new();
         }
@@ -2742,12 +2746,6 @@ impl OptionsUi {
     /// waits for it to close, and Ctrl with the wheel steps the GUI scale.
     pub fn video_open(&self) -> bool {
         self.page() == Page::Video || Self::graphics_page(self.page()).is_some()
-    }
-    /// The preset picker stays unchanged until a player chooses a preset.
-    pub fn set_graphics_suggestion(&mut self, hint: crate::graphics_ui::PresetSuggestion) {
-        if horizon_extras() {
-            self.graphics.screen.suggestion = Some(hint);
-        }
     }
     /// Where the graphics screen opens for `page`, if it is one of its pages.
     fn graphics_page(page: Page) -> Option<crate::graphics_ui::Page> {
@@ -9206,7 +9204,7 @@ mod tests {
                     Item::Horizon(h) => format!("graphics:{h:?}"),
                     Item::Extra(e) => format!("extra:{e:?}"),
                     // Benchmark actions and measurements are not settings.
-                    Item::Benchmark(_) | Item::SuggestedPreset => continue,
+                    Item::Benchmark(_) => continue,
                 };
                 graphics_rows.insert(id.clone());
                 put(id, "Graphics");

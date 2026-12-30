@@ -150,6 +150,7 @@ pub enum H {
     AnimatedTextures,
     DitherCutoutMips,
     SimpleDistantChunks,
+    SimpleDistantLighting,
     SimpleDistantDecorations,
     SimpleDistantMobs,
     PresentMode,
@@ -233,8 +234,6 @@ pub enum Item {
     /// A Horizon extra that changes the picture (`extras::Item`, kept in `horizon-extras.txt`).
     Extra(crate::extras::Item),
     Benchmark(BenchmarkRow),
-    /// A read-only hint for the existing preset picker.
-    SuggestedPreset,
 }
 
 #[derive(Clone, Copy)]
@@ -549,7 +548,12 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         h(
                             H::SimpleDistantChunks,
                             Medium,
-                            "Farther chunks lose small plants, see-through leaves and soft lighting.",
+                            "Farther chunks lose small plants and see-through leaves.",
+                        ),
+                        h(
+                            H::SimpleDistantLighting,
+                            Medium,
+                            "Farther chunks are lit flat, without soft shading, for more FPS.",
                         ),
                         h(
                             H::SimpleDistantDecorations,
@@ -948,6 +952,13 @@ impl H {
                     .unwrap_or(UPLOAD_STEPS.len() - 1);
                 Some(i as f32 / (UPLOAD_STEPS.len() - 1) as f32)
             }
+            H::SimpleDistantLighting => {
+                let steps = SIMPLE_DISTANT_STEPS.iter();
+                let i = steps
+                    .take_while(|&&d| d < g.simple_distant_lighting)
+                    .count();
+                Some(i as f32 / (SIMPLE_DISTANT_STEPS.len() - 1) as f32)
+            }
             H::SimpleDistantChunks => {
                 let steps = SIMPLE_DISTANT_STEPS.iter();
                 let i = steps.take_while(|&&d| d < g.simple_distant_chunks).count();
@@ -994,7 +1005,9 @@ impl H {
             H::ChunkUpdates => Some(64),
             H::EntityCullingPrecheck => Some(32),
             H::UploadBudget => Some((UPLOAD_STEPS.len() - 1) as u32),
-            H::SimpleDistantChunks => Some((SIMPLE_DISTANT_STEPS.len() - 1) as u32),
+            H::SimpleDistantChunks | H::SimpleDistantLighting => {
+                Some((SIMPLE_DISTANT_STEPS.len() - 1) as u32)
+            }
             H::SimpleDistantDecorations => Some((SIMPLE_DECORATION_STEPS.len() - 1) as u32),
             H::SimpleDistantMobs => Some((SIMPLE_DISTANT_MOBS_STEPS.len() - 1) as u32),
             H::Workers => Some(max_workers()),
@@ -1066,17 +1079,21 @@ impl H {
             H::Weather => labelled("Weather", on_off(g.weather)),
             H::AnimatedTextures => labelled("Animated Textures", on_off(g.animated_textures)),
             H::DitherCutoutMips => labelled("Distant Plant Dither", on_off(g.dither_cutout_mips)),
+            H::SimpleDistantLighting => match g.simple_distant_lighting {
+                0 => labelled("Simplify Lighting Past", "Never"),
+                n => labelled("Simplify Lighting Past", lang::tr("%s chunks", &[&n])),
+            },
             H::SimpleDistantChunks => match g.simple_distant_chunks {
-                0 => labelled("Simple Distant Chunks", "Off"),
-                n => labelled("Simple Distant Chunks", lang::tr("%s chunks", &[&n])),
+                0 => labelled("Simplify Chunks Past", "Never"),
+                n => labelled("Simplify Chunks Past", lang::tr("%s chunks", &[&n])),
             },
             H::SimpleDistantDecorations => match g.simple_distant_decorations {
-                0 => labelled("Simple Distant Decorations", "Off"),
-                n => labelled("Simple Distant Decorations", lang::tr("%s blocks", &[&n])),
+                0 => labelled("Simplify Decorations Past", "Never"),
+                n => labelled("Simplify Decorations Past", lang::tr("%s blocks", &[&n])),
             },
             H::SimpleDistantMobs => match g.simple_distant_mobs {
-                0 => labelled("Simple Distant Mobs", "Off"),
-                n => labelled("Simple Distant Mobs", lang::tr("%s blocks", &[&n])),
+                0 => labelled("Simplify Mobs Past", "Never"),
+                n => labelled("Simplify Mobs Past", lang::tr("%s blocks", &[&n])),
             },
             H::PresentMode => labelled("Present Mode", g.present_mode.label()),
             H::Pacing => labelled(
@@ -1177,6 +1194,10 @@ impl H {
             H::SimpleDistantChunks => {
                 let i = (v * (SIMPLE_DISTANT_STEPS.len() - 1) as f32).round() as usize;
                 g.simple_distant_chunks = SIMPLE_DISTANT_STEPS[i]
+            }
+            H::SimpleDistantLighting => {
+                let i = (v * (SIMPLE_DISTANT_STEPS.len() - 1) as f32).round() as usize;
+                g.simple_distant_lighting = SIMPLE_DISTANT_STEPS[i]
             }
             H::SimpleDistantDecorations => {
                 let i = (v * (SIMPLE_DECORATION_STEPS.len() - 1) as f32).round() as usize;
@@ -1383,6 +1404,7 @@ fn graphics_key_item(key: &str) -> Option<H> {
         "animatedTextures" => H::AnimatedTextures,
         "ditherCutoutMips" => H::DitherCutoutMips,
         "simpleDistantChunks" => H::SimpleDistantChunks,
+        "simpleDistantLighting" => H::SimpleDistantLighting,
         "simpleDistantDecorations" => H::SimpleDistantDecorations,
         "simpleDistantMobs" => H::SimpleDistantMobs,
         "presentMode" => H::PresentMode,
@@ -1655,7 +1677,6 @@ impl Item {
             Item::Horizon(H::Preset | H::HdrCalibrate | H::ShaderPacks)
                 | Item::Vanilla(Opt::ExclusiveMode)
                 | Item::Benchmark(_)
-                | Item::SuggestedPreset
         )
     }
     /// A value stepped between `<` `>`: not a tick box, a slider or a press.
@@ -1664,9 +1685,7 @@ impl Item {
             && self.slider(s).is_none()
             && !matches!(
                 self,
-                Item::Horizon(H::HdrCalibrate | H::ShaderPacks)
-                    | Item::Benchmark(_)
-                    | Item::SuggestedPreset
+                Item::Horizon(H::HdrCalibrate | H::ShaderPacks) | Item::Benchmark(_)
             )
     }
     /// On/off settings and their value.
@@ -1698,7 +1717,7 @@ impl Item {
         match self {
             Item::Vanilla(o) => o.slider_position(s),
             Item::Horizon(h) => h.slider(s),
-            Item::Extra(_) | Item::Benchmark(_) | Item::SuggestedPreset => None,
+            Item::Extra(_) | Item::Benchmark(_) => None,
         }
     }
     pub fn label(self, s: &Settings, out: &EffectiveOutput) -> Text {
@@ -1717,7 +1736,6 @@ impl Item {
                 Text::literal(e.value(&s.extras)),
             ),
             Item::Benchmark(_) => Text::literal(lang::get(benchmark::NAME)),
-            Item::SuggestedPreset => Text::literal(lang::get(SUGGESTION)),
         }
     }
     pub fn set_slider(self, s: &mut Settings, v: f32, out: &EffectiveOutput) {
@@ -1728,7 +1746,7 @@ impl Item {
             // Options.applyGraphicsPreset, as Video Settings' slider does it.
             Item::Vanilla(o) => crate::options_ui::set_slider(o, s, v),
             Item::Horizon(h) => h.set_slider(s, v),
-            Item::Extra(_) | Item::Benchmark(_) | Item::SuggestedPreset => return,
+            Item::Extra(_) | Item::Benchmark(_) => return,
         }
         self.touched(s);
     }
@@ -1740,7 +1758,7 @@ impl Item {
             Item::Vanilla(o) => o.cycle(s, back, framebuffer),
             Item::Horizon(h) => h.cycle(s, back, out),
             Item::Extra(e) => e.cycle(&mut s.extras, back),
-            Item::Benchmark(_) | Item::SuggestedPreset => return,
+            Item::Benchmark(_) => return,
         }
         self.touched(s);
     }
@@ -1763,6 +1781,7 @@ impl Item {
                         | H::Pacing
                         | H::PresentMode
                         | H::SimpleDistantChunks
+                        | H::SimpleDistantLighting
                         | H::Workers
                         | H::ParallelTick
                         | H::FrameGeneration
@@ -1797,7 +1816,7 @@ impl Item {
         match self {
             Item::Vanilla(o) => o.slider_steps(),
             Item::Horizon(h) => h.slider_steps(),
-            Item::Extra(_) | Item::Benchmark(_) | Item::SuggestedPreset => None,
+            Item::Extra(_) | Item::Benchmark(_) => None,
         }
     }
     pub fn step_slider(self, s: &mut Settings, forward: bool, width: f32, out: &EffectiveOutput) {
@@ -1822,6 +1841,38 @@ fn shown(item: Item, s: &Settings) -> bool {
         Item::Extra(crate::extras::Item::Fullbright) => !s.fullbright_held,
         _ => true,
     }
+}
+/// Whether the setting `item` belongs to, the one over it, is on: `None` for one that belongs to
+/// none. While it is off its row is folded away, and the search still finds it.
+fn parent_on(item: Item, s: &Settings) -> Option<bool> {
+    let g = &s.horizon;
+    Some(match item {
+        // Both are listed only while they apply (`shown`).
+        Item::Vanilla(Opt::ExclusiveMode) | Item::Horizon(H::Upscaling) => true,
+        Item::Horizon(H::UpscalingSharpness) => g.taa && g.upscaling != Upscaling::Native,
+        Item::Horizon(H::TargetFps) => g.dynamic_resolution,
+        Item::Vanilla(Opt::CloudRange) => s.clouds != "false",
+        Item::Vanilla(Opt::WeatherRadius) => g.weather,
+        // VideoSettingsScreen.tick's rule, as `Item::blocked` has it.
+        Item::Vanilla(Opt::MaxAnisotropy) => s.file.int("textureFiltering") == 2,
+        Item::Horizon(H::HdrCalibrate) => g.hdr != HdrMode::Off,
+        _ if hdr_brightness(item) => g.hdr != HdrMode::Off,
+        _ => return None,
+    })
+}
+/// HDR's settings with a group of their own, which don't sit under its row.
+fn hdr_brightness(item: Item) -> bool {
+    matches!(
+        item,
+        Item::Horizon(
+            H::HdrBlackLevel
+                | H::HdrPeak
+                | H::HdrPaperWhite
+                | H::HdrUiBrightness
+                | H::HdrColorBoost
+                | H::HdrLook
+        )
+    )
 }
 /// A control's label as its name and its value ("Render Distance" and "12 chunks").
 fn parts(item: Item, s: &Settings, out: &EffectiveOutput) -> (String, Option<String>) {
@@ -1865,7 +1916,10 @@ fn row(setting: Setting, s: &Settings, out: &EffectiveOutput) -> Row<Item> {
     } else {
         lang::get(description(item, s, out, setting.text))
     };
+    let parent = parent_on(item, s);
     let mut row = Row {
+        sub: parent.is_some() && !hdr_brightness(item),
+        folded: parent == Some(false),
         agent_id: match item {
             Item::Vanilla(opt) => opt.agent_id(),
             _ => None,
@@ -1904,46 +1958,6 @@ thread_local! {
     /// What a fresh `options.txt` and `horizon-graphics.txt` have, for the strip to say.
     static DEFAULTS: Settings = Settings::default();
 }
-const SUGGESTION: &str = "horizon.graphics.suggest.title";
-
-/// An optional hint. Selecting a preset remains the only way to apply it.
-#[derive(Clone, Copy, Debug)]
-pub enum PresetSuggestion {
-    Checking,
-    /// The suggested preset and a language key explaining why.
-    Ready(Preset, &'static str),
-}
-
-impl PresetSuggestion {
-    fn row(self) -> Row<Item> {
-        let (value, about) = match self {
-            Self::Checking => (
-                lang::get("horizon.graphics.suggest.checking"),
-                lang::get("horizon.graphics.suggest.about"),
-            ),
-            Self::Ready(preset, reason) => {
-                let mut preview = DEFAULTS.with(Clone::clone);
-                select_preset(&mut preview, preset);
-                let detail = lang::tr(
-                    "horizon.graphics.suggest.details",
-                    &[
-                        &lang::get(reason),
-                        &preview.render_distance,
-                        &preview.simulation_distance,
-                    ],
-                );
-                (lang::get(preset.label()), detail)
-            }
-        };
-        Row::new(
-            Item::SuggestedPreset,
-            lang::get(SUGGESTION),
-            Value::Read(value),
-        )
-        .about(about)
-    }
-}
-
 /// The presets side by side, each saying what it sets the costliest options to.
 fn preset_segments(s: &Settings, out: &EffectiveOutput) -> Segments {
     const SHOWN: [Item; 5] = [
@@ -2062,7 +2076,6 @@ fn read(s: &Settings) -> impl std::fmt::Debug + '_ {
 /// [`rows`], and what pressing them does.
 #[derive(Default)]
 pub struct GraphicsScreen {
-    pub(crate) suggestion: Option<PresetSuggestion>,
     /// The window's size in pixels, which a vanilla row's step can need (the fullscreen
     /// resolution) and the GUI scales to pick from do: the options screen sets it before each
     /// input and draw.
@@ -2083,7 +2096,6 @@ impl Screen for GraphicsScreen {
     fn stamp(&self, s: &Settings) -> u64 {
         use crate::graphics as g;
         let offers = (
-            self.suggestion,
             self.output,
             g::mesh_pipeline_offer(),
             g::mesh_pipeline_auto_pick(),
@@ -2103,7 +2115,7 @@ impl Screen for GraphicsScreen {
     }
     fn sheets(&self, s: &Settings) -> Vec<Sheet<Page, Item>> {
         let sheet = |(page, groups): (Page, Vec<(&'static str, Vec<Setting>)>)| {
-            let mut groups: Vec<_> = groups
+            let groups: Vec<_> = groups
                 .into_iter()
                 .map(|(name, settings)| Group {
                     name,
@@ -2117,14 +2129,6 @@ impl Screen for GraphicsScreen {
                         .collect(),
                 })
                 .collect();
-            if page == Page::General
-                && let Some(hint) = self.suggestion
-                && let Some(group) = groups
-                    .iter_mut()
-                    .find(|group| group.rows.iter().any(|r| r.id == Item::Horizon(H::Preset)))
-            {
-                group.rows.push(hint.row());
-            }
             Sheet {
                 id: page,
                 name: page.title(&groups, s),
@@ -2152,7 +2156,7 @@ impl Screen for GraphicsScreen {
             Item::Benchmark(BenchmarkRow::Action(action)) => {
                 vec![Output::Event(Event::GraphicsBenchmark(action))]
             }
-            Item::Benchmark(_) | Item::SuggestedPreset => Vec::new(),
+            Item::Benchmark(_) => Vec::new(),
             Item::Horizon(H::HdrCalibrate) if setup(s, &self.output) == Setup::Changed => {
                 s.horizon.hdr_peak = 0;
                 s.horizon.hdr_paper_white = 0;
@@ -2393,14 +2397,16 @@ mod tests {
             );
             ui.listed(s, SIZE)
         };
-        // Upscaling shows only with TAA, off by default, and the exclusive mode only in exclusive
-        // fullscreen.
+        // Upscaling shows only with TAA, off by default, the exclusive mode only in exclusive
+        // fullscreen, and Target FPS and Upscaling Sharpness only with what they belong to.
         let on = |page| -> Vec<(Page, Item)> {
             items()
                 .into_iter()
                 .filter(|(p, i)| {
                     let hidden = [
                         Item::Horizon(H::Upscaling),
+                        Item::Horizon(H::UpscalingSharpness),
+                        Item::Horizon(H::TargetFps),
                         Item::Vanilla(Opt::ExclusiveMode),
                     ];
                     *p == page && !hidden.contains(i)
@@ -2429,6 +2435,7 @@ mod tests {
         // Opened at a page (Advanced..., the HDR key), it shows that page.
         let mut ui = Ui::default();
         ui.show(Page::Hdr);
+        s.horizon.hdr = HdrMode::On;
         assert_eq!(settings(&mut ui, &s), on(Page::Hdr));
     }
 
@@ -2602,6 +2609,31 @@ mod tests {
         assert_eq!(lights.switch(&s), Some(true));
     }
 
+    /// A setting shows under the one it belongs to while that is on; a search finds it either way.
+    #[test]
+    fn a_settings_own_settings_show_while_it_is_on_or_searched_for() {
+        let mut s = Settings::default();
+        let mut ui = ui();
+        let mut listed = |s: &Settings, page, item, search: &str| {
+            ui.show(page);
+            ui.set_search(search);
+            ui.listed(s, SIZE).contains(&(page, item))
+        };
+        let radius = Item::Vanilla(Opt::WeatherRadius);
+        let target = Item::Horizon(H::TargetFps);
+        let peak = Item::Horizon(H::HdrPeak);
+        assert!(listed(&s, Page::Quality, radius, ""));
+        assert!(!listed(&s, Page::Display, target, ""));
+        assert!(!listed(&s, Page::Hdr, peak, ""));
+        s.horizon.weather = false;
+        s.horizon.dynamic_resolution = true;
+        s.horizon.hdr = HdrMode::Auto;
+        assert!(!listed(&s, Page::Quality, radius, ""));
+        assert!(listed(&s, Page::Quality, radius, "rain"));
+        assert!(listed(&s, Page::Display, target, ""));
+        assert!(listed(&s, Page::Hdr, peak, ""));
+    }
+
     /// One row steps through vanilla's two fullscreen switches, and shows the exclusive mode only
     /// where it applies.
     #[test]
@@ -2614,39 +2646,6 @@ mod tests {
             assert_eq!(reads(&s), (fullscreen, exclusive));
             assert_eq!(shown(mode, &s), fullscreen && exclusive);
         }
-    }
-
-    #[test]
-    fn a_preset_suggestion_refreshes_without_changing_the_players_graphics() {
-        lang::scoped(lang::Language::load(&[], "en_us"), || {
-            let mut s = Settings {
-                render_distance: 9,
-                simulation_distance: 7,
-                ..Settings::default()
-            };
-            let mut ui = ui();
-            let id = Item::SuggestedPreset;
-            assert!(!ui.listed(&s, SIZE).contains(&(Page::General, id)));
-            ui.screen.suggestion = Some(PresetSuggestion::Checking);
-            let at = ui.point_at(&s, SIZE, id);
-            let before = format!("{s:?}");
-            ui.set_search("shares system RAM");
-            assert!(!ui.listed(&s, SIZE).contains(&(Page::General, id)));
-            ui.screen.suggestion = Some(PresetSuggestion::Ready(
-                Preset::Performance,
-                "horizon.graphics.suggest.shared",
-            ));
-            assert!(ui.listed(&s, SIZE).contains(&(Page::General, id)));
-            ui.set_search("draw 8 chunks, simulate 6");
-            assert!(ui.listed(&s, SIZE).contains(&(Page::General, id)));
-            ui.set_search("");
-            assert_eq!(ui.point_at(&s, SIZE, id), at);
-            assert!(press(&mut ui, &mut s, at).is_empty());
-            focus_on(&mut ui, id);
-            key(&mut ui, &mut s, K::Enter);
-            key(&mut ui, &mut s, K::ArrowRight);
-            assert_eq!(format!("{s:?}"), before);
-        });
     }
 
     #[test]
@@ -3021,7 +3020,6 @@ mod tests {
     #[test]
     fn every_change_a_row_makes_is_stamped() {
         let mut screen = GraphicsScreen {
-            suggestion: None,
             framebuffer: FB,
             output: NONE,
             benchmark: None,

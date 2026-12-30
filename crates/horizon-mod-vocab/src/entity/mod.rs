@@ -5,6 +5,7 @@ pub(crate) mod attachment_holder;
 pub(crate) mod attachment_query;
 pub(crate) mod chunk_areas;
 pub(crate) mod client_entity;
+pub(crate) mod client_entity_leave;
 pub(crate) mod death_loot;
 pub(crate) mod display_slot;
 pub(crate) mod entity_disguise;
@@ -24,6 +25,7 @@ pub(crate) mod player_world;
 #[doc(hidden)]
 pub mod behaviors;
 pub(crate) mod effect_category;
+pub(crate) mod entity_attachment;
 pub(crate) mod entity_capability;
 pub(crate) mod equip_read;
 pub(crate) mod goals;

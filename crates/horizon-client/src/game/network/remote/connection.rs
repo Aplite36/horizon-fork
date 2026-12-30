@@ -406,6 +406,7 @@ impl Game<'_> {
             quiet_commands: false,
             custom_books: false,
             logged_out: false,
+            entities_left: false,
             attachments: HashMap::new(),
             general_entities: Default::default(),
             far_terrain: None,
@@ -468,6 +469,7 @@ impl Game<'_> {
             local_position_base: None,
             last_input: 0,
             was_sprinting: false,
+            sent_movement: Default::default(),
             carried: std::cell::Cell::new(None),
             was_shared_flags: 0,
             was_living_flags: 0,
@@ -598,6 +600,8 @@ impl Game<'_> {
     }
     /// Prepare a client session and remote state to receive packets from a studio replay.
     pub(super) fn init_remote_for_replay_body(&mut self) -> Result<()> {
+        // A replay sought back, or another one opened over it, takes the level it had.
+        self.tell_client_level_entities_leave();
         self.last_server.realm = false;
         self.reset_tutorial();
         self.perf.world_opening();
@@ -732,6 +736,7 @@ impl Game<'_> {
             reconfiguring: None,
             logged_in: true,
             logged_out: false,
+            entities_left: false,
             local_entity_silent: false,
             entity_id: 0,
             own_tick_count: 0,
@@ -761,6 +766,7 @@ impl Game<'_> {
             local_position_base: None,
             last_input: 0,
             was_sprinting: false,
+            sent_movement: Default::default(),
             was_shared_flags: 0,
             was_living_flags: 0,
             last_recorded_pose: None,

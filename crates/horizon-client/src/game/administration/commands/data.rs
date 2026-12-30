@@ -398,10 +398,7 @@ impl Game<'_> {
             }
             Target::Crystal(id) => {
                 let c = self.crystals.iter().find(|c| c.id == id)?;
-                let raw = self.persist_anon("minecraft:end_crystal", c.position);
-                let uuid = self.persist.uuids.get(&id).copied();
-                let tag = c.to_nbt(uuid.unwrap_or_else(random_uuid), raw);
-                let mut tag = crate::game::persist::with_raw(tag, self.persist.raw.get(&id));
+                let mut tag = self.persist.crystal_tag(c);
                 self.save_portal_cooldown(id, &mut tag);
                 tag
             }
@@ -1247,7 +1244,7 @@ impl Game<'_> {
                 }
                 // Entity.load reads portalCooldown and leaves the portal
                 // process as it is; the read path writes the live value back.
-                if let Some(portal) = self.portals.entities.get_mut(&id) {
+                if let Some(portal) = self.portals.level.entities.get_mut(&id) {
                     portal.cooldown = tag
                         .get("PortalCooldown")
                         .and_then(horizon_client::nbt_path::int_value)

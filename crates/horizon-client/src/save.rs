@@ -188,6 +188,8 @@ fn snapshot<'a, N: std::hash::BuildHasher, E: std::hash::BuildHasher>(
 use crate::block_entity_nbt::component as nbt_component;
 use horizon_client_core::nbt_value::string;
 pub use horizon_client_core::nbt_value::{float, number, text};
+use horizon_client_core::registries::Registries;
+use horizon_items::saved_items::drop_undecodable;
 /// Insert or replace a key of a compound tag.
 pub(crate) fn put(tag: &mut Tag, key: &str, value: Tag) {
     if let Tag::Compound(map) = tag {
@@ -666,10 +668,12 @@ pub struct SaveTables {
     air: u32,
     /// The POI type and its max tickets of each state (`PoiTypes`).
     poi: Vec<Option<(&'static str, i32)>>,
-    component_registry: Option<Arc<horizon_client_core::registries::Registries>>,
+    component_registry: Option<Arc<Registries>>,
     component_items: HashSet<String>,
     // The world publishes its bound tags once its active packs are loaded.
     component_item_tags: std::sync::RwLock<Option<Arc<HashSet<String>>>>,
+    // The world's own registry, with its packs and mods, once those are loaded.
+    saved_items: std::sync::RwLock<Option<Arc<Registries>>>,
 }
 impl SaveTables {
     pub fn new(assets: &crate::assets::Assets) -> Self {
@@ -699,6 +703,7 @@ impl SaveTables {
             component_registry: None,
             component_items: HashSet::new(),
             component_item_tags: Default::default(),
+            saved_items: Default::default(),
             heightmaps: assets.properties.clone(),
             air: registry.default_state("minecraft:air").map_or(0, |s| s.0),
             poi: (0..registry.len())
@@ -721,6 +726,7 @@ impl SaveTables {
             component_registry: None,
             component_items: HashSet::new(),
             component_item_tags: Default::default(),
+            saved_items: Default::default(),
             heightmaps,
             air: 0,
             poi: Vec::new(),
@@ -728,7 +734,7 @@ impl SaveTables {
     }
     pub fn with_component_registry(
         mut self,
-        registry: Arc<horizon_client_core::registries::Registries>,
+        registry: Arc<Registries>,
         pack_items: impl IntoIterator<Item = String>,
     ) -> Self {
         self.component_items = registry
@@ -739,6 +745,22 @@ impl SaveTables {
             .collect();
         self.component_registry = Some(registry);
         self
+    }
+    /// Publish the world's registry, with its packs and mods: the items read
+    /// from now on leave out what it cannot decode (`ItemStack.CODEC`,
+    /// `saved_items::drop_undecodable`). Until then, and when converting a
+    /// world without opening it, saved items stay as they are.
+    pub fn install_saved_item_registry(&self, registry: Arc<Registries>) {
+        *self
+            .saved_items
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(registry);
+    }
+    fn saved_item_registry(&self) -> Option<Arc<Registries>> {
+        self.saved_items
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
     /// Publish the live tag table for chunk reads in this world.
     pub fn install_component_item_tags(&self, tags: &[String]) {
@@ -2332,10 +2354,22 @@ pub fn decode_with(
     tables: Option<&SaveTables>,
     layout: ColumnLayout,
 ) -> Option<Chunk> {
+    let items = tables.and_then(SaveTables::saved_item_registry);
+    decode_full(root, registry, biomes, tables, layout, items)
+}
+/// `decode_with`, reading saved items against `items`; without it they stay as saved.
+fn decode_full(
+    root: &NamedTag,
+    registry: &BlockRegistry,
+    biomes: &Biomes,
+    tables: Option<&SaveTables>,
+    layout: ColumnLayout,
+    items: Option<Arc<Registries>>,
+) -> Option<Chunk> {
     if chunk_status(&root.tag).is_some_and(|s| s != "minecraft:full" && s != "full") {
         return None;
     }
-    decode_column(root, registry, biomes, tables, layout)
+    decode_column(root, registry, biomes, tables, layout, items)
 }
 /// A full chunk with the light saved with it (`isLightOn`), as far terrain
 /// reads another client's cache of a server; `None` without its light.
@@ -2358,6 +2392,7 @@ fn decode_column(
     biomes: &Biomes,
     tables: Option<&SaveTables>,
     layout: ColumnLayout,
+    items: Option<Arc<Registries>>,
 ) -> Option<Chunk> {
     let tag = &root.tag;
     let block_biomes = number(tag.get("DataVersion")).is_some_and(|v| v >= 5116);
@@ -2404,7 +2439,7 @@ fn decode_column(
             Arc::make_mut(&mut chunk.sections[si]).biomes = container;
         }
     }
-    decode_after_sections(root, &mut chunk, registry, tables);
+    decode_after_sections(root, &mut chunk, registry, tables, items);
     Some(chunk)
 }
 
@@ -2469,8 +2504,9 @@ pub fn decode_rest(
     registry: &BlockRegistry,
     tables: Option<&SaveTables>,
 ) {
+    let items = tables.and_then(SaveTables::saved_item_registry);
     decode_structure_refs(&root.tag, chunk);
-    decode_after_sections(root, chunk, registry, tables);
+    decode_after_sections(root, chunk, registry, tables, items);
 }
 
 pub(crate) fn retain_entity_metadata(
@@ -2509,6 +2545,7 @@ fn decode_after_sections(
     chunk: &mut Chunk,
     registry: &BlockRegistry,
     tables: Option<&SaveTables>,
+    items: Option<Arc<Registries>>,
 ) {
     let tag = &root.tag;
     let (x, z) = (chunk.x, chunk.z);
@@ -2536,7 +2573,17 @@ fn decode_after_sections(
                 }),
             }
         };
-        for mut entry in entities.iter().cloned() {
+        // Vanilla decodes a full chunk's block entities; a proto chunk's and a packed
+        // one's are saved again as they were.
+        let saved_items = items.filter(|_| {
+            chunk_status(tag).is_none_or(|status| matches!(&*status, "minecraft:full" | "full"))
+        });
+        for source in entities {
+            let mut entry = source.clone();
+            let cleaned = saved_items.as_ref().is_some_and(|registry| {
+                !crate::entity_nbt::flag(source, "keepPacked")
+                    && drop_undecodable(&mut entry, registry)
+            });
             if crate::block_entity_nbt::id(&entry).is_some_and(|id| id.starts_with("minecraft:")) {
                 // Check registry ids here. Other codecs can require
                 // dynamic world data beyond the chunk reader's tables.
@@ -2596,6 +2643,9 @@ fn decode_after_sections(
                     chunk.block_entities.push(be);
                 }
                 None => {
+                    if cleaned {
+                        entry = source.clone();
+                    }
                     // Kept as saved, but a hidden stack ID stays only in a ledger-on save.
                     if !horizon_core::provenance::in_disk_codec() {
                         strip_provenance(&mut entry);
@@ -2796,7 +2846,7 @@ pub fn decode_proto(
     if status >= ChunkStatus::Full || !(resumable || holds_blocks) {
         return None;
     }
-    let mut column = decode_column(root, registry, biomes, tables, layout)?;
+    let mut column = decode_column(root, registry, biomes, tables, layout, None)?;
     column.block_entities.clear();
     let retrogen = match retrogen {
         Some(Ok(data)) => Some(data),
@@ -2854,6 +2904,7 @@ pub fn decode_proto(
         noise_biomes,
         retrogen,
         terrain_pending,
+        item_registry: tables.and_then(SaveTables::saved_item_registry),
     })
 }
 
@@ -3268,7 +3319,7 @@ fn write_region_batch(
                     BackendRecord::Chunk(
                         chunk,
                         BackendContext {
-                            registry: encoding.registry,
+                            registry: &encoding.registry,
                             biomes: &encoding.biomes,
                             tables: encoding.tables.as_deref(),
                             shape: encoding.shape,
@@ -3583,7 +3634,7 @@ enum Record {
 }
 /// What encoding a chunk needs, captured when it is queued.
 struct Encoding {
-    registry: &'static BlockRegistry,
+    registry: BlockRegistry,
     biomes: Arc<Biomes>,
     tables: Option<Arc<SaveTables>>,
     shape: LevelShape,
@@ -3624,7 +3675,7 @@ impl Record {
             Record::Limbo(t, ..) => t.clone(),
             Record::Chunk(c, e, blending) => Some(Arc::new(encode_saved(
                 c,
-                e.registry,
+                &e.registry,
                 &e.biomes,
                 e.tables.as_deref(),
                 e.shape,
@@ -3638,7 +3689,7 @@ impl Record {
             ))),
             Record::Proto(p, e) => Some(Arc::new(encode_proto(
                 p,
-                e.registry,
+                &e.registry,
                 &e.biomes,
                 e.tables.as_deref(),
                 e.shape,
@@ -3852,7 +3903,7 @@ impl WorldConvertTotals {
 pub struct WorldConvertRequest<'a> {
     pub world: &'a Path,
     pub into: WorldStorageFormat,
-    pub registry: &'static BlockRegistry,
+    pub registry: &'a BlockRegistry,
     pub biomes: &'a crate::biome::Biomes,
     pub tables: &'a SaveTables,
     pub shapes: &'a crate::chunk::LevelShapes,
@@ -4152,12 +4203,22 @@ impl RecordUpgrader {
 
 /// Decode a full saved column, including the light and legacy entities SaveDir loads.
 pub fn decode_saved_full(root: &NamedTag, context: &BackendContext<'_>) -> Option<Chunk> {
-    let mut chunk = decode_with(
+    let items = context.tables.and_then(SaveTables::saved_item_registry);
+    decode_saved_column(root, context, items)
+}
+
+fn decode_saved_column(
+    root: &NamedTag,
+    context: &BackendContext<'_>,
+    items: Option<Arc<Registries>>,
+) -> Option<Chunk> {
+    let mut chunk = decode_full(
         root,
         context.registry,
         context.biomes,
         context.tables,
         context.shape.column(),
+        items,
     )?;
     load_light(&root.tag, &mut chunk, context.shape.sky_light);
     chunk.entities = horizon_world::chunk::legacy_entities(&root.tag);
@@ -5722,12 +5783,12 @@ impl SaveDir {
     pub fn save_protos(
         &self,
         protos: Vec<SavedProto>,
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biomes: &Arc<Biomes>,
     ) -> Result<()> {
         biomes.ensure_saveable()?;
         let encoding = Arc::new(Encoding {
-            registry,
+            registry: registry.clone(),
             biomes: biomes.clone(),
             tables: self.tables.get().cloned(),
             shape: self.shape,
@@ -5997,7 +6058,7 @@ impl SaveDir {
     pub fn save_later(
         &self,
         chunks: &[Arc<Chunk>],
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biomes: &Arc<Biomes>,
     ) -> Result<usize> {
         self.save_later_with_poi_claims(chunks, registry, biomes, None, None)
@@ -6007,7 +6068,7 @@ impl SaveDir {
     pub fn save_later_fenced(
         &self,
         chunks: &[Arc<Chunk>],
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biomes: &Arc<Biomes>,
         fence: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<usize> {
@@ -6018,7 +6079,7 @@ impl SaveDir {
     pub fn save_later_with_poi_claims(
         &self,
         chunks: &[Arc<Chunk>],
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biomes: &Arc<Biomes>,
         fence: Option<&std::sync::atomic::AtomicBool>,
         poi_taken: Option<Arc<HashMap<[i32; 3], i32>>>,
@@ -6033,7 +6094,7 @@ impl SaveDir {
     pub fn save_later_with_poi_claims_on_persisted(
         &self,
         chunks: &[Arc<Chunk>],
-        registry: &'static BlockRegistry,
+        registry: &BlockRegistry,
         biomes: &Arc<Biomes>,
         fence: Option<&std::sync::atomic::AtomicBool>,
         poi_taken: Option<Arc<HashMap<[i32; 3], i32>>>,
@@ -7730,33 +7791,106 @@ fn replace_unreadable(bad: &Path, why: &str, path: &Path, temporary: &Path) -> R
     Ok(())
 }
 
-/// The staged `temporary` renamed to `path`, the file it replaces kept as `_old`. False, with
-/// nothing renamed, when `allow` says no.
-fn put_in_place(path: &Path, temporary: &Path, allow: impl FnOnce() -> bool) -> Result<bool> {
+/// Keep the current name readable until the final rename. Most saved data readers
+/// only look there, even when a previous save was interrupted.
+fn backup_dat(path: &Path) -> std::io::Result<PathBuf> {
+    let staged = own_staging(path)?;
+    if fs::hard_link(path, &staged).is_err() {
+        let meta = fs::symlink_metadata(path)?;
+        // Preserve the link itself under the backup name, just as a rename
+        // would. Never copy the contents of a file outside the world.
+        #[cfg(any(unix, windows))]
+        if meta.is_symlink() {
+            let target = fs::read_link(path)?;
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(target, &staged)?;
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file(target, &staged)?;
+            return Ok(staged);
+        }
+        // Filesystems such as exFAT have no hard links. Copy to a fresh file so
+        // a short write leaves both the current file and the previous backup intact.
+        if !meta.is_file() {
+            return Err(std::io::Error::other("expected a regular save file"));
+        }
+        let mut source = horizon_core::no_follow::open(fs::OpenOptions::new().read(true), path)?;
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            options.mode(source.metadata()?.permissions().mode() & 0o777);
+        }
+        let mut copy = options.write(true).create_new(true).open(&staged)?;
+        let result = std::io::copy(&mut source, &mut copy).and_then(|_| copy.sync_all());
+        drop(copy);
+        if let Err(error) = result {
+            let _ = fs::remove_file(staged);
+            return Err(error);
+        }
+    }
+    Ok(staged)
+}
+
+/// Publish the backup before the replacement. Keep any earlier backup until
+/// the last rename succeeds, including when a Windows reader denies deletion.
+fn replace_dat(path: &Path, temporary: &Path, backup: &Path) -> std::io::Result<()> {
+    let mut name = path.as_os_str().to_owned();
+    name.push("_old");
+    let old = PathBuf::from(name);
+    let previous = match fs::symlink_metadata(&old) {
+        Ok(meta) if meta.is_dir() => return Err(std::io::ErrorKind::IsADirectory.into()),
+        Ok(_) => {
+            // Stage under the backup name. Startup only cleans .dat_new-*
+            // files, so an interrupted rollback leaves this copy recoverable.
+            let previous = own_staging(&old)?;
+            fs::rename(&old, &previous)?;
+            Some(previous)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let result = fs::rename(backup, &old).and_then(|()| {
+        fs::rename(temporary, path).inspect_err(|_| {
+            let _ = fs::remove_file(&old);
+        })
+    });
+    if let Some(previous) = previous {
+        if result.is_ok() {
+            let _ = fs::remove_file(previous);
+        } else if let Err(error) = fs::rename(&previous, &old) {
+            return Err(std::io::Error::new(
+                error.kind(),
+                format!(
+                    "failed to restore backup kept at {}: {error}",
+                    previous.display()
+                ),
+            ));
+        }
+    }
+    result
+}
+
+/// Install the staged file and keep its predecessor as `_old`. Recheck the
+/// writer's fence under the path lock after any slow backup copy.
+fn put_in_place(path: &Path, temporary: &Path, allow: impl Fn() -> bool) -> Result<bool> {
     let turn = turn_at(path);
     let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
     if !allow() {
         return Ok(false);
     }
-    if path.exists() {
-        let file = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("data.dat");
-        let old = match file.strip_suffix(".dat") {
-            Some(stem) => path.with_file_name(format!("{stem}.dat_old")),
-            None => path.with_file_name(format!("{file}_old")),
-        };
-        // Util.safeReplaceFile: no backup, no replacement; and the backup comes back when the
-        // replacement fails.
-        fs::rename(path, &old).map_err(|e| format!("{}: {e}", path.display()))?;
-        if let Err(e) = fs::rename(temporary, path) {
-            let _ = fs::rename(&old, path);
-            return Err(e.into());
+    if path.try_exists()? {
+        let backup = backup_dat(path)?;
+        if !allow() {
+            let _ = fs::remove_file(backup);
+            return Ok(false);
         }
-        return Ok(true);
+        if let Err(e) = replace_dat(path, temporary, &backup) {
+            let _ = fs::remove_file(backup);
+            return Err(format!("{}: {e}", path.display()).into());
+        }
+    } else {
+        fs::rename(temporary, path)?;
     }
-    fs::rename(temporary, path)?;
     Ok(true)
 }
 mod saved_data;
@@ -8751,6 +8885,25 @@ impl Level {
         self.root_vehicle = p
             .get("RootVehicle")
             .and_then(|r| uuid_from_tag(r.get("Attach")));
+    }
+    /// Leaves out of the player's saved items what vanilla's codecs would: the
+    /// world opening reads them before the world's registry is loaded.
+    pub fn drop_undecodable_items(
+        &mut self,
+        registry: &horizon_client_core::registries::Registries,
+    ) {
+        let Some(mut player) = self.player_extra.clone() else {
+            return;
+        };
+        if !drop_undecodable(&mut player, registry) {
+            return;
+        }
+        let mut read = self.clone();
+        read.read_player(&player);
+        // Only component patches change: the slots, ids and counts stand.
+        self.inventory_components = read.inventory_components;
+        self.ender_items = read.ender_items;
+        self.player_extra = Some(player);
     }
     /// The player compound: loaded data with current state written over it.
     /// `LivingEntity.addAdditionalSaveData` / `ServerPlayer.addAdditionalSaveData`:

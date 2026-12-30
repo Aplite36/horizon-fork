@@ -193,7 +193,7 @@ occluding entities, and returns `None` on a miss or without a client world.
 It can be read with a screen open. `entity` is an `EntityRef` carrying the current
 client level's epoch and network entity ID, including dragon parts. It becomes stale
 when the client level is replaced or the client disconnects; a same-level respawn
-keeps its epoch. Unlike `view_hit` and `raycast`, this does not find blocks
+keeps its epoch. It follows what a mod answered to `client_crosshair`. Unlike `view_hit` and `raycast`, this does not find blocks
 in distant terrain or return a block behind a targeted entity.
 
 `ClientHost::crosshair_living()` is the vanilla attack-indicator target check: it is
@@ -240,6 +240,26 @@ A client `EntityRef` supports `bounding_box(host)`, `eye_height(host)` and
 `eye_position(host)`. For the local player these use the current predicted body and pose;
 for a tracked target they use the client's displayed body. Stale handles and entities the
 client cannot read return `None`.
+
+`attachment_point(host, attachment, index)` reads a named point of the entity's size
+(`Entity.getAttachments`), on either side: `EntityAttachment::Passenger` where a rider sits,
+`Vehicle` the entity's own point that goes there, `NameTag` where its name hangs and `WardenChest`.
+They differ by type, pose and age, so use them for a health bar or a chat bubble instead of the
+height. The point is relative to the entity and turned with it; add `position(host)`. The name is
+drawn half a block above `NameTag`:
+
+```rust
+if let (Some([x, y, z]), Some([px, py, pz])) = (
+    entity.position(host),
+    entity.attachment_point(host, EntityAttachment::NameTag, 0),
+) {
+    let above_the_name = [x + px, y + py + 0.5 + 0.3, z + pz];
+}
+```
+
+`index` picks the seat of a type with several (a happy ghast has four) and is 0 otherwise; past the
+last point the answer is `None`. The points are the size's own: a rearing horse's slide and a
+camel's two places come from their class as it seats a rider, and aren't in them.
 
 The local `PlayerRef` also supports `within_entity_reach(host, target, rule)`: it reads the
 predicted eyes, the target's displayed bounding box, the synchronized interaction-range
@@ -300,6 +320,13 @@ These read the local player as the client sees it. None of them sends packets.
 - `ClientHost::client_session().client_boss_bars()` is the boss bars the window shows, in the
   order the server added them: `Vec<ClientBossBarEntry>` with each bar's `name` and `progress`
   (0 to 1, as drawn). It is `None` outside a world.
+- `ClientHost::client_session().client_sent_movement()` is what this client last told the server
+  about the local player: `ClientSentMovement { position, yaw, pitch, on_ground, sneak }`. The
+  server works from these, not from the live player, so use them to predict where a teleport or a
+  thrown item will start. A report a mod cancelled isn't counted. A teleport's answer is
+  (keeping the on-ground flag), and so is a packet a mod sends itself. A passenger's moves carry
+  no position, so `position` stays at the last one sent. It is `None` outside a world
+  and until the first position has been sent.
 - `ClientHost::client_session().client_fishing_hook()` is the local player's fishing hook:
   `ClientFishingHook { position, biting, open_water }`. `position` is the bobber's position as
   the client tracks it; `biting` is true while a fish is biting; `open_water` is the
@@ -362,7 +389,8 @@ vanilla targeting. Set `pick_liquids` to include source and flowing fluid shapes
 override must name a live entity in this client level; stale or self handles make the
 setter return `false` without changing the controls. The setter requires a logged-in
 client world. An override is rechecked for reach, held-item range and occlusion when
-used and disappears from reads after its level is replaced.
+used and disappears from reads after its level is replaced. While a mod's `client_crosshair`
+answer holds, the crosshair follows that answer and `entity` reads as `None`.
 
 Reach remains attribute-backed: use the server player's living handle and
 `set_attribute_base(host, "minecraft:block_interaction_range", value)` or

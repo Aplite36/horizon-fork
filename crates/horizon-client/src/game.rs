@@ -158,7 +158,7 @@ use horizon_client::{
     first_person::{Hand, SwingAnimation},
     furnace::FurnaceCooking,
     gfx::{Frame, Renderer},
-    graphics::EntityCullingMode,
+    graphics::{EntityCullingMode, GraphicsApi},
     hud::{HudAtlas, HudBatch, HudGlyphScratch, rgba},
     hud_layout, hud_overlays,
     items::{ItemStack, Items},
@@ -455,7 +455,7 @@ struct GameLevel<'w> {
     redstone_experiments: bool,
     exploits: horizon_server_files::exploits::Exploits,
     facts: &'w BlockFacts,
-    collision: &'w BlockCollisionRegistry<'w>,
+    collision: &'w BlockCollisionRegistry,
     events: &'w mut Vec<LevelEvent>,
     queued_explosions: &'w mut VecDeque<QueuedExplosion>,
     dimension: LevelDimension,
@@ -507,7 +507,7 @@ struct GameLevel<'w> {
     recipes: &'w horizon_client::crafting::Recipes,
     /// Container loot tables (`unpackLootTable`).
     loot: Option<std::sync::Arc<horizon_world::loot::LootData>>,
-    registry: &'static horizon_world::registry::BlockRegistry,
+    registry: &'w horizon_world::registry::BlockRegistry,
     block_registries: &'w horizon_client::command::args::Registries,
     block_tables: native_block_states::BlockTables<'w>,
     rules: horizon_world::level::GameRules,
@@ -803,9 +803,9 @@ struct WorldCore {
     facts: BlockFacts,
     biomes: Arc<Biomes>,
     environment: Environment,
-    collision: Arc<BlockCollisionRegistry<'static>>,
+    collision: Arc<BlockCollisionRegistry>,
     motion: MotionResources,
-    suffocation: horizon_world::suffocation::SuffocationRegistry<'static>,
+    suffocation: horizon_world::suffocation::SuffocationRegistry,
     spawn_registries: horizon_client::mobs::finalize::SpawnRegistries,
     threads: usize,
 }
@@ -844,7 +844,7 @@ struct WorldTableInputs {
     root: PathBuf,
     content: horizon_assets::resource_source::ResourceSource,
     conditions: horizon_world::conditions::LoadConditions,
-    registry: &'static horizon_world::registry::BlockRegistry,
+    registry: horizon_world::registry::BlockRegistry,
     recipes_use_class_tags: bool,
     /// The tables hold what a mod enabled at this load put there; one disabled since would
     /// leave it in them.
@@ -855,7 +855,7 @@ struct WorldTableInputs {
 /// `ClientboundUpdateTagsPacket` overrides, matching `world_items!`).
 struct ServerMotionTables {
     movement: horizon_world::movement_properties::BoundMovementProperties,
-    climbing: horizon_world::climbing::ClimbingRegistry<'static>,
+    climbing: horizon_world::climbing::ClimbingRegistry,
 }
 
 /// The content tables a world's data packs change, loaded when the world
@@ -867,8 +867,8 @@ struct WorldTables {
     bound: Arc<world_entry::BoundWorld>,
     conditions: horizon_world::conditions::LoadConditions,
     movement: horizon_world::movement_properties::BoundMovementProperties,
-    climbing: horizon_world::climbing::ClimbingRegistry<'static>,
-    suffocation: horizon_world::suffocation::SuffocationRegistry<'static>,
+    climbing: horizon_world::climbing::ClimbingRegistry,
+    suffocation: horizon_world::suffocation::SuffocationRegistry,
     /// The pack files the tables were built from (a native mod's among
     /// them), for the advancement tree reload and the loot data.
     files: Vec<(String, Vec<Vec<u8>>)>,
@@ -1271,7 +1271,7 @@ struct Game<'a> {
     /// socket's `open`; the title may show it later, or not at all, if a mod answers so.
     world_refused: Option<String>,
     world_renderer_ready: bool,
-    collision: &'a BlockCollisionRegistry<'a>,
+    collision: &'a BlockCollisionRegistry,
     motion: &'a MotionResources,
     /// This world's frozen damage definitions and reloadable tag snapshot.
     pub(super) health_resources: horizon_client::health::HealthResources,
@@ -1500,6 +1500,8 @@ struct Game<'a> {
     renderer: Option<Renderer>,
     /// Avoid an endless rebuild loop if the new device is lost as well.
     last_device_recovery: Option<Instant>,
+    /// Which API Auto retried on the first loss, until it tries a different one.
+    retried_device_api: Option<GraphicsApi>,
     /// Whether this run wrote a device-loss marker, and when it may go (`gfx::safe_start`).
     safe_start_proof: horizon_client::gfx::safe_start::Proof,
     /// CPU geometry storage retained across frames, including empty/title frames.
@@ -1524,7 +1526,7 @@ struct Game<'a> {
     /// and this frame's draws.
     skin_models: std::cell::RefCell<horizon_client::mobs::skin::SkinModels>,
     skin_frame: std::cell::RefCell<horizon_client::gfx::entity_skin::SkinFrame>,
-    /// Item frames drawn without their items (Simple Distant Decorations).
+    /// Item frames drawn without their items (Simplify Decorations Past).
     distant_entities:
         std::cell::RefCell<horizon_client::distant_decorations::DistantDecorations<u32>>,
     /// Armor stands' posed draws by entity id, kept while nothing they are
@@ -2529,6 +2531,8 @@ struct Game<'a> {
     /// Temporary override during `pick_tick_targets`' extended entity occlusion ray.
     entity_reach_override: std::cell::Cell<Option<f64>>,
     client_targeting: std::cell::Cell<mod_api::ClientTargeting>,
+    /// What a mod put under the crosshair (`client_crosshair`), until the next pick.
+    crosshair_answer: std::cell::Cell<Option<crosshair_answer::CrosshairAnswer>>,
     /// The part of a right click a guest's packet asks for (game/network/lan_actions/interaction.rs).
     guest_use: Option<GuestUse>,
     /// The last `use_hand` that ended the click did so with `FAIL`, which
@@ -2915,8 +2919,15 @@ impl Game<'_> {
     }
     /// Where targeting starts and points: the eyes along the view. Every
     /// crosshair target (blocks, fluids, entities, mod raycasts) is found
-    /// along this ray, so a tracked controller can stand in for it.
+    /// along this ray, so a tracked controller can stand in for it. It leads
+    /// to the entity a mod aimed the crosshair at (`client_crosshair`).
     fn aim(&self) -> Option<([f64; 3], [f64; 3])> {
+        let (eye, dir) = self.view_aim()?;
+        Some((eye, self.crosshair_direction(eye).unwrap_or(dir)))
+    }
+    /// [`Self::aim`] along the view itself, whatever a mod aimed the crosshair at: the ray of
+    /// an item that traces its own (`Item.getPlayerPOVHitResult`).
+    fn view_aim(&self) -> Option<([f64; 3], [f64; 3])> {
         // Minecraft.pick: from the camera entity's eyes along its view
         // (LivingEntity.getViewYRot: the head's yaw).
         if let Some(e) = self.spectated_camera_snapshot() {
@@ -3081,6 +3092,9 @@ impl Game<'_> {
         // A guest of a hosted world acts on the block their client targeted.
         if let Some(hit) = self.forced_hit {
             return Some(hit);
+        }
+        if let Some(hit) = self.crosshair_answer_hit() {
+            return hit;
         }
         if let Some(hit) = self.tick_hit.get() {
             return hit;
@@ -6766,8 +6780,10 @@ impl Game<'_> {
         // passenger links once for the whole pick.
         let camera_root = self.camera_root_vehicle();
         let parents = self.vehicle_parents(camera_root);
+        // Only the mob a mod aimed the crosshair at, if it did.
+        let range = self.crosshair_mobs();
         pick_entity::pick_mob_within(
-            &self.mobs,
+            self.mobs.get(range.clone())?,
             eye,
             dir,
             reach,
@@ -6775,6 +6791,7 @@ impl Game<'_> {
             camera_root,
             &|id| parents.get(&id).copied(),
         )
+        .map(|(i, distance, at)| (range.start + i, distance, at))
     }
     /// `Player.isSweepAttack` with the player's speed as it is, then
     /// `native_sweep_attack`, on either side: whether the hit on `target` sweeps.
@@ -6994,6 +7011,8 @@ impl Game<'_> {
         self.border = self.load_border(dim);
         self.set_mode_id(level.mode());
         self.previous_mode = level.previous_game_mode.map(game_mode::mode_from_id);
+        let mut level = level;
+        level.drop_undecodable_items(&self.items().component_registry);
         let mut inventory = self.load_saved_inventory(&level);
         if self.creative && level.inventory.is_empty() && level.position.is_none() {
             for (i, name) in [
@@ -7025,8 +7044,19 @@ impl Game<'_> {
         self.world = world;
         self.inventory = inventory;
         self.save = self.with_profession_save_snapshot(save);
-        if let Some(tables) = self.save.tables.get() {
+        // Without the command export there are no tables yet: a world of its own makes them here,
+        // so that its chunks have the registry from the first read.
+        let tables =
+            if self.options.execution_role.is_client() {
+                self.save.tables.get()
+            } else {
+                Some(self.save.tables.get_or_init(|| {
+                    Arc::new(horizon_client::save::SaveTables::new(&self.pack.assets))
+                }))
+            };
+        if let Some(tables) = tables {
             tables.install_component_item_tags(&self.ui.registries.item_tags);
+            tables.install_saved_item_registry(self.items().component_registry.clone());
         }
         // MinecraftServer.prepareLevels: the saved tickets come back.
         self.tickets = if self.options.execution_role.is_client() {
@@ -7295,7 +7325,7 @@ impl Game<'_> {
     /// Voxel traversal that also stops at fluid source blocks (bucket pick).
     fn pick_fluid(&self) -> Option<Hit> {
         use horizon_core::geometry::{Vec3, traverse_blocks};
-        let (origin, dir) = self.aim()?;
+        let (origin, dir) = self.view_aim()?;
         let reach = self.reach();
         let end: [f64; 3] = std::array::from_fn(|i| origin[i] + dir[i] * reach);
         let [start, end] = [origin, end].map(|p| Vec3::new(p[0], p[1], p[2]));
@@ -8259,14 +8289,20 @@ impl Game<'_> {
                 &mut self.safe_start_proof,
             );
         }
-        let now = Instant::now();
-        if self
-            .last_device_recovery
-            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(60))
-        {
-            return Err("the graphics device was lost again after recovery".into());
-        }
-        self.last_device_recovery = Some(now);
+        let env_api = GraphicsApi::from_env();
+        let fallback_api = self.settings.horizon.effective_api();
+        let lost = self.renderer.as_ref().and_then(Renderer::graphics_api);
+        let auto = fallback_api == GraphicsApi::Auto
+            && env_api.is_none()
+            && std::env::var_os("WGPU_BACKEND").is_none();
+        let alternate = alternate_after_loss(
+            &mut self.last_device_recovery,
+            &mut self.retried_device_api,
+            Instant::now(),
+            lost,
+            auto,
+            std::env::consts::OS,
+        )?;
         log::warn!("Horizon: rebuilding the renderer after graphics device loss");
         // Drop the old surface and device before opening another on this window.
         let mut old = self
@@ -8283,40 +8319,50 @@ impl Game<'_> {
         }
         let (screenshot, screenshot_result) = (old.screenshot.take(), old.screenshot_result.take());
         let display = old.display_reading();
-        let env_api = horizon_client::graphics::GraphicsApi::from_env()
-            .filter(|&api| api != horizon_client::graphics::GraphicsApi::Auto);
-        let previous_api = old
-            .graphics_api()
-            .filter(|&prev| env_api.is_none_or(|env| env == prev));
         drop(old);
-        let fallback_api = self.settings.horizon.effective_api();
         let texture_filtering = self.settings.file.int("textureFiltering");
         let max_anisotropy_bit = self.settings.file.int("maxAnisotropyBit");
         let picked_pack = shader_packs::picked_pack_shape(&self.settings);
-        let mut renderer = recover_renderer_with_retry(
-            previous_api,
-            fallback_api,
-            &DEVICE_RECOVERY_RETRY_DELAYS,
-            std::thread::sleep,
-            Renderer::graphics_api,
-            |api| {
-                build_renderer(
-                    self.render_target()
-                        .ok_or("no target for graphics recovery")?,
-                    self.options.offscreen,
-                    &self.pack,
-                    &self.gui,
-                    None,
-                    None,
-                    api,
-                    self.settings.vsync,
-                    &self.settings.horizon,
-                    picked_pack,
-                    display,
-                    (texture_filtering, max_anisotropy_bit),
-                )
-            },
-        )?;
+        let build = |api| {
+            build_renderer(
+                self.render_target()
+                    .ok_or("no target for graphics recovery")?,
+                self.options.offscreen,
+                &self.pack,
+                &self.gui,
+                None,
+                None,
+                api,
+                self.settings.vsync,
+                &self.settings.horizon,
+                picked_pack,
+                display,
+                (texture_filtering, max_anisotropy_bit),
+            )
+        };
+        let mut renderer = if let Some(api) = alternate {
+            log::warn!(
+                "Horizon: repeated graphics device loss on Auto, trying {}",
+                api.label()
+            );
+            let renderer = build(api)?;
+            // Without an OpenGL GPU, device search can offer Vulkan again or software.
+            if renderer.graphics_api() != Some(api) {
+                return Err(REPEATED_DEVICE_LOSS.into());
+            }
+            renderer
+        } else {
+            let env_api = env_api.filter(|&api| api != GraphicsApi::Auto);
+            let preferred = lost.filter(|&prev| env_api.is_none_or(|env| env == prev));
+            recover_renderer_with_retry(
+                preferred,
+                fallback_api,
+                &DEVICE_RECOVERY_RETRY_DELAYS,
+                std::thread::sleep,
+                Renderer::graphics_api,
+                build,
+            )?
+        };
         (renderer.screenshot, renderer.screenshot_result) = (screenshot, screenshot_result);
         self.dynamic_textures.on_device_lost();
         self.gui.atlas.dynamic_sprites.clear();
@@ -9865,6 +9911,7 @@ impl Game<'_> {
         // or not Horizon opens its menu for them. An open screen does not hide it:
         // vanilla checks the HUD and the game mode, not the screen.
         let adventure = self.mode == horizon_client::command::args::GameMode::Adventure;
+        self.ask_crosshair();
         let spectator_hit = if self.spectator() { self.pick() } else { None };
         let can_build = self.may_build()
             || adventure
@@ -12886,6 +12933,7 @@ impl<'a> Game<'a> {
             resize_state: None,
             renderer: None,
             last_device_recovery: None,
+            retried_device_api: None,
             safe_start_proof: settings.device_loss_proof.clone(),
             entity_vertices: Vec::new(),
             entity_draw: Default::default(),
@@ -13413,6 +13461,7 @@ impl<'a> Game<'a> {
             mod_hotbar_click: false,
             entity_reach_override: std::cell::Cell::new(None),
             client_targeting: Default::default(),
+            crosshair_answer: Default::default(),
             guest_use: None,
             use_failed: false,
             block_use_original: Vec::new(),
@@ -14400,6 +14449,36 @@ fn block_entity_reach(resources: &Resources) -> Arc<[u8]> {
         .clone()
 }
 
+const REPEATED_DEVICE_LOSS: &str = "the graphics device was lost again after recovery";
+
+/// Retry the current API on the first loss. If the replacement loses it again
+/// within a minute, let Linux Auto try the next API once, as at startup.
+fn alternate_after_loss(
+    last: &mut Option<Instant>,
+    retried: &mut Option<GraphicsApi>,
+    now: Instant,
+    lost: Option<GraphicsApi>,
+    auto: bool,
+    os: &str,
+) -> Result<Option<GraphicsApi>> {
+    use horizon_client::gfx::safe_start;
+    if last
+        .replace(now)
+        .is_none_or(|at| now.duration_since(at) >= safe_start::HEALTHY_AFTER_RECOVERY)
+    {
+        *retried = lost.filter(|_| auto);
+        return Ok(None);
+    }
+    if os == "linux"
+        && auto
+        && retried.take() == lost
+        && let Some(next) = lost.and_then(|api| safe_start::fallback_api_for_hang(api, os))
+    {
+        return Ok(Some(next));
+    }
+    Err(REPEATED_DEVICE_LOSS.into())
+}
+
 /// Backoff delays between retries on the session's previous graphics backend
 /// after a device loss (about 3.25 s total before falling back).
 const DEVICE_RECOVERY_RETRY_DELAYS: [Duration; 4] = [
@@ -14476,9 +14555,36 @@ where
 
 #[cfg(test)]
 mod device_recovery_tests {
-    use super::{DEVICE_RECOVERY_RETRY_DELAYS, recover_renderer_with_retry};
+    use super::{DEVICE_RECOVERY_RETRY_DELAYS, alternate_after_loss, recover_renderer_with_retry};
     use horizon_client::graphics::GraphicsApi;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn linux_auto_tries_opengl_once_after_losing_vulkan_again() {
+        use GraphicsApi::{OpenGl, Vulkan};
+        let start = Instant::now();
+        let again = start + Duration::from_secs(3);
+        let (mut last, mut retried) = (None, None);
+        let mut lose =
+            |at, api| alternate_after_loss(&mut last, &mut retried, at, Some(api), true, "linux");
+        assert_eq!(lose(start, Vulkan).unwrap(), None);
+        assert_eq!(lose(again, Vulkan).unwrap(), Some(OpenGl));
+        assert!(lose(again, OpenGl).is_err());
+        assert_eq!(lose(again + Duration::from_secs(60), Vulkan).unwrap(), None);
+
+        for (first, auto, os) in [
+            (Some(Vulkan), false, "linux"),
+            (Some(Vulkan), true, "windows"),
+            (Some(OpenGl), true, "linux"),
+            (None, true, "linux"),
+        ] {
+            let (mut last, mut retried) = (None, None);
+            let mut lose =
+                |at, api| alternate_after_loss(&mut last, &mut retried, at, api, auto, os);
+            lose(start, first).unwrap();
+            assert!(lose(again, Some(Vulkan)).is_err());
+        }
+    }
 
     #[test]
     fn preferred_backend_succeeds_on_retry_without_fallback() {

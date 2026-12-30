@@ -2002,6 +2002,7 @@ impl StageKind {
         self.prelude_rays(
             false,
             false,
+            false,
             tracing,
             rays,
             false,
@@ -2054,6 +2055,7 @@ impl StageKind {
         self,
         vertex: bool,
         quad_uv: bool,
+        block_emission: bool,
         tracing: Tracing,
         rays: bool,
         kept: bool,
@@ -2100,7 +2102,7 @@ impl StageKind {
         }
         let terrain = self.terrain();
         if self == StageKind::Vertex {
-            out += &crate::inputs::vertex_input_with_uv(shaded, vertex, quad_uv);
+            out += &crate::inputs::vertex_input_with_uv(shaded, vertex, quad_uv, block_emission);
         } else {
             out += &crate::inputs::declared(
                 self.input(),
@@ -2115,7 +2117,7 @@ impl StageKind {
         }
         if self == StageKind::Material {
             // The vertex stage's file joins the material's module (`compose`).
-            out += &crate::inputs::vertex_input_with_uv(shaded, vertex, quad_uv);
+            out += &crate::inputs::vertex_input_with_uv(shaded, vertex, quad_uv, block_emission);
             out += &DISPLACEMENT_INPUT.wgsl();
         }
         for r in self.resources() {
@@ -2301,6 +2303,8 @@ pub const POST_ALBEDO_BINDING: u32 = 12;
 pub const POST_TRANSLUCENT_SURFACE_BINDING: u32 = 84;
 /// The nearest translucent caster's untinted sprite under `[shadow] sprite`.
 pub const POST_SHADOW_SPRITE_BINDING: u32 = 87;
+/// First pack-written extra translucent shadow output.
+pub const POST_SHADOW_EXTRA_BINDING: u32 = 88;
 /// Where the first-person hand drew in post and compute stages under `[entity] hand = "scene"`.
 pub const POST_HAND_MASK_BINDING: u32 = 64;
 
@@ -2831,6 +2835,16 @@ pub fn has_quad_uv_input(source: &str) -> bool {
     )
 }
 
+/// Does the composed vertex/material module include the optional block emission input?
+/// The prelude carries the pack-wide decision even if another file opted in.
+/// Match the checker's identifiers, so comments and longer names do not count.
+pub fn has_block_emission_input(source: &str) -> bool {
+    texts_name(
+        std::iter::once(source),
+        &[crate::inputs::VERTEX_BLOCK_EMISSION.name],
+    )
+}
+
 /// Whether the files of `pack` name one of `names` anywhere outside a comment, dead code included.
 fn files_name(pack: &Pack, names: &[&str]) -> bool {
     let texts = pack
@@ -3049,10 +3063,13 @@ pub(crate) fn compose_traced(
             &compose_traced(pack, kind, file, at, Build::default()).text,
             step,
         );
+    let block_emission =
+        m.vertex.is_some() && files_name(pack, &[crate::inputs::VERTEX_BLOCK_EMISSION.name]);
     let quad_uv = m.vertex.is_some() && files_name(pack, &[crate::inputs::VERTEX_QUAD_UV.name]);
     let mut prelude = kind.prelude_rays(
         m.vertex.is_some(),
         quad_uv,
+        block_emission,
         tracing,
         rays,
         kept,
@@ -3077,6 +3094,12 @@ pub(crate) fn compose_traced(
     ) + &texture_declarations(&pack.manifest.textures);
     if matches!(kind, StageKind::Post | StageKind::Compute) {
         prelude += &post_target_declarations(&pack.manifest);
+        for index in 0..m.shadow.as_ref().map_or(0, |s| s.extra_outputs) {
+            let binding = POST_SHADOW_EXTRA_BINDING + index;
+            prelude += &format!(
+                "@group({GROUP}) @binding({binding}) var horizon_shadow_extra_{index}: texture_2d<f32>;\n"
+            );
+        }
         if m.shadow.as_ref().is_some_and(|s| s.sprite) {
             prelude += &format!(
                 "@group({GROUP}) @binding({POST_SHADOW_SPRITE_BINDING}) var horizon_shadow_sprite: texture_2d<f32>;\n"
@@ -3144,12 +3167,14 @@ pub(crate) fn compose_traced(
     };
     if kind == StageKind::Vertex && m.vertex.is_some() {
         // The checker packs the pass into a spare flag. The renderer specializes it.
-        let args = if quad_uv {
-            "@shaded_tint@, (flags & 8u) != 0u, 1.0, vec3<f32>(0.0)"
-        } else {
-            "@shaded_tint@, (flags & 8u) != 0u, 1.0"
-        };
-        let vertex = kind.entries().replace(SHADED_TINT_ARGUMENT, args);
+        let mut args = String::from("@shaded_tint@, (flags & 8u) != 0u, 1.0");
+        if quad_uv {
+            args.push_str(", vec3<f32>(0.0)");
+        }
+        if block_emission {
+            args.push_str(", 0.0");
+        }
+        let vertex = kind.entries().replace(SHADED_TINT_ARGUMENT, &args);
         push("<entries>", &entries(&vertex));
     } else if kind == StageKind::Material && m.displacement.is_some() {
         push(

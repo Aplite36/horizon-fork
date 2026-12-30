@@ -12,6 +12,7 @@ use horizon_core::{
     position::ChunkPos,
     ticks::{ProtoChunkTicks, SavedTick, TickTypeId},
 };
+use horizon_items::saved_items::drop_undecodable;
 use std::{path::Path, sync::Arc};
 use {
     horizon_core::nbt::Tag,
@@ -45,7 +46,7 @@ pub type SavedReferences = std::sync::Arc<dyn Fn(&str, i32, i32) -> i32 + Send +
 pub struct TerrainResources<'a> {
     pub data: Option<&'a horizon_assets::resource_source::ResourceSource>,
     pub dir: &'a Path,
-    pub registry: &'static BlockRegistry,
+    pub registry: &'a BlockRegistry,
     pub biomes: &'a Biomes,
     pub item_data: &'a Arc<ItemData>,
 }
@@ -142,6 +143,8 @@ struct ResidentProto {
     stand_in: bool,
     /// A saved chunk under upgrade: the structures it references as saved, which stay.
     old_structures: Option<StructureRefs>,
+    /// From `SavedProto`: the saved items are decoded as the chunk finishes.
+    item_registry: Option<Arc<horizon_client_core::registries::Registries>>,
 }
 type StructureRefs = Vec<(Arc<str>, (i32, i32))>;
 struct SavedBiomeCells {
@@ -1228,7 +1231,7 @@ fn shared_resource_data(
 pub fn shared_data_from(
     dir: &Path,
     overrides: &WorldgenOverrides,
-    registry: &'static BlockRegistry,
+    registry: &BlockRegistry,
     source: &horizon_assets::resource_source::ResourceSource,
 ) -> crate::Result<Arc<GeneratorData>> {
     let mut resolved = overrides.clone();
@@ -1251,10 +1254,7 @@ pub fn shared_data_from(
 }
 /// The worldgen bundle at `dir`, loaded once and shared by every generator
 /// and by live feature placement (sapling growth, bone meal).
-pub fn shared_data(
-    dir: &Path,
-    registry: &'static BlockRegistry,
-) -> crate::Result<Arc<GeneratorData>> {
+pub fn shared_data(dir: &Path, registry: &BlockRegistry) -> crate::Result<Arc<GeneratorData>> {
     shared_data_with(dir, &WorldgenOverrides::default(), registry)
 }
 /// `shared_data` with a world's data packs over the bundle: loaded once for
@@ -1263,14 +1263,17 @@ pub fn shared_data(
 pub fn shared_data_with(
     dir: &Path,
     overrides: &WorldgenOverrides,
-    registry: &'static BlockRegistry,
+    registry: &BlockRegistry,
 ) -> crate::Result<Arc<GeneratorData>> {
     let mut cache = SHARED_DATA.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, _, data)) = cache.iter().find(|(path, o, data)| {
-        path == dir && o == overrides && std::ptr::eq(data.registry(), registry)
+        path == dir && o == overrides && data.registry().same_installation(registry)
     }) {
         return Ok(data.clone());
     }
+    // A preload must live until its world opens. Retire an older game's
+    // preloads on the next installation. Its active generators own their Arcs.
+    cache.retain(|(_, _, data)| data.registry().same_installation(registry));
     let _step = crate::spans::startup::step("worldgen.data");
     let started = std::time::Instant::now();
     let modified = biome_modifiers_over_packs(dir, overrides);
@@ -1450,6 +1453,7 @@ impl ChunkGenerator for VanillaTerrain {
                     saved_noise_biomes: None,
                     stand_in: false,
                     old_structures: None,
+                    item_registry: None,
                 })))
             }
             Err(e) => {
@@ -1479,6 +1483,7 @@ impl ChunkGenerator for VanillaTerrain {
                 noise_biomes: None,
                 retrogen: None,
                 terrain_pending: false,
+                item_registry: None,
             },
         );
         // ChunkStatusTasks.full / SerializableChunkData.read: a full chunk stands in
@@ -1584,15 +1589,17 @@ impl ChunkGenerator for VanillaTerrain {
                         c.saved_biomes,
                         c.saved_noise_biomes,
                         c.old_structures,
+                        c.item_registry,
                     ),
                     VanillaProto::Failed(..) => unreachable!(),
                 })
                 .collect();
             let (mut chunks, mut saved_biomes, mut saved_noise_biomes) =
                 (Vec::new(), Vec::new(), Vec::new());
-            let mut old_structures = Vec::new();
-            for (chunk, biomes, noise, old) in values {
+            let (mut old_structures, mut item_registries) = (Vec::new(), Vec::new());
+            for (chunk, biomes, noise, old, items) in values {
                 old_structures.push(old);
+                item_registries.push(items);
                 chunks.push(chunk);
                 saved_biomes.push(biomes);
                 saved_noise_biomes.push(noise);
@@ -1623,14 +1630,17 @@ impl ChunkGenerator for VanillaTerrain {
             for (chunk, &[dx, dz]) in array.iter_mut().zip(&shifts) {
                 chunk.shift_chunks([-dx, -dz]);
             }
-            for (((((slot, chunk), saved_biomes), saved_noise_biomes), stand_in), old_structures) in
-                region
-                    .iter_mut()
-                    .zip(array)
-                    .zip(saved_biomes)
-                    .zip(saved_noise_biomes)
-                    .zip(stand_ins)
-                    .zip(old_structures)
+            for (
+                (((((slot, chunk), saved_biomes), saved_noise_biomes), stand_in), old_structures),
+                items,
+            ) in region
+                .iter_mut()
+                .zip(array)
+                .zip(saved_biomes)
+                .zip(saved_noise_biomes)
+                .zip(stand_ins)
+                .zip(old_structures)
+                .zip(item_registries)
             {
                 *slot = Box::new(VanillaProto::Ready(Box::new(ResidentProto {
                     terrain_chunk: chunk,
@@ -1638,6 +1648,7 @@ impl ChunkGenerator for VanillaTerrain {
                     saved_noise_biomes,
                     stand_in,
                     old_structures,
+                    item_registry: items,
                 })));
             }
         } else {
@@ -1762,6 +1773,7 @@ impl ChunkGenerator for VanillaTerrain {
             retrogen: chunk.terrain.below_zero_retrogen().cloned(),
             // A restored chunk has had its terrain step.
             terrain_pending: false,
+            item_registry: chunk.item_registry.clone(),
         })
     }
     fn resume_proto(&self, worker: &mut GeneratorWorker, saved: &SavedProto) -> Option<Proto> {
@@ -1796,6 +1808,7 @@ impl ChunkGenerator for VanillaTerrain {
             saved_noise_biomes: None,
             stand_in: false,
             old_structures: None,
+            item_registry: None,
         }))))
     }
     fn mark_stand_in(&self, proto: &mut Proto) {
@@ -1817,7 +1830,9 @@ impl ChunkGenerator for VanillaTerrain {
             noise_biomes,
             retrogen,
             terrain_pending,
+            item_registry,
         } = saved;
+        chunk.item_registry = item_registry;
         let column = &column;
         // SaveDir already baked biome-only upgrades. A chunk still to get its terrain below
         // y 0 has no block biomes yet: its noise biomes were resolved while generating. Until
@@ -1973,6 +1988,24 @@ impl ChunkGenerator for VanillaTerrain {
             .take()
             .map(Arc::unwrap_or_clone)
             .unwrap_or_default();
+        if let Some(registry) = chunk.item_registry.take() {
+            let mut pending = std::mem::take(&mut chunk.block_entities);
+            for ([x, y, z], nbt) in &mut pending {
+                // One that does not decode, or is packed, is kept as saved.
+                let block = chunk.block_name(*x, *y, *z);
+                if crate::structure_blocks::generated_block_entity(block, nbt).is_none() {
+                    continue;
+                }
+                let mut record = Tag::Compound(std::mem::take(nbt));
+                if !crate::entity_nbt::flag(&record, "keepPacked") {
+                    drop_undecodable(&mut record, &registry);
+                }
+                if let Tag::Compound(record) = record {
+                    *nbt = record;
+                }
+            }
+            chunk.block_entities = pending;
+        }
         out.block_entities = crate::structure_blocks::promote(
             &chunk.block_entities,
             |x, y, z| chunk.block_name(x, y, z),

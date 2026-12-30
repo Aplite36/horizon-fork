@@ -62,6 +62,7 @@ fn input_table(s: &Struct, shaded: bool) -> String {
         .chain((s.name == "VertexInput").then_some(&crate::inputs::VERTEX_TRANSLUCENT))
         .chain((s.name == "VertexInput").then_some(&crate::inputs::SECTION_VISIBILITY))
         .chain((s.name == "VertexInput").then_some(&crate::inputs::VERTEX_QUAD_UV))
+        .chain((s.name == "VertexInput").then_some(&crate::inputs::VERTEX_BLOCK_EMISSION))
     {
         out += &format!("| `{}` | `{}` | {} |\n", f.name, f.ty, one_line(f.doc));
     }
@@ -858,6 +859,13 @@ The file can also declare helper functions and named WGSL overrides matching pac
 `input.time` is `frame.time` in seconds, wrapping every hour. Reading it disables terrain shadow caching.
 No shared files, resource bindings, module variables, numeric override IDs or extra entry points.
 Omit `file` for the engine rules. Older 0.2 builds reject the key.
+
+With `extra_outputs = 1` or `2` under `[shadow]`, return `ShadowOutput(transmission, extra_0)`
+or `ShadowOutput(transmission, extra_0, extra_1)` instead. All arguments are `vec4<f32>`.
+Raster and compute post passes after the world can read `horizon_shadow_extra_0` and, for two,
+`horizon_shadow_extra_1` (group 3, bindings 88 and 89) when `frame.has_shadow != 0u`.
+Each is an RGBA16Float texture cleared to zero, costing 32 MiB at 2048². The nearest surviving
+translucent fragment writes all colours together. Solid casters only write depth.
 
 "#;
     out += "## The frame\n\n";

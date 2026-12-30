@@ -1231,6 +1231,8 @@ pub struct Extra {
     pub client_side: bool, // `Level.isClientSide`: a client copy, which `Entity.hurt` leaves alone.
     /// Accepted player-controlled moves waiting for the server's block-effects pass.
     pub client_moves: Option<Box<horizon_world::entity_move::MovementHistory>>,
+    /// The yaw and pitch from before the rider's client moves since the last ridden step.
+    pub turned_from: Option<[f32; 2]>,
     /// Saved fish/axolotl bucket flag; tadpoles save a constant true value.
     pub from_bucket: bool,
     /// Tags a mod gave the mob before it joined a level (`finalize_spawn`'s
@@ -1387,6 +1389,10 @@ pub struct Extra {
     /// The `arm_pose` the items in the main and off hand declare, if any: the pose
     /// a humanoid model's arm takes holding it, in place of vanilla's.
     pub held_arm_pose: [Option<horizon_core::arm_pose::ArmPose>; 2],
+    /// A client mod's head pitch for this window's own player model, this tick's then the last
+    /// tick's, posed in place of [`Mob::head_pitch`]: that one is the player's look, which the
+    /// first-person hands, commands and the server's rotation read, and stays as it is.
+    pub shown_head_pitch: [Option<f32>; 2],
     /// `PiglinRenderer.extractRenderState`: the off hand holds a loved item.
     pub piglin_loved_offhand: bool,
     pub fall_flying: bool,
@@ -2976,7 +2982,7 @@ pub enum MobEvent {
     /// `WorkAtPoi.start`'s restock for a villager whose offers are not made
     /// yet: vanilla's `shouldRestock` asks `getOffers` first, so the level
     /// rolls them and runs the restock counters and catch-up demand there,
-    /// all within the tick.
+    /// all within the tick. Also for any villager while a mod hears `villager_restock`.
     VillagerRestock {
         mob: u32,
     },
@@ -4097,9 +4103,9 @@ pub struct MobWorld<'a> {
     pub attributes: &'a Arc<horizon_world::attributes::entity::Catalog>,
     pub movement: &'a horizon_world::movement_properties::BoundMovementProperties,
     /// `LivingEntity.onClimbable` tags plus open trapdoors and ladders, O(1) by `BlockStateId`.
-    pub climbing: &'a horizon_world::climbing::ClimbingRegistry<'a>,
-    pub collision: &'a BlockCollisionRegistry<'a>,
-    pub suffocation: &'a horizon_world::suffocation::SuffocationRegistry<'a>,
+    pub climbing: &'a horizon_world::climbing::ClimbingRegistry,
+    pub collision: &'a BlockCollisionRegistry,
+    pub suffocation: &'a horizon_world::suffocation::SuffocationRegistry,
     pub data: &'a MobData,
     pub player: Option<PlayerView>,
     /// Switchable per-tick player views, present only when target listeners
@@ -4536,6 +4542,16 @@ pub fn living_random() -> (EntityRandom, [i32; 4]) {
     (EntityRandom::own(random), uuid)
 }
 impl Mob {
+    /// The head pitch the model is posed at, this tick's then the last tick's: a mod's
+    /// [`shown_head_pitch`](Extra::shown_head_pitch) where it set one, else the look's.
+    pub fn posed_head_pitch(&self) -> [f32; 2] {
+        let [pitch, previous] = self.extra.shown_head_pitch;
+        [
+            pitch.unwrap_or(self.head_pitch),
+            previous.unwrap_or(self.previous_head_pitch),
+        ]
+    }
+
     /// A mob as its authoritative side builds it — spawned, or loaded from a
     /// chunk (`Mob.finalizeSpawn` runs around it): the species' own goals, then
     /// the goals every mod part attached to its type (arismoko/horizon#1077), vanilla's

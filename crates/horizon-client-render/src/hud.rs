@@ -277,8 +277,12 @@ pub const MOD_IMAGE_SIZE: u32 = 1024;
 /// Atlas slots for downloaded player skins (`skins/<sha1>`), 64x64 each.
 /// Vanilla registers a texture per skin. Here the slots are shared
 /// (`skins::SkinSlots`): skins drawn in the last frame keep theirs, and a
-/// skin past them shows the default skin until a slot frees up.
+/// skin past them shows the default skin until a slot frees up. A server that
+/// builds its decorations out of player heads shows hundreds at once, so
+/// skins also take the map slots no map has taken yet ([`HudAtlas::skin_slot`]).
 pub const SKIN_SLOTS: usize = 128;
+/// The 64x64 skins one 128x128 map slot holds.
+pub const SKINS_PER_MAP_SLOT: usize = 4;
 /// Reused by the visible rows of the classic world selector.
 pub const WORLD_ICON_SLOTS: usize = 32;
 /// Atlas slots for the pack icons on the pack screen, one per icon drawn
@@ -1311,6 +1315,32 @@ impl HudAtlas {
         }
         // The on-screen keyboard's text and corner masks (ui_theme), rasterized at run time.
         images.push(("horizon/ui-text".into(), 2048, 1024, Vec::new()));
+    }
+    /// Where skin slot `slot` is: one of `SKIN_SLOTS`, then the quarters of the map slots,
+    /// from the last one down, as maps take the first ones.
+    pub fn skin_slot(&self, slot: usize) -> Option<Rect> {
+        let Some(lent) = slot.checked_sub(SKIN_SLOTS) else {
+            return self.sprites.get(&format!("horizon/skin{slot}")).copied();
+        };
+        let map = MAP_SLOTS.checked_sub(1 + lent / SKINS_PER_MAP_SLOT)?;
+        let map = self.sprites.get(map_slot_sprite(map)?)?;
+        let (w, h) = ((map.u1 - map.u0) / 2.0, (map.v1 - map.v0) / 2.0);
+        let (u, v) = (
+            map.u0 + w * (lent % 2) as f32,
+            map.v0 + h * (lent / 2 % 2) as f32,
+        );
+        // Sprites keep a texel between them, these four touch: a 64th of a texel off each
+        // side, so that rounding never samples the skin next door.
+        let inset = |texels: u32| 1.0 / 64.0 / texels as f32;
+        let (du, dv) = (inset(self.width), inset(self.height));
+        Some(Rect {
+            u0: u + du,
+            v0: v + dv,
+            u1: u + w - du,
+            v1: v + h - dv,
+            w: 64,
+            h: 64,
+        })
     }
     /// Only the font's metrics, for a game that draws nothing (the
     /// integrated or dedicated server): text measures as with the full atlas,
@@ -3640,31 +3670,26 @@ impl HudBatch {
         top: u32,
         bottom: u32,
     ) {
+        self.fill_corners(atlas, [x, y, w, h], [top, top, bottom, bottom]);
+    }
+    /// A rectangle blended between its corners' colours: top left, top right, bottom right,
+    /// bottom left.
+    pub fn fill_corners(&mut self, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], colours: [u32; 4]) {
         let r = atlas.white;
         let uv = [(r.u0 + r.u1) / 2.0, (r.v0 + r.v1) / 2.0];
+        let [top_left, top_right, bottom_right, bottom_left] = colours;
         if atlas.gui_shader.is_some() {
             let start = self.vertices.len();
             self.core_quad(
                 [[x, y], [x, y + h], [x + w, y + h], [x + w, y]],
                 [uv; 4],
-                [top, bottom, bottom, top],
+                [top_left, bottom_left, bottom_right, top_right],
             );
             self.blend_since(start, Blend::GuiFill(GuiFill::Alpha, None));
             return;
         }
         let p = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-        let c = [top, top, bottom, bottom];
-        for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex {
-                pos: p[i],
-                uv,
-                color: c[i],
-                depth: 0.0,
-                glint_uv: [0.0, 0.0],
-                cit_tint: u32::MAX,
-                text: 0,
-            });
-        }
+        self.core_quad(p, [uv; 4], colours);
     }
     pub fn text_width(atlas: &HudAtlas, text: &str) -> f32 {
         atlas.font.width(text)

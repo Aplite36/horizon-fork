@@ -566,6 +566,37 @@ impl Game<'_> {
         self.start_riding(id);
         true
     }
+    /// `AgeableMob.ageUp(seconds)` for a baby mount that ate: one that grows up takes its
+    /// `forcedAge` afterwards. Returns where the mount is in the list now, as `set_fed_age`.
+    pub(in crate::game) fn age_up_fed_mount(
+        &mut self,
+        index: usize,
+        seconds: i32,
+    ) -> Option<usize> {
+        let age = (self.mobs[index].extra.age + seconds * 20).min(0);
+        let index = self.set_fed_age(index, age)?;
+        if self.mobs[index].extra.age != 0 {
+            return Some(index);
+        }
+        let forced_age = self.mobs[index].extra.forced_age;
+        self.set_fed_age(index, forced_age)
+    }
+    /// `AgeableMob.setAge` in a level: a mount that stops or starts being a baby gets the
+    /// `refreshDimensions` of its new size, which moves a grown one clear of the blocks around
+    /// it. A mod told of that move may reorder the list, so the mount's index comes back; one
+    /// the mod killed or removed is still there and, as in vanilla, still finishes eating.
+    fn set_fed_age(&mut self, index: usize, age: i32) -> Option<usize> {
+        let m = &mut self.mobs[index];
+        let id = m.id;
+        let was_baby = m.is_baby();
+        let (old_w, old_h, _) = m.dims();
+        horizon_client::mobs::finalize::set_age(m, age, None);
+        if m.is_baby() == was_baby {
+            return Some(index);
+        }
+        self.mob_size_changed(index, old_w, old_h);
+        self.mobs.iter().position(|m| m.id == id)
+    }
     /// `AbstractHorse.handleEating`.
     fn feed_mount(&mut self, index: usize, item: &str) -> bool {
         let Some((heal, age_up, temper, love)) = eating(self.mobs[index].species(), item) else {
@@ -573,7 +604,7 @@ impl Game<'_> {
         };
         let m = &self.mobs[index];
         let eligible = love && m.extra.tame && m.extra.age == 0 && m.extra.in_love <= 0;
-        let Some((index, loved)) = self.animal_love_decision(index, eligible) else {
+        let Some((mut index, loved)) = self.animal_love_decision(index, eligible) else {
             return true;
         };
         let cause = self.acting_player_uuid();
@@ -611,9 +642,14 @@ impl Game<'_> {
                 horizon_client::particles::Burst::HORSE_EATING,
                 |_, _| {},
             );
-            m.extra.age = (m.extra.age + age_up * 20).min(0);
+            let Some(grown) = self.age_up_fed_mount(index, age_up) else {
+                self.consume_held();
+                return true;
+            };
+            index = grown;
             used = true;
         }
+        let m = &mut self.mobs[index];
         if temper > 0 && (used || !m.extra.tame) && equine::temper(m) < 100 {
             equine::modify_temper(m, i32::from(temper));
             used = true;
@@ -759,6 +795,7 @@ impl Game<'_> {
             // A server's player (a LAN guest, single player's window) drives
             // a horse from its own client (`handleMoveVehicle`).
             client: self.lan_acting.is_some(),
+            entity: self.player.as_ref().map_or(0, |p| p.entity_id as u32),
         });
         true
     }
@@ -827,7 +864,7 @@ impl Game<'_> {
             let seat = self.remote.as_ref().map_or(0, |r| r.passenger_index);
             at = seat_of(
                 m,
-                horizon_client::mobs::riders::happy_ghast_attachment(seat),
+                horizon_client::mobs::riders::passenger_attachment_at(m, seat),
             );
         }
         // AbstractHorse.getPassengerAttachmentPoint: the rider slides back and

@@ -244,6 +244,7 @@ impl Game<'_> {
     /// A level tick starts: what has joined so far ticks this tick.
     pub(super) fn begin_ordered_ticks(&mut self) {
         let _span = horizon_client::spans::guard("ordered_ticks");
+        self.clear_pre_ticked_mobs();
         self.restart_woken_entities();
         let pending_buf = std::mem::take(&mut self.ordered.pending_buf);
         let mut falling_ticked = std::mem::take(&mut self.ordered.falling_ticked);
@@ -993,7 +994,8 @@ mod tests {
                 );
                 for id in [game.next_entity - 2, game.next_entity] {
                     game.end
-                        .gateways
+                        .travel
+                        .travellers
                         .entry(id)
                         .or_default()
                         .enter(BlockPos::new(8, 65, 8));

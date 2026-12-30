@@ -563,17 +563,19 @@ fn resource_ids(root: &Path) -> Arc<ResourceIds> {
 
 /// Every block's properties and their values, as `/setblock` completes them.
 pub(super) type BlockProperties = BTreeMap<String, Vec<(String, Vec<String>)>>;
-static BLOCK_PROPERTIES: Mutex<Vec<(usize, Arc<BlockProperties>)>> = Mutex::new(Vec::new());
+static BLOCK_PROPERTIES: Mutex<Vec<(std::sync::Weak<dyn Send + Sync>, Arc<BlockProperties>)>> =
+    Mutex::new(Vec::new());
 
 /// `BlockProperties` of a block registry, listed once: a registry never
 /// changes once built, and walking its tens of thousands of states took
 /// about 30 ms of every world opening.
-pub(super) fn block_properties(registry: &'static BlockRegistry) -> Arc<BlockProperties> {
-    let key = std::ptr::from_ref(registry) as usize;
+pub(super) fn block_properties(registry: &BlockRegistry) -> Arc<BlockProperties> {
+    let key = registry.state_table_identity();
     let mut cache = BLOCK_PROPERTIES.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, properties)) = cache.iter().find(|(cached, _)| *cached == key) {
+    if let Some((_, properties)) = cache.iter().find(|(cached, _)| cached.ptr_eq(&key)) {
         return properties.clone();
     }
+    cache.retain(|(table, _)| table.strong_count() != 0);
     let mut blocks: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
     for id in 0..registry.len() {
         let Some(state) = registry.state(BlockStateId(id as u32)) else {
@@ -760,14 +762,14 @@ impl Game<'_> {
             return;
         }
         let dirs = [self.options.resources.clone(), self.ui.vanilla_root.clone()];
-        let registry = self.pack.assets.registry;
+        let registry = self.pack.assets.registry.clone();
         let spawned = std::thread::Builder::new()
             .name("Registries preload".into())
             .spawn(move || {
                 horizon_threads::behind_server();
                 super::remote::builtin_registries(&dirs[0]);
                 resource_ids(&dirs[0]);
-                block_properties(registry);
+                block_properties(&registry);
                 for dir in &dirs {
                     if command_export(dir, true).is_some() {
                         break;
@@ -1453,6 +1455,50 @@ impl Game<'_> {
             .remove_keyed(&self.gui.atlas, owner, tag, focused)
     }
     /// `ChatComponent.clearMessages`, as a mod asks for it.
+    pub(super) fn refresh_chat_display(&mut self) {
+        self.ui.chat.redecide();
+    }
+    /// Asks `client_chat_display` about the messages not asked about yet, and lays the chat
+    /// out as answered. With no listener, everything shows as stored.
+    fn apply_chat_display(&mut self, focused: bool) {
+        use crate::game::api_values::{TryIntoApi, TryIntoEngine};
+        if !mod_api::__private::listened(mod_api::HookId::ClientChatDisplay) {
+            self.ui
+                .chat
+                .forget_displays(&self.gui.atlas.font, focused);
+            return;
+        }
+        let pending = self.ui.chat.undecided();
+        if pending.is_empty() {
+            return;
+        }
+        let decisions = pending
+            .into_iter()
+            .map(|(id, added, text)| {
+                let stored = text
+                    .try_into_api()
+                    .unwrap_or_else(|_| mod_api::Text::literal(text.plain()));
+                let mut display = mod_api::ChatDisplay::new();
+                self.native_client_chat_display(mod_api::__private::ClientChatDisplayCall {
+                    id,
+                    added,
+                    text: &stored,
+                    display: &mut display,
+                });
+                let shown = horizon_client::chat::MessageDisplay {
+                    hidden: display.hidden,
+                    repeats: display.repeats,
+                    // A text the boundary refuses leaves the stored one.
+                    text: display.text.and_then(|text| text.try_into_engine(&()).ok()),
+                    tint: display.tint,
+                };
+                (id, shown)
+            })
+            .collect();
+        self.ui
+            .chat
+            .decide(&self.gui.atlas.font, decisions, focused);
+    }
     pub(super) fn clear_chat(&mut self, clear_sent: bool) {
         if clear_sent {
             self.ui.chat.clear_with_history();
@@ -2054,6 +2100,8 @@ impl Game<'_> {
             .map(|s| s.value());
         self.ui.chat.set_search(&self.gui.atlas, query);
         self.ui.chat.search_prompt = focused && self.pvp.chat_search;
+        // What mods' `client_chat_display` makes of the messages.
+        self.apply_chat_display(focused);
         // `ChatComponent`'s queue row: the messages Chat Delay holds back.
         self.ui.chat.queue = self.chat_queue_len();
         if self.ui.hide_gui && !focused {

@@ -1449,11 +1449,7 @@ pub const HELP: &[&str] = &[
 /// (setting a mode does nothing when it is already theirs). A world open to
 /// LAN is an integrated server, which leaves out the players who have game
 /// master permission; a dedicated server does not.
-fn enforce_guest_game_mode(
-    host: &mut LanHost,
-    world: &World,
-    collision: &BlockCollisionRegistry<'_>,
-) {
+fn enforce_guest_game_mode(host: &mut LanHost, world: &World, collision: &BlockCollisionRegistry) {
     if !host.hub.config.force_game_mode {
         return;
     }
@@ -1656,7 +1652,7 @@ impl Game<'_> {
             &biome_names,
             &registry,
         );
-        encoder.blocks = Some(self.pack.assets.registry);
+        encoder.blocks = Some(self.pack.assets.registry.clone());
         encoder.tables = Some(
             self.save
                 .tables
@@ -3740,6 +3736,7 @@ impl Game<'_> {
         let published = self.published_port().is_some();
         // The player's stacks are built against this world's item prototypes.
         let prototypes = self.items().component_defaults.clone();
+        let registry = self.items().component_registry.clone();
         let recipe_index = world_stations!(self).recipe_index.clone();
         let max_stack = |stack: &ItemStack| stack.max_stack_size(world_items!(self));
         let Some(host) = self.lan.as_mut() else {
@@ -3763,12 +3760,23 @@ impl Game<'_> {
             // everyone else their own.
             let known = match owner.filter(|o| o.uuid == g.uuid) {
                 Some(o) => {
-                    let known =
-                        playerdata::try_load_owner(g, &root, o.saved.as_deref(), &prototypes)?;
+                    let known = playerdata::try_load_owner(
+                        g,
+                        &root,
+                        o.saved.as_deref(),
+                        &prototypes,
+                        Some(&registry),
+                    )?;
                     o.saved = None;
                     known
                 }
-                None => playerdata::try_load_disk(g, &root, &prototypes, provenance.is_some())?,
+                None => playerdata::try_load_disk(
+                    g,
+                    &root,
+                    &prototypes,
+                    Some(&registry),
+                    provenance.is_some(),
+                )?,
             };
             // ServerRecipeBook.loadUntrusted: recipes the manager does not have are dropped.
             g.recipe_book.recipes.retain(|r| recipe_index.contains(r));

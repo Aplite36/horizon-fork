@@ -377,10 +377,14 @@ impl Game<'_> {
         if self.creative_tab_open() {
             return Some(Kind::ItemPicker);
         }
-        if let Some(columns) = self
-            .mount_menu_columns()
-            .filter(|_| self.remote.is_some() && self.mount_active())
-        {
+        if let Some(columns) = self.mount_menu_columns().filter(|_| {
+            // A mod's screen in the mount screen's place keeps the mount's menu.
+            self.remote.is_some()
+                && (self.mount_active()
+                    || self.screen == super::Screen::Mod
+                        && self.native_replaced_screen
+                            == Some(super::ReplacedScreen::Stock(super::Screen::Inventory)))
+        }) {
             return Some(Kind::Mount(columns));
         }
         let station = self.station.as_ref().map(|s| s.kind);
@@ -447,6 +451,15 @@ impl Game<'_> {
             menu.mount = self.mount_menu_entity();
         }
         menu
+    }
+
+    /// Works the open trading screen's result out again. Apart from `menu_session`, which
+    /// calls it and is generic over what it runs.
+    fn merchant_result_again(&mut self) {
+        self.menu_session(|menu, env, _| {
+            menu.merchant_update(env);
+            Some(true)
+        });
     }
 
     /// The open menu as the verified engine (`horizon_client::menu`): the
@@ -781,7 +794,9 @@ impl Game<'_> {
                 self.award_stat("crafted", &item, count);
             }
         }
+        let mut offers_heard = false;
         if let Some(s) = menu.merchant.take() {
+            offers_heard = s.unheard;
             self.merchant_sync_out(s);
         }
         let after: Vec<Option<ItemStack>> = (0..total).map(|i| menu.slot(i).cloned()).collect();
@@ -816,6 +831,10 @@ impl Game<'_> {
         self.carried = carried;
         if !offhand_mapped {
             self.offhand = menu.player_item(40).cloned();
+        }
+        if offers_heard {
+            // The offers a level-up rolled are the mods' now, so one can be sold.
+            self.merchant_result_again();
         }
         if !predicting {
             // The result slot and the player's inventory are already written.

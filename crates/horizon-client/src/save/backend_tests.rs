@@ -47,6 +47,7 @@ fn tables() -> SaveTables {
         component_registry: None,
         component_items: HashSet::new(),
         component_item_tags: Default::default(),
+        saved_items: Default::default(),
     }
 }
 
@@ -763,6 +764,7 @@ fn a_generated_chunk_takes_the_entities_saved_in_it_once() {
             noise_biomes: None,
             retrogen: None,
             terrain_pending: false,
+            item_registry: None,
         }],
         registry(),
         biomes(),
@@ -1806,7 +1808,7 @@ fn a_records_bytes_are_its_tag() {
         extras.root.insert("block_ticks".into(), Tag::Int(1));
         chunk.saved = Some(Arc::new(extras));
         let encoding = Encoding {
-            registry: registry(),
+            registry: registry().clone(),
             biomes: biomes().clone(),
             tables: Some(Arc::new(tables())),
             shape: LevelShape::OVERWORLD,

@@ -6,6 +6,7 @@ pub(crate) mod block_state_definition;
 #[doc(hidden)]
 pub mod camera;
 pub(crate) mod camera_overlay;
+pub(crate) mod chat_display;
 pub(crate) mod client_folder;
 pub(crate) mod client_reload;
 pub(crate) mod client_session;
@@ -52,6 +53,7 @@ pub(crate) mod kept_models;
 pub(crate) mod key_mapping;
 pub(crate) mod keyframe_animation;
 pub(crate) mod level_loading;
+pub(crate) mod living_draw;
 pub(crate) mod loading_overlay;
 // hidden: a module of game-side types; mods use their re-exports
 #[doc(hidden)]
@@ -90,6 +92,7 @@ pub(crate) mod screen_controls;
 pub(crate) mod screen_slot_refusal;
 pub(crate) mod screenshot;
 pub(crate) mod server_pack;
+pub(crate) mod server_ping;
 pub(crate) mod skull_models;
 pub(crate) mod sound_effects;
 pub(crate) mod special_model_renderers;

@@ -162,6 +162,17 @@ pub trait ClientSession {
         )
     }
     /// Side: client.
+    /// The messages the chat retains, oldest first, hidden ones included: each one's id, the
+    /// tick it was added and its stored text. None outside a logged-in client world. Sends
+    /// nothing.
+    fn client_chat_messages(&self) -> Option<Vec<ClientChatMessage>> {
+        crate::world::phase::unprovided(
+            "ClientSession::client_chat_messages",
+            "client_chat_messages",
+            crate::world::phase::LoadAccess::ClientSetup,
+        )
+    }
+    /// Side: client.
     /// Every entry of the player-info table (`ClientPacketListener.getOnlinePlayers`): all the
     /// server has told this client of, listed or not and past the 80 the overlay draws, in the
     /// overlay's order. At any time, whether or not the list is held up. None outside a
@@ -237,6 +248,22 @@ pub trait ClientSession {
         crate::world::phase::unprovided(
             "ClientSession::client_boss_bars",
             "client_boss_bars",
+            crate::world::phase::LoadAccess::ClientSetup,
+        )
+    }
+    /// Side: client.
+    /// The position, look, on-ground flag and sneak key this client last told the server,
+    /// which is what the server works from until the next report. A report a mod cancelled
+    /// (`client_packet_send`) isn't counted. A teleport's answer is, keeping the on-ground
+    /// flag (false on a 26.2 or older server, which is sent a move off the ground with it),
+    /// as are the look a use of an item carries and a packet a mod sends itself. A
+    /// passenger's moves carry no position, so it keeps the one last sent. None outside a
+    /// logged-in client world and until the world's first position has been sent. Sends
+    /// nothing.
+    fn client_sent_movement(&self) -> Option<ClientSentMovement> {
+        crate::world::phase::unprovided(
+            "ClientSession::client_sent_movement",
+            "client_sent_movement",
             crate::world::phase::LoadAccess::ClientSetup,
         )
     }

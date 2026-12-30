@@ -749,6 +749,35 @@ fn quad_uv_center_is_opt_in_and_shared_with_the_material() {
 }
 
 #[test]
+fn block_emission_is_opt_in_and_shared_with_the_material() {
+    let mut files = sample().files;
+    let manifest = String::from_utf8(files[MANIFEST].clone()).unwrap();
+    files.insert(
+        MANIFEST.into(),
+        format!("{manifest}\n[vertex]\nfile = \"corner.wgsl\"\n").into_bytes(),
+    );
+    for (input, enabled) in [
+        ("i.position", false),
+        ("i.position /* block_emission: f32 */", false),
+        ("i.position // block_emission: f32\n", false),
+        ("i.position * i.block_emission", true),
+    ] {
+        files.insert(
+            "corner.wgsl".into(),
+            format!("fn vertex(i: VertexInput) -> vec3<f32> {{ return {input}; }}").into_bytes(),
+        );
+        let report = check(&Pack::from_files(files.clone()).unwrap()).unwrap();
+        for kind in [StageKind::Vertex, StageKind::Material] {
+            let stage = report.stages.iter().find(|s| s.kind == kind).unwrap();
+            assert_eq!(
+                horizon_shader_api::stages::has_block_emission_input(&stage.source),
+                enabled
+            );
+        }
+    }
+}
+
+#[test]
 fn a_material_reads_its_block_texture() {
     let mut files = sample().files;
     let pack = Pack::from_files(files.clone()).unwrap();
@@ -2221,6 +2250,56 @@ fn looks_are_read_through_pointers_copies_and_other_files() {
     assert!(missed.is_empty(), "missed: {missed:?}");
     let plain = "fn vertex(input: VertexInput) -> vec3<f32> { return input.position; }\n";
     assert!(!reads_looks(PLAIN, &[], Some(plain)));
+}
+
+#[test]
+fn shadow_outputs_must_match_the_target_count() {
+    let build = |count: u32| {
+        let manifest = format!(
+            r#"schema = 1
+id = "p"
+name = "P"
+version = "1"
+api = "0.2"
+[[post]]
+file = "post.wgsl"
+[shadow]
+file = "caster.wgsl"
+extra_outputs = {count}
+"#
+        );
+        let caster = "fn preserve(t: f32) -> bool { return t >= 0.0; }
+        fn shadow(input: ShadowInput) -> ShadowOutput {
+            if !preserve(input.time) { discard; }
+            return ShadowOutput(input.transmission, input.sprite, vec4<f32>(input.tint, 1.0));
+        }";
+        let post = "fn post(input: PostInput) -> vec4<f32> {
+            return textureLoad(horizon_shadow_extra_1, vec2<i32>(0), 0);
+        }";
+        let files = [
+            (MANIFEST, manifest.as_str()),
+            ("post.wgsl", post),
+            ("caster.wgsl", caster),
+        ]
+        .map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()))
+        .into();
+        Pack::from_files(files)
+    };
+    let Err(error) = build(3) else {
+        panic!("manifest must reject a third output");
+    };
+    assert!(error.contains("accepts 0..=2"), "{error}");
+    let report = check(&build(2).unwrap()).unwrap();
+    assert!(report.shadow_animated);
+    assert!(
+        report
+            .shadow_source
+            .unwrap()
+            .contains("horizon_caster_ShadowOutput")
+    );
+    for invalid in [0, 1] {
+        assert!(check(&build(invalid).unwrap()).is_err());
+    }
 }
 
 #[test]

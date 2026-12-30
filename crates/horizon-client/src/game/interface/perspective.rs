@@ -624,7 +624,7 @@ impl Game<'_> {
         let ticks_frozen = p.ticks_frozen;
         let (yaw, pitch) = (self.yaw, self.pitch);
         let main = self.inventory[self.selected].clone();
-        let off = self.offhand.as_ref().map(|s| s.item.clone());
+        let off = self.offhand.clone();
         let armor = self.armor.clone();
         let riding = self.riding.is_some();
         let hurt = p.health.hurt_animation_time;
@@ -671,6 +671,9 @@ impl Game<'_> {
         m.previous_body_yaw = m.body_yaw;
         m.previous_head_yaw = m.head_yaw;
         m.previous_head_pitch = m.head_pitch;
+        // A mod's shown pitch lasts the tick it was set in, and is eased from in the next, as
+        // the head yaw it sets is.
+        m.extra.shown_head_pitch = [None, m.extra.shown_head_pitch[0]];
         m.yaw = yaw;
         m.head_yaw = yaw;
         m.head_pitch = pitch;
@@ -734,7 +737,8 @@ impl Game<'_> {
         m.anim.attack_anim_o = attack.0;
         m.anim.attack_anim = attack.1;
         m.extra.set_main_hand_stack(main);
-        m.extra.set_slot_id(horizon_items::equipment::OFFHAND, off);
+        m.extra
+            .set_slot_stack(horizon_items::equipment::OFFHAND, off);
         // The worn stacks, for the elytra's glint (`WingsLayer`).
         for (slot, stack) in horizon_items::equipment::ARMOR.into_iter().zip(armor) {
             m.extra.set_slot_stack(slot, stack);
@@ -1199,6 +1203,7 @@ impl Game<'_> {
         m.previous_head_yaw = m.head_yaw;
         m.head_pitch = -y_angle * 20.0;
         m.previous_head_pitch = m.head_pitch;
+        m.extra.shown_head_pitch = [None; 2];
         m.position.y += 0.125 * f64::from(u8::from(m.extra.crouching));
         m.previous = m.position;
         let camera = glam::DVec3::new(m.position.x, m.position.y, m.position.z);
@@ -1826,11 +1831,12 @@ impl Game<'_> {
         // this frame, so the model's equipment mirrors them before
         // `humanoid_arm_poses` reads it, without advancing the model tick.
         let main = self.inventory[self.selected].clone();
-        let off = self.offhand.as_ref().map(|s| s.item.clone());
+        let off = self.offhand.clone();
         {
             let m = self.player_model.as_mut().unwrap();
             m.extra.set_main_hand_stack(main);
-            m.extra.set_slot_id(horizon_items::equipment::OFFHAND, off);
+            m.extra
+                .set_slot_stack(horizon_items::equipment::OFFHAND, off);
         }
         let poses = self.held_arm_poses_with_stacks(
             self.own_entity_id() as u32,

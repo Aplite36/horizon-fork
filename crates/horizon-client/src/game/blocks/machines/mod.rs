@@ -339,7 +339,7 @@ pub(super) struct Containers<'a> {
     behaviours: &'a Behaviours,
     items: &'a Items,
     loop_context: &'a horizon_world::native_load_context::LoopContext,
-    registry: &'static horizon_world::registry::BlockRegistry,
+    registry: &'a horizon_world::registry::BlockRegistry,
     /// Brewing recipes, for what a brewing stand accepts (not needed for signals).
     brewing: Option<&'a horizon_client::brewing::Brewing>,
     /// The level's mobs, for the cat half of `ChestBlock.isChestBlockedAt`.
@@ -938,7 +938,7 @@ pub(super) fn container_signal(level: &mut super::GameLevel<'_>, pos: BlockPos) 
 /// block to the comparator.
 pub(super) fn shelf_signal(
     world: &World,
-    registry: &'static horizon_world::registry::BlockRegistry,
+    registry: &horizon_world::registry::BlockRegistry,
     state: BlockStateId,
     pos: BlockPos,
     direction: Direction,
@@ -3539,6 +3539,7 @@ mod item_column_tests {
             section_order: 0,
             no_gravity: false,
             health: 5,
+            destroyed: false,
             fire_ticks: 0,
             id,
             stack: ItemStack::new("minecraft:stone", 1),
