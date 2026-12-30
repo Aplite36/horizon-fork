@@ -35,7 +35,7 @@ def cases(cmd, setup):
     (`collectEquipmentChanges`) stops the effect of that slot alone, and every slot adds a modifier of its own."""
     x0, y0, z0 = 6880, 250, 6752
     pieces = {'feet': 'boots', 'legs': 'leggings', 'chest': 'chestplate', 'head': 'helmet'}
-    # What a stand wears first, and what it takes off (None) or puts on after the first round.
+    # What a stand wears first, and what it takes off (None) or puts on in the second round.
     lanes = [((), ()), (('feet',), ()), (('head',), ()), (('feet', 'head'), ()), (tuple(pieces), ()),
              (('head',), (('head', None),)), (('feet',), (('feet', None),)),
              (('feet', 'head'), (('feet', None),)), (('feet', 'head'), (('head', None),)),
@@ -62,13 +62,14 @@ def cases(cmd, setup):
                            f'{modifiers[n]}', expect_result=1))
     ops.append({'op': 'tick', 'n': 2})
     for round_ in range(3):
-        if round_ == 1:
-            for uuid, (_, changes) in zip(uuids, lanes):
-                ops += [cmd(f'/item replace entity {uuid} armor.{slot} with {_item(piece) if piece else "air"}',
-                            expect_result=1) for slot, piece in changes]
         # Each round starts with the same speed, so that every one shows the slowing.
         ops += [cmd(f'/data merge entity {uuid} {{Motion:[0.3d,0.0d,0.0d]}}') for uuid in uuids]
-        for _ in range(3):
+        for tick in range(3):
+            # While the stands slide: no `/data merge` comes between a change of equipment and its tick.
+            if (round_, tick) == (1, 1):
+                for uuid, (_, changes) in zip(uuids, lanes):
+                    ops += [cmd(f'/item replace entity {uuid} armor.{slot} with {_item(piece) if piece else "air"}',
+                                expect_result=1) for slot, piece in changes]
             ops.append({'op': 'tick', 'n': 1})
             ops += [cmd(f'/data get entity {uuid} {path}') for uuid in uuids for path in ('Pos', 'Motion')]
     return ops + setup(*(f'/kill {uuid}' for uuid in uuids),
