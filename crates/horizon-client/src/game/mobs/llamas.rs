@@ -247,10 +247,11 @@ mod tests {
     /// `Llama.handleEating`: feeding a baby draws the happy particle's
     /// position from the llama's own random (`getRandomX`, `getRandomY`,
     /// `getRandomZ` — three doubles), as `feed_mount` discards for a horse,
-    /// even though no particle is shown from the shared copy.
+    /// even though no particle is shown from the shared copy, then the eating
+    /// sound's pitch (two floats).
     #[test]
     #[ignore = "daily"]
-    fn feeding_a_baby_llama_draws_three_doubles_from_its_own_random() {
+    fn feeding_a_baby_llama_draws_from_its_own_random() {
         let mut resources = None;
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
         let id = game
@@ -268,7 +269,6 @@ mod tests {
         for _ in 0..3 {
             expected.next_double();
         }
-        // The eating sound's pitch.
         for _ in 0..2 {
             expected.next_float();
         }
