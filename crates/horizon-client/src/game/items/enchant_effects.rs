@@ -2386,10 +2386,6 @@ impl Game<'_> {
         if !moved && !landed && !changed.iter().any(|c| *c) {
             return;
         }
-        let had_soul_speed: [bool; 8] = std::array::from_fn(|i| {
-            let before = stand.enchantment_equipment[i].as_ref();
-            before.is_some_and(|s| s.enchantment_level("minecraft:soul_speed") > 0)
-        });
         let id = stand.id;
         let told: Vec<_> = (0..changed.len())
             .filter(|&i| changed[i])
@@ -2416,14 +2412,11 @@ impl Game<'_> {
         }
         // A newly worn stack runs none while it is broken.
         let stand = &self.armor_stands[index];
-        let broken: [bool; 8] = std::array::from_fn(|i| {
-            changed[i] && (stand.equipment[i].as_ref()).is_some_and(|s| self.stack_broken(s))
+        let run: [bool; 8] = std::array::from_fn(|i| {
+            let broken = || (stand.equipment[i].as_ref()).is_some_and(|s| self.stack_broken(s));
+            moved || landed || (changed[i] && !broken())
         });
-        let run: [bool; 8] = std::array::from_fn(|i| moved || landed || (changed[i] && !broken[i]));
-        // A new block runs them for a stack just put on broken too. The change of equipment then
-        // stops what the stack before it had (`stopLocationBasedEffects`), and starts none again.
-        let stay = std::array::from_fn(|i| run[i] && !(broken[i] && had_soul_speed[i]));
-        self.stand_soul_speed(index, changed, stay);
+        self.stand_soul_speed(index, changed, run);
         let stand = &self.armor_stands[index];
         let at = [stand.position.x, stand.position.y, stand.position.z];
         let who = Who::Mob(stand.id);
