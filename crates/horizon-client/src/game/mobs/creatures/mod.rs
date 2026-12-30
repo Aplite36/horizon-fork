@@ -8798,6 +8798,21 @@ impl Game<'_> {
         }
         Some(index)
     }
+    /// `ServerGamePacketListenerImpl.handleInteract`: a click that mob `id` took fires
+    /// PlayerInteractTrigger, with the hand's stack as it was (an empty hand too) and the mob
+    /// as the click left it.
+    pub(super) fn mob_took_click(&mut self, id: u32, used: Option<&ItemStack>) {
+        let Some(mob) = self.mobs.iter().find(|m| m.id == id) else {
+            return;
+        };
+        let target = self.mob_entity(mob);
+        let empty = ItemStack::new("minecraft:air", 0);
+        self.trigger_item_entity(
+            "minecraft:player_interacted_with_entity",
+            used.unwrap_or(&empty),
+            &target,
+        );
+    }
     /// Right click on a mob (Mob.interact / mobInteract), on the mob under the
     /// crosshair or on the one a guest's interact packet named: returns true
     /// when consumed.
@@ -8915,20 +8930,24 @@ impl Game<'_> {
             return Ok(true);
         }
         let creative = self.creative;
+        let clicked = self.mobs[index].id;
         // The hand's slot (Player.interactOn passes the hand).
         let selected = self.held_slot();
         // Panda.mobInteract: bamboo, or a click on a panda lying on its back.
         if self.mobs[index].species() == Species::Panda && self.mobs[index].alive() {
             let taken = self.interact_panda(index, &item);
             if taken {
+                self.mob_took_click(clicked, held.as_ref());
                 self.swing_arm();
             }
             return Ok(taken);
         }
         if self.interact_zombie_villager(index, &item) {
+            self.mob_took_click(clicked, held.as_ref());
             return Ok(true);
         }
         if self.interact_trader(index, &item)? {
+            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             return Ok(true);
         }
@@ -8951,6 +8970,7 @@ impl Game<'_> {
             return Ok(true);
         }
         if self.interact_allay(index, held.as_ref()) {
+            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             return Ok(true);
         }
@@ -8971,15 +8991,18 @@ impl Game<'_> {
             return Ok(true);
         }
         if self.interact_copper_golem(index, &item) {
+            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             return Ok(true);
         }
         if self.interact_shear_mob(index, shears) {
+            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             return Ok(true);
         }
         if let Some(sheared) = self.shear_saddle(index) {
             if sheared {
+                self.mob_took_click(clicked, held.as_ref());
                 self.swing_arm();
             }
             return Ok(sheared);
@@ -8997,6 +9020,7 @@ impl Game<'_> {
         }
         // PiglinAi.mobInteract: hand over barter currency to admire.
         if self.mobs[index].alive() && held.as_ref().is_some_and(|h| self.give_piglin(index, h)) {
+            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             if !creative && let Some(stack) = self.stack_in_mut(selected).as_mut() {
                 stack.count -= 1;
