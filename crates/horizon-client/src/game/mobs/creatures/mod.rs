@@ -3621,6 +3621,7 @@ impl Game<'_> {
                 MobEvent::Tamed { .. }
                 | MobEvent::Buck { .. }
                 | MobEvent::StabDismount { .. }
+                | MobEvent::GrewUpAboard { .. }
                 | MobEvent::EjectPassengers { .. } => self.mount_event(&e),
                 MobEvent::IronGolemHit {
                     target,
@@ -8643,7 +8644,11 @@ impl Game<'_> {
             return Ok(sheared);
         }
         // AbstractHorse.mobInteract: feed, equip or ride.
+        let baby = self.mobs[index].is_baby().then_some(self.mobs[index].id);
         if self.interact_mount(index, &item) {
+            if let Some(id) = baby {
+                self.leave_outgrown_boat(id);
+            }
             self.swing_arm();
             return Ok(true);
         }
