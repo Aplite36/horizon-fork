@@ -1933,6 +1933,22 @@ impl Game<'_> {
         Ok(())
     }
 
+    /// Count a failure even when the writer reports it on a later tick. Only a completed
+    /// save breaks the streak, so a persistent failure logs once a minute after the first.
+    fn log_autosave_failure(&mut self, error: impl std::fmt::Display) {
+        self.autosave_failures = self.autosave_failures.saturating_add(1);
+        if self.autosave_failures == 1
+            || self
+                .autosave_failures
+                .is_multiple_of(60 * 20 / AUTOSAVE_RETRY_TICKS)
+        {
+            log::error!(
+                "the autosave failed ({} in a row), tried again in {AUTOSAVE_RETRY_TICKS} ticks: {error}",
+                self.autosave_failures
+            );
+        }
+    }
+
     /// `tick_server` as a server thread runs it, timed whenever spans are on.
     pub(super) fn tick_server_timed(&mut self, paused: bool) -> Result<()> {
         self.tick_server_spans(paused, |_| {})
@@ -2041,7 +2057,9 @@ impl Game<'_> {
         }
         // ClientLevel.tick: the sky flash fades in a frozen level too.
         self.tick_weather_effects();
-        let _ = span("player_autosaves", || self.finish_player_autosaves(false));
+        if let Err(error) = span("player_autosaves", || self.finish_player_autosaves(false)) {
+            self.log_autosave_failure(error);
+        }
         if self.finish_arrivals_save() {
             self.save_portal_arrivals(false);
         }
@@ -2060,21 +2078,9 @@ impl Game<'_> {
             match span("autosave", || self.save_game_if_storage_healthy(false)) {
                 Ok(_) => {
                     self.ticks_until_autosave = self.next_autosave_interval();
-                    self.autosave_failures = 0;
                 }
-                Err(e) => {
-                    self.autosave_failures += 1;
-                    // The first failure and then one a minute: a cause that lasts doesn't fill the log.
-                    if self.autosave_failures == 1
-                        || self
-                            .autosave_failures
-                            .is_multiple_of(60 * 20 / AUTOSAVE_RETRY_TICKS)
-                    {
-                        log::error!(
-                            "the autosave failed ({} in a row), tried again in {AUTOSAVE_RETRY_TICKS} ticks: {e}",
-                            self.autosave_failures
-                        );
-                    }
+                Err(error) => {
+                    self.log_autosave_failure(error);
                     self.ticks_until_autosave = AUTOSAVE_RETRY_TICKS as i64;
                 }
             }
@@ -3781,7 +3787,7 @@ mod tests {
         );
         let save = SaveDir::new(dimension_dir(&world, extra.id()), LevelShape::OVERWORLD);
         let read_back = save
-            .load(0, 0, game.pack.assets.registry, world_biomes!(game))
+            .load(0, 0, &game.pack.assets.registry, world_biomes!(game))
             .expect("the closed level's chunk is not in the region file");
         assert_eq!(
             read_back.block(1, 70, 2),
@@ -3848,7 +3854,7 @@ mod tests {
         game.close_parked_level(extra).unwrap();
         let save = SaveDir::new(dimension_dir(&world, extra.id()), LevelShape::OVERWORLD);
         let read_back = save
-            .load(0, 0, game.pack.assets.registry, world_biomes!(game))
+            .load(0, 0, &game.pack.assets.registry, world_biomes!(game))
             .expect("the closed level's chunk is not in the region file");
         assert_eq!(
             read_back.block(1, 70, 2),
@@ -3869,7 +3875,7 @@ mod tests {
         let mut resources = None;
         let mut game = open_game(&mut resources, &root, &home, &world);
         game.enter_level(Dim::Nether).unwrap();
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let gold = registry.default_state("minecraft:gold_block").unwrap();
         for x in [0, 1] {
             let mut chunk = Chunk::with_layout(x, 0, game.world.shape.column());
@@ -3941,7 +3947,7 @@ mod tests {
         game.close_parked_level(extra).unwrap();
         let save = SaveDir::new(dimension_dir(&world, extra.id()), LevelShape::OVERWORLD);
         let read_back = save
-            .load(0, 0, game.pack.assets.registry, world_biomes!(game))
+            .load(0, 0, &game.pack.assets.registry, world_biomes!(game))
             .expect("the closed level's chunk is not in the region file");
         assert_eq!(
             read_back.block(1, 70, 2),
@@ -4312,7 +4318,7 @@ mod tests {
             hub.set_node_hidden(12, Some(node));
             game.load_ticking_neighbourhood(0, 0);
             let torch = [8, 64, 8];
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             for (y, name) in [
                 (63, "minecraft:redstone_block"),
                 (64, "minecraft:redstone_torch"),
@@ -4406,7 +4412,12 @@ mod tests {
         let _ = save
             .tables
             .get_or_init(|| Arc::new(horizon_client::save::SaveTables::new(&game.pack.assets)));
-        save.load(key.0, key.1, game.pack.assets.registry, world_biomes!(game))
+        save.load(
+            key.0,
+            key.1,
+            &game.pack.assets.registry,
+            world_biomes!(game),
+        )
     }
 
     /// The block ticks a saved chunk holds, with the delays it was written with.

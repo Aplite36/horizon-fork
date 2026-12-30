@@ -597,12 +597,14 @@ fn stopping_a_retained_client_dig_aborts_only_once() {
                 .default_state("minecraft:stone")
                 .unwrap();
             game.world.set(0, 64, 0, stone).unwrap();
-            game.tick_hit.set(Some(Some(Hit {
-                pos,
-                face: [0, 1, 0],
-                point: [0.5, 65.0, 0.5],
-                inside: false,
-            })));
+            game.crosshair
+                .block
+                .set(crate::game::client_targeting::Pick::Fixed(Some(Hit {
+                    pos,
+                    face: [0, 1, 0],
+                    point: [0.5, 65.0, 0.5],
+                    inside: false,
+                })));
             let held = game.main_hand_key();
             let remote = game.remote.as_mut().unwrap();
             remote.destroying = Some((pos, 1, 0.5));
@@ -823,7 +825,7 @@ fn client_sleep_metadata_and_tick_preserve_shape_and_authoritative_positions() {
         game.mobs.push(Mob::new(66, kind, authoritative, 0.0));
         game.streaming
             .insert_remote(&mut game.world, Chunk::empty(0, 0));
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry.clone();
         let air = registry.default_state("minecraft:air").unwrap();
         let stone = registry.default_state("minecraft:stone").unwrap();
 

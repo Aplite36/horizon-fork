@@ -924,7 +924,7 @@ impl Game<'_> {
             .map(|k| horizon_client::command::args::normalize(k))
             .collect();
         reg.block_tags.sort();
-        reg.blocks = block_properties(self.pack.assets.registry).into();
+        reg.blocks = block_properties(&self.pack.assets.registry).into();
         reg.summonable = summonable_entities(&ids.entity_types, self.res.mob_types().keys());
         let mut types = ids.entity_types.clone();
         if types.is_empty() {
@@ -1463,9 +1463,7 @@ impl Game<'_> {
     fn apply_chat_display(&mut self, focused: bool) {
         use crate::game::api_values::{TryIntoApi, TryIntoEngine};
         if !mod_api::__private::listened(mod_api::HookId::ClientChatDisplay) {
-            self.ui
-                .chat
-                .forget_displays(&self.gui.atlas.font, focused);
+            self.ui.chat.forget_displays(&self.gui.atlas.font, focused);
             return;
         }
         let pending = self.ui.chat.undecided();

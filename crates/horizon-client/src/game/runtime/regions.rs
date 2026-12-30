@@ -1467,16 +1467,8 @@ impl Game<'_> {
     /// clock, the border, the ticket levels.
     pub(super) fn copy_tick_settings_from(&mut self, from: &Game<'_>) {
         self.copy_clock_from(from);
-        // A portal's ticket is of the game that owns its ground, which alone counts it down: this one keeps its
-        // own and gets no copy of `from`'s (`hand_portal_tickets`).
-        let portal = self.tickets.take_portal_tickets(|_| true);
-        self.tickets = from.tickets.clone();
-        self.tickets.take_portal_tickets(|_| true);
-        self.tickets.give_portal_tickets(portal);
-        // The pearls' tickets are of the game that ticks each pearl: this one's own, not `from`'s.
-        self.tickets.retain_ender_pearls(|_| false);
         self.tickets
-            .adopt_ender_pearls(self.creatures.projectiles.iter());
+            .copy_region_state_from(&from.tickets, self.creatures.projectiles.iter());
     }
 
     /// [`Self::copy_tick_settings_from`] but the ticket levels, which a resident region keeps for its own players.
@@ -6445,7 +6437,7 @@ pub(super) mod tests {
     }
 
     fn place_test_bed(game: &mut Game<'_>, head: [i32; 3]) -> [i32; 3] {
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         for dx in -1..=1 {
             for dz in -1..=2 {
@@ -6640,7 +6632,7 @@ pub(super) mod tests {
 
                 let saved = b
                     .save
-                    .load(300, 0, b.pack.assets.registry, b.res.biomes())
+                    .load(300, 0, &b.pack.assets.registry, b.res.biomes())
                     .expect("stop_region saved chunk (300, 0)");
                 let saved_occupied = |local_x: i32, y: i32, local_z: i32| {
                     b.pack
@@ -6905,7 +6897,7 @@ pub(super) mod tests {
                         .load(
                             born_chunk.0,
                             born_chunk.1,
-                            a.pack.assets.registry,
+                            &a.pack.assets.registry,
                             a.res.biomes()
                         )
                         .is_some(),
@@ -7589,7 +7581,7 @@ pub(super) mod tests {
     #[ignore = "daily"]
     fn worker_region_ticks_bell_and_conduit_block_entity_servers() {
         with_worker_region(Dim::Overworld, |game, _| {
-            let reg = game.pack.assets.registry;
+            let reg = &game.pack.assets.registry;
             let bell = reg.default_state("minecraft:bell").unwrap();
             let water = reg.default_state("minecraft:water").unwrap();
             let prismarine = reg.default_state("minecraft:prismarine").unwrap();
@@ -9625,7 +9617,7 @@ pub(super) mod tests {
         CHANGED_HEARD.store(0, Ordering::Relaxed);
 
         with_worker_region(Dim::Overworld, |a, _| {
-            crate::game::api_values::resolve_block_definitions(a.pack.assets.registry).unwrap();
+            crate::game::api_values::resolve_block_definitions(&a.pack.assets.registry).unwrap();
             let stone = a
                 .pack
                 .assets

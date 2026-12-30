@@ -888,8 +888,7 @@ impl Game<'_> {
         if picked.is_empty() {
             if horizon_client::sprites::labpbr_maps()
                 && self.rest_loader.is_none()
-                && self.pack_reload.is_none()
-                && !self.pending_pack_reload
+                && !self.pack_reload_busy()
             {
                 horizon_client::sprites::set_labpbr_maps(false);
                 self.reload_packs();
@@ -999,7 +998,7 @@ impl Game<'_> {
                             log::warn!("shader pack {name}: block.properties: {note}");
                         }
                         let layers = horizon_client::mesher::BlockLayerTable::resolve(
-                            self.pack.assets.registry,
+                            &self.pack.assets.registry,
                             &layers.with_block_tags(&block_tags),
                         )
                         .with_lava_layers(
@@ -1023,7 +1022,7 @@ impl Game<'_> {
                             "item",
                         );
                         let block_items =
-                            block_item_ids(self.res.facts(), self.pack.assets.registry, &ids);
+                            block_item_ids(self.res.facts(), &self.pack.assets.registry, &ids);
                         let mut pack_ids = PackIds {
                             layers,
                             tagged,
@@ -1055,7 +1054,7 @@ impl Game<'_> {
                         pack_ids.bind_plain_tags(world, synced);
                         self.pack_ids = Some(pack_ids);
                         let started_ids = std::time::Instant::now();
-                        let table = terrain_state_ids(self.pack.assets.registry, &ids);
+                        let table = terrain_state_ids(&self.pack.assets.registry, &ids);
                         log::info!(
                             "shader pack {name}: mc_Entity for {} of {} block states in {} ms",
                             table.chunks(2).filter(|p| p[0] != -1).count(),
@@ -1093,8 +1092,7 @@ impl Game<'_> {
         // This also releases maps after synchronous pack-open errors, which never poll.
         if !native
             && self.rest_loader.is_none()
-            && self.pack_reload.is_none()
-            && !self.pending_pack_reload
+            && !self.pack_reload_busy()
             && let Some(renderer) = &mut self.renderer
             && !renderer.shader_pack_loading()
             && renderer.shader_pack_dimension() == Some(dimension)
@@ -1511,7 +1509,7 @@ impl Game<'_> {
             .borrow_mut()
             .entry(state)
             .or_insert_with(|| {
-                let registry = self.pack.assets.registry;
+                let registry = &self.pack.assets.registry;
                 registry
                     .state(horizon_world::registry::BlockStateId(state))
                     .and_then(|s| {
@@ -1842,7 +1840,7 @@ pub(super) fn block_id_table_from(
     if ids.is_empty() {
         return table;
     }
-    let registry = assets.registry;
+    let registry = &assets.registry;
     let catalog = &render.model_catalog;
     // (layer, id) -> (a block named like the sprite, the blocks).
     let mut votes = BlockIdVotes::default();

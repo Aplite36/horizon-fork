@@ -971,6 +971,12 @@ fn mob_box(i: usize, m: &Mob) -> MobBox {
         alive && m.species() == Species::Shulker,
     )
 }
+fn scan_mobs(mobs: &[Mob]) -> impl Iterator<Item = MobBox> + '_ {
+    mobs.iter()
+        .enumerate()
+        .filter(|(_, m)| !m.removed)
+        .map(|(i, m)| mob_box(i, m))
+}
 /// The boxes of the game's mobs not removed, and a grid over them.
 pub(super) struct MobBoxes {
     entries: Vec<MobBox>,
@@ -978,12 +984,7 @@ pub(super) struct MobBoxes {
 }
 impl MobBoxes {
     fn new(mobs: &[Mob]) -> Self {
-        let entries: Vec<_> = mobs
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| !m.removed)
-            .map(|(i, m)| mob_box(i, m))
-            .collect();
+        let entries: Vec<_> = scan_mobs(mobs).collect();
         let grid = SeenGrid::new(entries.iter().map(|e| e.1));
         Self { entries, grid }
     }
@@ -1012,27 +1013,55 @@ impl<'g, H: LevelHost> Level<'g, H> {
         chunk
     }
     /// The mobs not removed whose boxes may meet `area` (callers test them).
-    fn mobs_near(&self, area: Aabb) -> Box<dyn Iterator<Item = MobBox> + '_> {
-        if let Some(shared) = self.shared_boxes {
-            return Box::new(shared.near(area));
-        }
-        let asked = self.box_queries.get() + 1;
-        self.box_queries.set(asked);
-        if asked <= SCANNED_QUERIES && self.boxes.get().is_none() {
-            return Box::new(
-                self.game
-                    .mobs()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| !m.removed)
-                    .map(|(i, m)| mob_box(i, m)),
+    fn mobs_near(&self, area: Aabb) -> impl Iterator<Item = MobBox> + '_ {
+        let boxes = self.shared_boxes.or_else(|| {
+            let asked = self.box_queries.get() + 1;
+            self.box_queries.set(asked);
+            if asked <= SCANNED_QUERIES && self.boxes.get().is_none() {
+                return None;
+            }
+            Some(self.boxes.get_or_init(|| MobBoxes::new(self.game.mobs())))
+        });
+        // Exactly one source is active, so both paths can share a concrete iterator.
+        let scan = if boxes.is_none() {
+            self.game.mobs()
+        } else {
+            &[]
+        };
+        scan_mobs(scan).chain(boxes.into_iter().flat_map(move |grid| grid.near(area)))
+    }
+    /// Tests boxes in any order, with the same scan budget as `mobs_near`.
+    fn any_mob_near(&self, area: Aabb, hit: impl Fn(MobBox) -> bool) -> bool {
+        let boxes = self.shared_boxes.or_else(|| {
+            let asked = self.box_queries.get() + 1;
+            self.box_queries.set(asked);
+            if asked <= SCANNED_QUERIES && self.boxes.get().is_none() {
+                return None;
+            }
+            Some(self.boxes.get_or_init(|| MobBoxes::new(self.game.mobs())))
+        });
+        if let Some(boxes) = boxes {
+            return boxes.grid.any_in(
+                area,
+                boxes.entries.len(),
+                |i| hit(boxes.entries[i as usize]),
             );
         }
-        Box::new(
-            self.boxes
-                .get_or_init(|| MobBoxes::new(self.game.mobs()))
-                .near(area),
-        )
+        self.game
+            .mobs()
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| !m.removed)
+            .any(|(i, m)| hit(mob_box(i, m)))
+    }
+    fn has_shulker_collision(&self, bounds: Aabb) -> bool {
+        let grown = bounds.inflate(Vec3::new(1e-7, 1e-7, 1e-7));
+        self.any_mob_near(grown, |(_, b, _, shulker)| shulker && b.intersects(grown))
+            || self
+                .pending_ids
+                .borrow()
+                .iter()
+                .any(|(id, b)| id == "minecraft:shulker" && b.intersects(grown))
     }
     #[inline]
     fn noise_biome_id(&self, x: i32, y: i32, z: i32) -> Option<u16> {
@@ -1226,18 +1255,7 @@ impl horizon_client::mobs::finalize::FinalizeLevel for PassLevel<'_, '_, '_> {
             binding: self.l.w.collision,
             subject: None,
         };
-        let grown = bounds.inflate(Vec3::new(1e-7, 1e-7, 1e-7));
-        no_collision_empty(&mut scene, bounds)
-            && !self
-                .l
-                .mobs_near(grown)
-                .any(|(_, b, _, shulker)| shulker && b.intersects(grown))
-            && !self
-                .l
-                .pending_ids
-                .borrow()
-                .iter()
-                .any(|(id, b)| id == "minecraft:shulker" && b.intersects(grown))
+        no_collision_empty(&mut scene, bounds) && !self.l.has_shulker_collision(bounds)
     }
     fn free_chicken(&self, bounds: Aabb) -> Option<u32> {
         self.l.game.finalize_free_chicken(bounds)
@@ -1481,16 +1499,7 @@ impl<H: LevelHost> NaturalLevel for Level<'_, H> {
             subject: None,
         };
         // getEntityCollisions(null, box): living shulkers are solid.
-        let grown = bounds.inflate(Vec3::new(1e-7, 1e-7, 1e-7));
-        no_collision_empty(&mut scene, bounds)
-            && !self
-                .mobs_near(grown)
-                .any(|(_, b, _, shulker)| shulker && b.intersects(grown))
-            && !self
-                .pending_ids
-                .borrow()
-                .iter()
-                .any(|(id, b)| id == "minecraft:shulker" && b.intersects(grown))
+        no_collision_empty(&mut scene, bounds) && !self.has_shulker_collision(bounds)
     }
     fn unobstructed(&self, bounds: Aabb) -> bool {
         let player = self
@@ -1499,9 +1508,7 @@ impl<H: LevelHost> NaturalLevel for Level<'_, H> {
             .any(|p| p.alive && !p.spectator && p.bounds.intersects(bounds));
         !player
             && !self.pending.borrow().iter().any(|b| b.intersects(bounds))
-            && !self
-                .mobs_near(bounds)
-                .any(|(_, b, alive, _)| alive && b.intersects(bounds))
+            && !self.any_mob_near(bounds, |(_, b, alive, _)| alive && b.intersects(bounds))
     }
     fn spawn_mobs(&self) -> bool {
         self.host.spawn_mobs
@@ -2952,7 +2959,7 @@ mod tests {
                 horizon_client::vanillagen::TerrainResources {
                     dir: &root.join("worldgen"),
                     data: Some(&game.pack.data_changes),
-                    registry: game.pack.assets.registry,
+                    registry: &game.pack.assets.registry,
                     biomes: &game.res.core.biomes,
                     item_data: &game.res.core.item_data,
                 },
@@ -2960,7 +2967,7 @@ mod tests {
             )
             .unwrap();
             game.end.set_locator(Some(Arc::new(terrain)));
-            let registry = game.pack.assets.registry;
+            let registry = &game.pack.assets.registry;
             let grass = registry.default_state("minecraft:grass_block").unwrap().0;
             let plains = u32::from(game.res.biomes().id("minecraft:plains"));
             game.install_live_features();

@@ -236,7 +236,7 @@ fn block_definition_import_preserves_defaults_and_is_immutable_after_load() {
         horizon_world::registry::BlockRegistry::from_facts_json(facts.as_bytes()).unwrap();
     resolve_block_definitions(&registry).unwrap();
     let blocks = mod_api::__private::block_definitions().unwrap();
-    let key = blocks.names.slots["minecraft:stairs"] as usize;
+    let key = blocks.names.slot("minecraft:stairs").unwrap() as usize;
     assert_eq!(blocks.definitions[key].of(&[]), Ok(1));
     assert_eq!(
         blocks.definitions[key].property(0, "facing"),
@@ -324,7 +324,7 @@ impl super::Game<'_> {
         block: mod_api::BlockKey,
     ) -> Result<&str, mod_api::BlockStateError> {
         mod_api::BlockMetadata::name(
-            super::native_worldgen::WorkerResources::definitions(self.pack.assets.registry)?,
+            super::native_worldgen::WorkerResources::definitions(&self.pack.assets.registry)?,
             block,
         )
     }
@@ -334,7 +334,7 @@ impl super::Game<'_> {
         name: &str,
     ) -> Result<Option<&str>, mod_api::BlockStateError> {
         mod_api::BlockMetadata::property(
-            super::native_worldgen::WorkerResources::definitions(self.pack.assets.registry)?,
+            super::native_worldgen::WorkerResources::definitions(&self.pack.assets.registry)?,
             state,
             name,
         )
@@ -345,7 +345,7 @@ impl super::Game<'_> {
         visit: &mut dyn FnMut(&str, &str),
     ) -> Result<(), mod_api::BlockStateError> {
         mod_api::BlockMetadata::visit_properties(
-            super::native_worldgen::WorkerResources::definitions(self.pack.assets.registry)?,
+            super::native_worldgen::WorkerResources::definitions(&self.pack.assets.registry)?,
             state,
             visit,
         )
@@ -357,7 +357,7 @@ impl super::Game<'_> {
         value: &str,
     ) -> Result<mod_api::BlockStateRecord, mod_api::BlockStateError> {
         mod_api::BlockMetadata::with(
-            super::native_worldgen::WorkerResources::definitions(self.pack.assets.registry)?,
+            super::native_worldgen::WorkerResources::definitions(&self.pack.assets.registry)?,
             state,
             name,
             value,
@@ -369,7 +369,7 @@ impl super::Game<'_> {
         properties: &[mod_api::StateConstraint],
     ) -> Result<mod_api::BlockStateRecord, mod_api::BlockStateError> {
         mod_api::BlockMetadata::of(
-            super::native_worldgen::WorkerResources::definitions(self.pack.assets.registry)?,
+            super::native_worldgen::WorkerResources::definitions(&self.pack.assets.registry)?,
             block,
             properties,
         )

@@ -606,7 +606,7 @@ impl Game<'_> {
     /// fallible entry point to propagate errors from intervening level events.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "native mods may tick this vehicle type directly")
+        allow(dead_code, reason = "native mods may tick this vehicle type directly")
     )]
     pub(super) fn tick_boats(&mut self) {
         self.tick_ordered_boats().unwrap();
@@ -889,7 +889,7 @@ impl Game<'_> {
                 for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
                     if let Some(column) = bubble_column_at(
                         &self.world,
-                        self.pack.assets.registry,
+                        &self.pack.assets.registry,
                         self.res.facts(),
                         self.collision,
                         BlockPos::new(x, y, z),

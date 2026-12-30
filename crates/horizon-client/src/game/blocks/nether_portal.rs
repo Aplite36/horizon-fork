@@ -801,7 +801,7 @@ impl Game<'_> {
                         .saved_portal_blocks(
                             sx,
                             sz,
-                            self.pack.assets.registry,
+                            &self.pack.assets.registry,
                             world_biomes!(self),
                             is_portal,
                         )
@@ -2022,7 +2022,7 @@ impl Game<'_> {
         } else if let Some(i) = self.tridents.iter().position(|t| t.id == id) {
             let uuid = self.uuid_for(id);
             let tag =
-                self.tridents[i].to_nbt(uuid, self.pack.assets.registry, self.persist_raw(id));
+                self.tridents[i].to_nbt(uuid, &self.pack.assets.registry, self.persist_raw(id));
             (tag, List::Trident, i)
         } else if let Some(i) = self.rockets.iter().position(|r| r.id == id) {
             let uuid = self.uuid_for(id);
@@ -2824,8 +2824,7 @@ impl Game<'_> {
         }
     }
 
-    /// An error when the last write of the file failed. The metadata writer forgets that with its next file, and a
-    /// save without these entities is not complete.
+    /// A failed quarantine never reached the metadata writer. It too makes the save incomplete.
     pub(super) fn check_portal_arrivals_saved(&self) -> horizon_client::Result<()> {
         if self.regions.tasks.arrivals.write_failed() {
             let path = self.arrivals_path();
@@ -2847,7 +2846,13 @@ impl Game<'_> {
     pub(super) fn arrivals_region_home(&mut self, saved: u64) {
         if (self.portals.saving).is_some_and(|(_, round)| saved < round) {
             self.portals.saving = None;
+            self.pending_autosave_notification = false;
         }
+    }
+
+    /// The region round may still queue a replacement of the arrivals file.
+    pub(super) fn portal_arrivals_save_pending(&self) -> bool {
+        self.portals.saving.is_some()
     }
 
     /// Takes what a save has in its new level off the list, once every region has written its part and the writers
@@ -3983,7 +3988,7 @@ mod tests {
         game.block_ticks
             .add_empty_chunk(horizon_core::position::ChunkPos::new(0, 0))
             .unwrap();
-        let registry = game.pack.assets.registry;
+        let registry = &game.pack.assets.registry;
         let air = registry.default_state("minecraft:air").unwrap();
         let stone = registry.default_state("minecraft:stone").unwrap();
         let sand = registry.default_state("minecraft:sand").unwrap();
