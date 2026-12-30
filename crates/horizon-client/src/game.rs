@@ -1641,6 +1641,8 @@ struct Game<'a> {
     hud_draws: Vec<hud_layout::GuiDraw>,
     /// Reusable per-frame glyph scratch buffer shared across HUD text draws.
     hud_glyph_scratch: HudGlyphScratch,
+    /// Slot decorations also render outside the main HUD pass and from mod draw callbacks.
+    item_decoration_scratch: RefCell<hud_overlays::ItemDecorationScratch>,
     /// What ends the game with an error; kept as it is, so main can tell a debug crash.
     error: Option<held_error::HeldError>,
     message: Option<(String, Instant)>,
@@ -1911,12 +1913,7 @@ struct Game<'a> {
     /// Whether the main and off hand's slots were set to a new stack that
     /// the hand doesn't show yet (`Game::hand_stack_replaced`).
     hands_replaced: [bool; 2],
-    /// `Minecraft`'s attack handling, attack clicks since the last tick and
-    /// the attack strength tickers the hand reads.
-    clicks: horizon_client::first_person::Clicks<Option<ItemStack>>,
-    attack_clicks: horizon_client::input_queue::ClickQueue,
-    /// Use clicks since the last tick; `handleKeybinds` consumes them after the attack clicks.
-    use_clicks: horizon_client::input_queue::ClickQueue,
+    hand_input: hand::HandInput,
     hand_strength: horizon_client::attack_strength::AttackStrength,
     settings: Settings,
     /// This player's touch layout (`horizon-touch.json`), loaded at client start.
@@ -2506,31 +2503,9 @@ struct Game<'a> {
     world_icon: Option<WorldIcon>,
     /// The block a guest is acting on (game/network/lan_actions/interaction.rs).
     forced_hit: Option<Hit>,
-    /// `Minecraft.hitResult` while the clicks of a tick act (game/network/remote/mod.rs
-    /// `remote_handle_input`): picked once, so a creative break does not
-    /// move the use that follows it past the broken block.
-    tick_hit: std::cell::Cell<Option<Option<Hit>>>,
-    /// The mob of that `hitResult`, picked with the item held at the pick
-    /// (`LocalPlayer.raycastHitResult`: a spear's `attack_range`), before the
-    /// tick's number keys change it.
-    tick_mob: Option<Option<(usize, f64, [f64; 3])>>,
-    /// The hotbar slot the tick's pick read, before its number keys selected another.
+    crosshair: client_targeting::Crosshair,
+    /// Hotbar slot at pick time, before number keys change it.
     tick_selected: usize,
-    /// Number keys queued by mods via `ClientHost::click_mapping`: FIFO, 64 per drain, 1,024 max.
-    hotbar_presses: horizon_client::input_queue::InputQueue<(u64, usize)>,
-    /// Physical keyboard/gamepad hotbar number keys (`keyHotbarSlots[i].consumeClick`):
-    /// `Minecraft.handleKeybinds` visits slots `0..9` in ascending order, at most once per slot
-    /// per tick.
-    physical_hotbar_presses: horizon_client::input_queue::HotbarQueue,
-    /// Shared arrival order for physical and mod clicks.
-    hotbar_seq: u64,
-    physical_hotbar_stamps: [std::collections::VecDeque<u64>; 9],
-    /// Set while a mod's `ClientHost::click_mapping` runs `key_pressed`: its number keys
-    /// queue into `hotbar_presses` instead of `physical_hotbar_presses`.
-    mod_hotbar_click: bool,
-    /// Temporary override during `pick_tick_targets`' extended entity occlusion ray.
-    entity_reach_override: std::cell::Cell<Option<f64>>,
-    client_targeting: std::cell::Cell<mod_api::ClientTargeting>,
     /// What a mod put under the crosshair (`client_crosshair`), until the next pick.
     crosshair_answer: std::cell::Cell<Option<crosshair_answer::CrosshairAnswer>>,
     /// The part of a right click a guest's packet asks for (game/network/lan_actions/interaction.rs).
@@ -3096,7 +3071,7 @@ impl Game<'_> {
         if let Some(hit) = self.crosshair_answer_hit() {
             return hit;
         }
-        if let Some(hit) = self.tick_hit.get() {
+        if let client_targeting::Pick::Fixed(hit) = self.crosshair.block.get() {
             return hit;
         }
         let (origin, dir) = self.aim()?;
@@ -3489,7 +3464,7 @@ impl Game<'_> {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut level = horizon_client::health::DamageLevel::lent(
                 &self.world,
-                self.pack.assets.registry,
+                &self.pack.assets.registry,
                 &mut lent,
                 Some(world_items!(self)),
                 Some(&self.pack.block_registries),
@@ -3833,10 +3808,10 @@ impl Game<'_> {
             } else {
                 self.server_loot.get()
             },
-            registry: self.pack.assets.registry,
+            registry: &self.pack.assets.registry,
             block_registries: &self.pack.block_registries,
             block_tables: native_block_states::BlockTables {
-                registry: self.pack.assets.registry,
+                registry: &self.pack.assets.registry,
                 block_registries: &self.pack.block_registries,
                 facts: self.res.facts(),
                 behaviours: self.res.behaviours(),
@@ -6762,7 +6737,7 @@ impl Game<'_> {
     /// met its box at, measured from the mob's feet (`EntityHitResult
     /// .getLocation() - entity.position()`, the interact packet's location).
     fn mob_hit(&self) -> Option<(usize, f64, [f64; 3])> {
-        if let Some(hit) = self.tick_mob {
+        if let client_targeting::Pick::Fixed(hit) = self.crosshair.mob {
             // The tick's pick was cached before its clicks ran: a mob one of them discarded
             // (a fish in a bucket, whose entry the creature pass drops only at the tick's
             // end) is gone from the level at once, as `Entity.discard` leaves it in vanilla,
@@ -7393,7 +7368,7 @@ impl Game<'_> {
         &self,
         pos: [i32; 3],
     ) -> Option<(horizon_world::chunk::BlockState, bool)> {
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let id = self.world.block(pos[0], pos[1], pos[2]);
         let state = registry
             .state(id)
@@ -7590,7 +7565,7 @@ impl Game<'_> {
             [-1, 0, 0] => "west",
             _ => "east",
         };
-        let registry = self.pack.assets.registry;
+        let registry = &self.pack.assets.registry;
         let block = world.block(pos[0], pos[1], pos[2]);
         let around = Column {
             game: self,
@@ -8023,7 +7998,7 @@ impl Game<'_> {
             return Ok(UseResult::Success { swing: true });
         }
         if self.may_use_on(hit.pos) && item == "honeycomb" {
-            let registry = self.pack.assets.registry;
+            let registry = &self.pack.assets.registry;
             let old = registry.state(clicked);
             if let Some(state) = self.honeycomb_waxed(clicked) {
                 let other = old.and_then(|old| {
@@ -8964,7 +8939,7 @@ impl Game<'_> {
                 let chunks = self.with_entities([chunk]);
                 match save.save_later_with_poi_claims_on_persisted(
                     &chunks,
-                    self.pack.assets.registry,
+                    &self.pack.assets.registry,
                     world_biomes!(self),
                     abandoned.as_deref(),
                     Some(poi_claims.clone()),
@@ -10703,7 +10678,6 @@ impl Game<'_> {
         // Renderer encoding and GPU waiting belong to render, not prepare.
         drop(prepare);
         let debug_passes = self.debug_lists_gpu_passes() || self.slowdown.times_passes();
-        let mut prepared_draws = std::mem::take(&mut *self.prepared_model_draws.borrow_mut());
         let result = match self.renderer.as_mut() {
             Some(renderer) => {
                 configure_frame_timing(
@@ -10722,17 +10696,18 @@ impl Game<'_> {
                         frame.shadow_scene_revision,
                     );
                 }
-                renderer.stage_prepared_draws(&prepared_draws);
+                renderer.stage_prepared_draws(&mut self.prepared_model_draws.borrow_mut());
                 renderer.stage_block_instances(&mut self.block_instances.borrow_mut());
                 renderer.stage_particle_quads(&mut self.particle_quads);
                 renderer.set_outline_radius(outline_radius);
                 renderer.set_hand_shading(&self.hand_shading);
                 consume(renderer, &frame)
             }
-            None => Err("renderer".into()),
+            None => {
+                self.prepared_model_draws.borrow_mut().clear();
+                Err("renderer".into())
+            }
         };
-        prepared_draws.clear();
-        *self.prepared_model_draws.borrow_mut() = prepared_draws;
         let _cleanup = spans::guard("pr_cleanup");
         // A frame the surface refused (occluded, lost, timed out) is `Ok(false)`.
         self.frame_drawn = matches!(result, Ok(true));
@@ -12374,6 +12349,9 @@ impl Game<'_> {
         let completed_live_frame = self.take_live_frame_update();
         if advance_frame || completed_live_frame {
             self.reconnect_when_due()?;
+            if let Some(r) = self.renderer.as_mut() {
+                r.input_read = Some(Instant::now());
+            }
             self.apply_mouse_look();
             self.input_look(elapsed.as_secs_f32());
             self.advance_control_camera_path();
@@ -12480,7 +12458,7 @@ impl Game<'_> {
                         ms(presented),
                         ms(cpu),
                         r.gpu_times.last().copied(),
-                        ms(r.last_wait),
+                        ms(r.waited()),
                     );
                 }
                 if !exporting && let Some(presented) = presented_elapsed {
@@ -12528,6 +12506,9 @@ impl Game<'_> {
                 }
             }
             self.frame_stats.record_gpu(&r.gpu_times);
+            if let Some(probe) = &r.latency_probe {
+                self.frame_stats.record_input_age(probe.take());
+            }
             // An export's interval is the video's step, not the time the frame took.
             self.gpu_utilization
                 .frame(&r.gpu_times, presented_elapsed.filter(|_| !exporting));
@@ -12536,6 +12517,7 @@ impl Game<'_> {
         if !exporting {
             self.limit_frame(framerate_limit.value);
         }
+        self.hold_next_frame(rendered && !exporting);
         self.update_pause_state();
         self.service_integrated_lod_eviction();
         if let Some(server) = &self.integrated {
@@ -12875,7 +12857,7 @@ impl<'a> Game<'a> {
         let loop_side = options.execution_role.loop_side();
         let root = options.resources.clone();
         let mod_sources = options.mods.clone();
-        let registry = pack.assets.registry;
+        let registry = &pack.assets.registry.clone();
         // Until a world is opened the streamer is idle.
         let mut streaming = Streaming::new(
             Arc::new(TestTerrain::new(registry, res.biomes())?),
@@ -13104,6 +13086,7 @@ impl<'a> Game<'a> {
             hotbar_items: Default::default(),
             hud_draws: Vec::new(),
             hud_glyph_scratch: HudGlyphScratch::new(),
+            item_decoration_scratch: RefCell::default(),
             started: now,
             spectator_gui: Default::default(),
             previous: now,
@@ -13280,9 +13263,7 @@ impl<'a> Game<'a> {
             sway: Default::default(),
             visible_hands: [(0, None), (0, None)],
             hands_replaced: [false; 2],
-            clicks: Default::default(),
-            attack_clicks: hand::ATTACK_CLICKS,
-            use_clicks: hand::USE_CLICKS,
+            hand_input: Default::default(),
             hand_strength: Default::default(),
             settings,
             // A missing or unreadable file gives the defaults; mod buttons are
@@ -13594,18 +13575,8 @@ impl<'a> Game<'a> {
             frame_drawn: true,
             world_icon: None,
             forced_hit: None,
-            tick_hit: Default::default(),
-            tick_mob: None,
+            crosshair: Default::default(),
             tick_selected: 0,
-            hotbar_presses: horizon_client::input_queue::InputQueue::new(hand::HOTBAR_PRESSES),
-            physical_hotbar_presses: horizon_client::input_queue::HotbarQueue::new(
-                hand::PHYSICAL_HOTBAR_PRESSES,
-            ),
-            hotbar_seq: 0,
-            physical_hotbar_stamps: std::array::from_fn(|_| Default::default()),
-            mod_hotbar_click: false,
-            entity_reach_override: std::cell::Cell::new(None),
-            client_targeting: Default::default(),
             crosshair_answer: Default::default(),
             guest_use: None,
             use_failed: false,
