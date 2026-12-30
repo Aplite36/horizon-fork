@@ -446,26 +446,18 @@ fn a_fed_horse_removed_as_it_grows_up_still_makes_its_eating_sound() {
     .into();
     mod_platform::testing::with_mods(mods, || {
         with_game(|game| {
-            for x in [0, 1] {
-                game.world
-                    .chunks
-                    .insert((x, 0), Arc::new(horizon_client::chunk::Chunk::empty(x, 0)));
-            }
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            // In the air a grown box keeps its old centre, so the feet drop a section.
             let id = game
                 .spawn_mob_spawned(
                     "horse",
-                    [16.02, 64.0, 8.5],
+                    [8.5, 64.1, 8.5],
                     crate::game::creatures::SpawnSite::Plain,
                 )
                 .unwrap();
             let i = game.mobs.iter().position(|m| m.id == id).unwrap();
-            let fence = game
-                .pack
-                .assets
-                .registry
-                .default_state("minecraft:oak_fence")
-                .unwrap();
-            game.world.set(16, 64, 8, fence).unwrap();
             game.mobs[i].age = 1;
             game.mobs[i].extra.tame = true;
             horizon_client::mobs::finalize::set_age(&mut game.mobs[i], -100, None);
