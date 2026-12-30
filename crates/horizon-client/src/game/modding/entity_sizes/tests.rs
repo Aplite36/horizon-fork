@@ -472,6 +472,50 @@ fn a_fed_horse_removed_as_it_grows_up_still_makes_its_eating_sound() {
     });
 }
 
+struct BabyOnCrossing;
+
+#[mod_api::__subscriptions]
+impl Hooks for BabyOnCrossing {
+    fn entity_entering_section(
+        &self,
+        host: mod_api::HostSide<'_>,
+        event: &mut mod_api::EntityEnteringSectionEvent,
+    ) {
+        if let mod_api::HostSide::Server(host) = host {
+            let mob = host.mob(event.entity).unwrap();
+            assert!(mob.set_baby(host, true));
+        }
+    }
+}
+
+/// `AgeableMob.ageUp` applies `forcedAge` only to a mount that is still aged 0 after its move.
+#[test]
+#[ignore = "daily"]
+fn a_fed_horse_that_a_mod_turns_back_into_a_foal_stays_one() {
+    let mods = vec![mod_api::ModEntry::new("baby", Box::new(BabyOnCrossing))].into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            let id = game
+                .spawn_mob_spawned(
+                    "horse",
+                    [8.5, 64.1, 8.5],
+                    crate::game::creatures::SpawnSite::Plain,
+                )
+                .unwrap();
+            let i = game.mobs.iter().position(|m| m.id == id).unwrap();
+            game.mobs[i].age = 1;
+            horizon_client::mobs::finalize::set_age(&mut game.mobs[i], -100, None);
+            game.mobs[i].extra.forced_age = 300;
+            assert!(game.native_joins_flush(false, 0));
+            assert_eq!(game.age_up_fed_mount(i, 20), Some(i));
+            assert_eq!(game.mobs[i].extra.age, -24000);
+        })
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn refresh_dimensions_reports_a_grown_mobs_section_crossing() {

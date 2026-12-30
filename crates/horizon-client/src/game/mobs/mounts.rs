@@ -575,7 +575,7 @@ impl Game<'_> {
     ) -> Option<usize> {
         let age = (self.mobs[index].extra.age + seconds * 20).min(0);
         let index = self.set_fed_age(index, age)?;
-        if age < 0 {
+        if self.mobs[index].extra.age != 0 {
             return Some(index);
         }
         let forced_age = self.mobs[index].extra.forced_age;
