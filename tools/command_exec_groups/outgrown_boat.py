@@ -90,10 +90,22 @@ def cases(cmd, setup):
     uuid = scene(202, 'horse', GROWS)
     ops.extend([{'op': 'tick', 'n': 5}, *reads(uuid), *clear()])
     ops.extend(setup(f'/fill {x0} {y0} {z0} {x0 + 15} {y0 + 3} {z0 + 15} air'))
-    # `/data merge` ages it through `setAge` too.
-    uuid = scene(203, 'horse', 'Age:-2000')
-    ops.append({'op': 'tick', 'n': 2})
-    ops.append(cmd(f'/data merge entity {uuid} {{Age:0}}'))
-    ops.extend([*reads(uuid), {'op': 'tick', 'n': 2}, *reads(uuid), *clear()])
+    # `/data merge` ages it through `setAge` too. A zoglin is as wide but no `AgeableMob`.
+    for n, kind, baby, grown in ((203, 'horse', 'Age:-2000', 'Age:0'), (204, 'zoglin', 'IsBaby:1b', 'IsBaby:0b')):
+        uuid = scene(n, kind, baby)
+        ops.append({'op': 'tick', 'n': 2})
+        ops.append(cmd(f'/data merge entity {uuid} {{{grown}}}'))
+        # Its feet are compared a tick later: a merge that keeps the seat moves them for one read in vanilla.
+        ops.extend([*reads(uuid, place=(0, 1, 2) if kind == 'horse' else ()), {'op': 'tick', 'n': 2}, *reads(uuid), *clear()])
+    # `SkeletonTrapGoal.tick` makes a sprung trap horse an adult before its riders come.
+    uuid = f'{0x0b0a7:08x}-0000-0000-0000-{205:012x}'
+    ops.extend(setup(f'/tp @s {x0 + 12}.5 {y0} {z0 + 12}.5'))
+    ops.append(cmd(f'/summon oak_boat {x0 + 8}.5 {y0} {z0 + 8}.5 {{Tags:["ob_v"],Passengers:[{{id:"minecraft:skeleton_horse",'
+                   f'UUID:[I;{0x0b0a7},0,0,205],Age:-2000,SkeletonTrap:1b,Silent:1b,PersistenceRequired:1b,Tags:["ob_r"]}}]}}',
+                   expect_result=1))
+    ops.extend([{'op': 'tick', 'n': 4}, cmd(f'/data get entity {uuid} Age'),
+                cmd(f'/execute as {uuid} on vehicle if entity @s[tag=ob_v]')])
+    ops.extend(setup('/kill @e[type=skeleton]', '/kill @e[type=skeleton_horse]', '/kill @e[tag=ob_v]', '/kill @e[type=item]'))
+    ops.append({'op': 'tick', 'n': 22})
     return ops + setup('/clear @s', '/gamemode creative @s',
                        f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 + 3} {z0 + 15} air', f'/forceload remove {x0} {z0}')

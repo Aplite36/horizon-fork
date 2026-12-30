@@ -782,10 +782,11 @@ impl Game<'_> {
     }
     /// `AgeableMob.ageBoundaryReached` for the mob `id`, which was a baby until now: grown up, it
     /// gets out of a boat it no longer fits (`AbstractBoat.hasEnoughSpaceFor`). `Goat` and
-    /// `Hoglin` override it without the super call, so they stay.
+    /// `Hoglin` override it without the super call, and a zoglin is no `AgeableMob`, so they stay.
     pub(in crate::game) fn leave_outgrown_boat(&mut self, id: u32) {
         let outgrown = self.mob_object(id).is_some_and(|m| {
             !m.is_baby()
+                && horizon_client::mobs::finalize::ageable(m.species())
                 && !matches!(m.species(), Species::Goat | Species::Hoglin)
                 && m.width() >= super::boats::WIDTH as f32
                 && m.extra.mount.is_some_and(|v| self.boat_object(v).is_some())

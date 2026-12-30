@@ -623,7 +623,7 @@ pub(in crate::game) mod tests {
     }
 
     /// `Mob.setBaby(false)` runs `AgeableMob.ageBoundaryReached`: a grown horse is too wide for its
-    /// boat, a cow is not, and a horse that was grown already keeps its seat.
+    /// boat, a cow is not, and a horse that was grown already or a zoglin keeps its seat.
     #[test]
     #[ignore = "daily"]
     fn a_mob_a_mod_grows_up_leaves_a_boat_it_no_longer_fits() {
@@ -635,6 +635,7 @@ pub(in crate::game) mod tests {
                 (12, "minecraft:horse", true, false),
                 (13, "minecraft:cow", true, true),
                 (14, "minecraft:horse", false, true),
+                (15, "minecraft:zoglin", true, true),
             ] {
                 let kind = game.res.mob_types().get(kind).unwrap().clone();
                 let mut m = Mob::new(id, kind, at, 0.0);
