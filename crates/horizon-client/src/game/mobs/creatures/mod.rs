@@ -9019,7 +9019,6 @@ impl Game<'_> {
         }
         // PiglinAi.mobInteract: hand over barter currency to admire.
         if self.mobs[index].alive() && held.as_ref().is_some_and(|h| self.give_piglin(index, h)) {
-            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             if !creative && let Some(stack) = self.stack_in_mut(selected).as_mut() {
                 stack.count -= 1;
@@ -9027,6 +9026,7 @@ impl Game<'_> {
                     *self.stack_in_mut(selected) = None;
                 }
             }
+            self.mob_took_click(clicked, held.as_ref());
             return Ok(true);
         }
         // Creeper.mobInteract: any item in #creeper_igniters, damaged when it
@@ -9677,12 +9677,11 @@ impl Game<'_> {
             });
         }
         // For PlayerInteractTrigger below: a mod's drops hook may take the mob away before it.
-        let used = if without_item {
-            Some(ItemStack::new("minecraft:air", 0))
-        } else {
-            held.clone()
-        };
-        let target = (!fed_mob_left && used.is_some()).then(|| self.mob_entity(&self.mobs[index]));
+        let used = held
+            .clone()
+            .filter(|_| !without_item)
+            .unwrap_or_else(|| ItemStack::new("minecraft:air", 0));
+        let target = (!fed_mob_left).then(|| self.mob_entity(&self.mobs[index]));
         // Turtle.ageBoundaryReached: food that finishes a baby's growth.
         if baby_turtle && !self.mobs[index].is_baby() {
             self.handle_mob_events(vec![MobEvent::GiftLoot {
@@ -9821,8 +9820,8 @@ impl Game<'_> {
             }
         }
         // PlayerInteractTrigger: the item used on the mob, once the interaction took.
-        if let (Some(stack), Some(target)) = (&used, &target) {
-            self.trigger_item_entity("minecraft:player_interacted_with_entity", stack, target);
+        if let Some(target) = &target {
+            self.trigger_item_entity("minecraft:player_interacted_with_entity", &used, target);
         }
         Ok(true)
     }
@@ -10149,8 +10148,8 @@ impl Game<'_> {
                 horizon_client::mobs::fox::add_trusted_entity(child, spawner);
             }
         }
-        self.trigger_item_entity("minecraft:player_interacted_with_entity", &stack, &target);
         self.consume_held();
+        self.trigger_item_entity("minecraft:player_interacted_with_entity", &stack, &target);
         // `Mob.interact`: the egg's `SUCCESS_SERVER` consumes the click, so the
         // interaction posts `ENTITY_INTERACT` with the player, at the mob.
         let ctx = self.who_context(Some(Who::Player), None);

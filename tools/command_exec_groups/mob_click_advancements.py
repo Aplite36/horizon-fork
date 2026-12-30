@@ -5,6 +5,9 @@ GROUP = 'mob click advancements'
 TAME = 'Tame:1b'
 HURT = 'Tame:1b,Health:5.0f'
 SADDLE = 'equipment:{saddle:{id:"minecraft:saddle",count:1}}'
+OWNED = 'Owner:[I;-1608632253,-450807400,-1786055591,-2146546415]'  # the harness player
+PIG = '{id:"minecraft:pig",NoAI:1b,Silent:1b}'
+HARNESS = 'equipment:{body:{id:"minecraft:white_harness",count:1}}'
 # (kind, summon NBT, item in the main hand or None, whether the mob takes the click)
 CLICKS = [
     ('horse', HURT, 'wheat', True),
@@ -34,6 +37,15 @@ CLICKS = [
     ('strider', SADDLE, None, True),
     ('happy_ghast', '', 'white_harness', True),
     ('nautilus', '', 'pufferfish', True),
+    ('nautilus', 'Age:-2000', 'pufferfish', True),
+    ('nautilus', 'Age:-2000,AgeLocked:1b', 'pufferfish', False),
+    ('nautilus', f'{OWNED},Passengers:[{PIG}]', None, True),  # no seat left, but the click is taken
+    ('happy_ghast', f'{HARNESS},Passengers:[{PIG},{PIG},{PIG},{PIG}]', None, True),
+    ('camel', f'Passengers:[{PIG},{PIG}]', None, False),
+    ('cat', OWNED, None, True),  # it sits down
+    ('cat', OWNED, 'stick', True),
+    ('parrot', f'{OWNED},OnGround:1b', None, True),
+    ('wolf', OWNED, None, True),
     ('panda', '', 'bamboo', True),
     ('panda', '', 'stick', False),
     ('villager', '', 'stick', True),  # no trades: it shakes its head
@@ -47,6 +59,7 @@ CLICKS = [
     ('bogged', '', 'shears', True),
     ('piglin', 'IsImmuneToZombification:1b', 'gold_ingot', True),
     ('cow', '', 'bucket', True),
+    ('cow', '', 'cow_spawn_egg', True),
     ('cow', '', 'stick', False),
 ]
 ITEMS = sorted({item for _, _, item, _ in CLICKS if item})
@@ -56,15 +69,18 @@ SPACE = 'mob_clicks'
 def advancements():
     def click(**conditions):
         return {'criteria': {'click': {'trigger': 'minecraft:player_interacted_with_entity', 'conditions': conditions}}}
+
+    def this(predicate):
+        return {'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': predicate}
     return {f'{SPACE}:any': click(), f'{SPACE}:empty_hand': click(item={'count': {'max': 0}}),
-            f'{SPACE}:grown': click(entity={'type': 'minecraft:entity_properties', 'entity': 'this',
-                                            'predicate': {'minecraft:nbt': '{Age:0}'}}),
+            f'{SPACE}:grown': click(entity=this({'minecraft:nbt': '{Age:0}'})),
+            f'{SPACE}:item_gone': click(player=this({'minecraft:equipment': {'mainhand': {'count': {'max': 0}}}})),
             **{f'{SPACE}:{item}': click(item={'items': f'minecraft:{item}'}) for item in ITEMS}}
 
 
 def cases(cmd, setup):
     """`ServerGamePacketListenerImpl.handleInteract` fires the trigger for every `InteractionResult.Success`, with the
-    stack as it was before the click and the mob as the click left it. Each mob takes one real click."""
+    stack as it was before the click, and the player and the mob as the click left them. Each mob takes one real click."""
     x0, y0, z0 = 8352, 250, 8224
     chunk = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-2, 3) for dz in range(-2, 3)]
     ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
@@ -80,7 +96,7 @@ def cases(cmd, setup):
         ops += [{'op': 'tick', 'n': 2}, *setup('/advancement revoke @s everything'), {'op': 'mob_interact', 'uuid': uuid}]
         ops.append(cmd(f'/execute if entity @s[advancements={{{SPACE}:any={str(taken).lower()}}}]', expect_result=1))
         ops += [cmd(f'/execute if entity @s[advancements={{{name}=true}}]') for name in sorted(advancements())]
-        ops += setup('/ride @s dismount', f'/tp {uuid} ~ -200 ~', f'/kill {uuid}', '/kill @e[type=item]')
+        ops += setup('/ride @s dismount', f'/tp {uuid} ~ -200 ~', '/kill @e[type=!player]')
         ops.append({'op': 'tick', 'n': 22})
     return ops + setup('/clear @s', '/gamemode creative @s', '/advancement revoke @s everything',
                        f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} air', f'/forceload remove {x0} {z0}')
