@@ -23,6 +23,7 @@ FED = [
     ('horse', 'Age:-102,Tame:1b', 'wheat'),
     ('horse', 'Age:-2000,Tame:1b', 'wheat'),  # still a foal afterwards
     ('camel', 'Age:-102', 'cactus'),
+    ('horse', 'Age:-102,Tame:1b,ForcedAge:-300', 'wheat'),  # gets out as an adult, then a foal again
 ]
 
 

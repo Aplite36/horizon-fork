@@ -595,6 +595,7 @@ impl Game<'_> {
             return Some(index);
         }
         self.mob_size_changed(index, old_w, old_h);
+        self.leave_outgrown_boat(id);
         self.mobs.iter().position(|m| m.id == id)
     }
     /// `AbstractHorse.handleEating`.
