@@ -8798,9 +8798,8 @@ impl Game<'_> {
         }
         Some(index)
     }
-    /// `ServerGamePacketListenerImpl.handleInteract`: a click that mob `id` took fires
-    /// PlayerInteractTrigger, with the hand's stack as it was (an empty hand too) and the mob
-    /// as the click left it.
+    /// PlayerInteractTrigger for a click that mob `id` took, whatever it did: with the hand's
+    /// stack as it was, empty or not, and the mob as the click left it.
     pub(super) fn mob_took_click(&mut self, id: u32, used: Option<&ItemStack>) {
         let Some(mob) = self.mobs.iter().find(|m| m.id == id) else {
             return;
