@@ -166,13 +166,10 @@ impl Game<'_> {
     /// `entity_size` hook answers for the new size, and a mob left bigger than `old_w` by `old_h`
     /// is fudged.
     pub(in crate::game) fn mob_size_changed(&mut self, i: usize, old_w: f64, old_h: f64) {
-        let id = self.mobs[i].id;
         if mod_api::__private::listened(mod_api::HookId::EntitySize) {
             self.ask_mob_size(i);
         }
-        if let Some(i) = self.feeding_animal_index(i, id) {
-            self.fudge_grown_mob(i, old_w, old_h);
-        }
+        self.fudge_grown_mob(i, old_w, old_h);
     }
 
     /// Ask `entity_size` for every server entity in a `JoinList` whose standing vanilla size

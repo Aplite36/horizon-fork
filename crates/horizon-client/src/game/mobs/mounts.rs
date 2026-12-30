@@ -566,29 +566,36 @@ impl Game<'_> {
         self.start_riding(id);
         true
     }
-    /// `AgeableMob.ageUp(seconds)` for a baby mount that ate: one that grows up gets the
-    /// `refreshDimensions` of its new size, which moves it clear of the blocks around it, before
-    /// `forcedAge` sets its age. Returns where the mount is in the list after the mods told of
-    /// that move, or None when it is gone.
+    /// `AgeableMob.ageUp(seconds)` for a baby mount that ate: one that grows up takes its
+    /// `forcedAge` afterwards. Returns where the mount is in the list now, as `set_fed_age`.
     pub(in crate::game) fn age_up_fed_mount(
         &mut self,
         index: usize,
         seconds: i32,
     ) -> Option<usize> {
-        let m = &mut self.mobs[index];
-        let id = m.id;
-        let (old_w, old_h, _) = m.dims();
-        let age = (m.extra.age + seconds * 20).min(0);
-        horizon_client::mobs::finalize::set_age(m, age, None);
+        let age = (self.mobs[index].extra.age + seconds * 20).min(0);
+        let index = self.set_fed_age(index, age)?;
         if age < 0 {
             return Some(index);
         }
-        self.mob_size_changed(index, old_w, old_h);
-        let index = self.feeding_animal_index(index, id)?;
+        let forced_age = self.mobs[index].extra.forced_age;
+        self.set_fed_age(index, forced_age)
+    }
+    /// `AgeableMob.setAge` in a level: a mount that stops or starts being a baby gets the
+    /// `refreshDimensions` of its new size, which moves a grown one clear of the blocks around
+    /// it. A mod told of that move may reorder the list, so the mount's index comes back; one
+    /// the mod killed or removed is still there and, as in vanilla, still finishes eating.
+    fn set_fed_age(&mut self, index: usize, age: i32) -> Option<usize> {
         let m = &mut self.mobs[index];
-        let forced_age = m.extra.forced_age;
-        horizon_client::mobs::finalize::set_age(m, forced_age, None);
-        Some(index)
+        let id = m.id;
+        let was_baby = m.is_baby();
+        let (old_w, old_h, _) = m.dims();
+        horizon_client::mobs::finalize::set_age(m, age, None);
+        if m.is_baby() == was_baby {
+            return Some(index);
+        }
+        self.mob_size_changed(index, old_w, old_h);
+        self.mobs.iter().position(|m| m.id == id)
     }
     /// `AbstractHorse.handleEating`.
     fn feed_mount(&mut self, index: usize, item: &str) -> bool {
