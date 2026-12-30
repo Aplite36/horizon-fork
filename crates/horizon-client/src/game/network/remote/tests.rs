@@ -2721,6 +2721,54 @@ fn client_menu_destroy_carried_only_clears_creative_cursor() {
     });
 }
 
+/// A mod's `client_sign_submit` decides what a server is sent when the sign editor closes.
+#[test]
+#[ignore = "daily"]
+fn a_mod_decides_what_a_server_is_sent_from_the_sign_editor() {
+    use crate::game::native_hooks::with_sign_submit_listener as with_listener;
+    use horizon_client::signs::SignData;
+    use horizon_protocol::packets::play::Serverbound as S;
+
+    with_listener(|heard| {
+        with_game(|game| {
+            let (mut reader, _writer) = connect_menu_test(game);
+            spawn_menu_test(game);
+            reader
+                .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+                .unwrap();
+            let pos = (0, 65, 0);
+            let mut submit = |game: &mut Game<'_>| {
+                game.world
+                    .block_entities
+                    .insert(pos, BlockEntity::Sign(SignData::default()));
+                game.remote_open_sign_editor(play::OpenSignEditor {
+                    pos: [pos.0, pos.1, pos.2],
+                    front: false,
+                });
+                game.sign_input(None, Some("typed"));
+                game.close_sign_editor();
+                let mut sent = Vec::new();
+                while let Ok((id, body)) = reader.recv() {
+                    if let Ok(S::SignUpdate(update)) = S::decode(id, &body) {
+                        sent.push((update.front, update.lines));
+                    }
+                }
+                sent
+            };
+            let lines = |first: &str| [first.into(), String::new(), String::new(), String::new()];
+            assert_eq!(submit(game), [(false, lines("typed"))]);
+            heard.lock().unwrap().rewrite = Some(vec!["mine".into()]);
+            assert_eq!(submit(game), [(false, lines("mine"))]);
+            heard.lock().unwrap().cancel = true;
+            assert_eq!(submit(game), []);
+            let Some(BlockEntity::Sign(sign)) = game.world.block_entities.get(&pos) else {
+                panic!("the sign is gone");
+            };
+            assert_eq!(sign.back.lines, lines(""));
+        });
+    });
+}
+
 /// `LocalPlayer.clientSideCloseContainer`: a server's container close takes down whatever
 /// screen is open (Paper's `closeInventory` sends window 0), each as its `removed` lets it
 /// go, and a dead player keeps the death screen.
@@ -4158,6 +4206,48 @@ fn client_epochs_follow_level_replacement_and_logout() {
         assert_ne!(game.native_lifecycle.epoch(), Some(replaced));
         game.client_logging_out();
         assert!(game.native_lifecycle.epoch().is_none());
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn replay_and_memory_connections_do_not_inherit_the_replaced_session() {
+    use super::super::native_entity_refs::tests::with_client_game;
+    use horizon_protocol::connection::Pipe;
+
+    with_client_game(|game| {
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "First").unwrap();
+        let first = game.remote.as_mut().unwrap();
+        first.inventory_state_id = 17;
+        first.menu_state_id = 8;
+        first.sequence = 42;
+        first.last_teleport_sequence = 40;
+        first.skins.insert(1, "skins/old".into());
+        first.brand = "old".into();
+        first.brand_received = true;
+
+        game.init_remote_for_replay().unwrap();
+        let replay = game.remote.as_ref().unwrap();
+        assert_eq!(replay.state_id_for(0), 0);
+        assert_eq!(replay.state_id_for(1), 0);
+        assert_eq!(replay.sequence, 0);
+        assert_eq!(replay.last_teleport_sequence, -1);
+        assert!(replay.skins.is_empty());
+        assert_eq!(
+            replay.profile,
+            horizon_client::studio::recorder::RECORDER_UUID
+        );
+        assert_eq!(replay.brand, "horizon-studio");
+        assert!(replay.logged_in && !replay.external_server);
+
+        let (client, _next_server) = Pipe::pair();
+        game.connect_local(client, "Next").unwrap();
+        let next = game.remote.as_ref().unwrap();
+        assert!(!next.logged_in && !next.external_server);
+        assert_eq!(next.profile, 0);
+        assert!(!next.brand_received);
+        assert_eq!(next.brand, "unknown");
     });
 }
 

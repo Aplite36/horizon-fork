@@ -399,8 +399,18 @@ impl Game<'_> {
         let (sneaking, dandelion) = self.mount_hand();
         equine::offers_food(m, item, sneaking, dandelion)
     }
-    /// `AbstractHorse.mobInteract`. Returns whether the click was used.
+    /// The mount's `mobInteract`. Returns whether the click was used, which counts for
+    /// advancements then.
     pub(super) fn interact_mount(&mut self, index: usize, item: &str) -> bool {
+        let (id, used) = (self.mobs[index].id, self.held().cloned());
+        let taken = self.click_mount(index, item);
+        if taken {
+            self.mob_took_click(id, used.as_ref());
+        }
+        taken
+    }
+    /// `AbstractHorse.mobInteract`. Returns whether the click was used.
+    fn click_mount(&mut self, index: usize, item: &str) -> bool {
         let m = &self.mobs[index];
         let species = m.species();
         let id = m.id;
@@ -595,6 +605,7 @@ impl Game<'_> {
             return Some(index);
         }
         self.mob_size_changed(index, old_w, old_h);
+        self.leave_outgrown_boat(id);
         self.mobs.iter().position(|m| m.id == id)
     }
     /// `AbstractHorse.handleEating`.
@@ -815,6 +826,23 @@ impl Game<'_> {
             .collect();
         for rider in swimmers {
             self.dismount_mob(rider);
+        }
+    }
+    /// `AgeableMob.ageBoundaryReached` for the mob `id`, which was a baby until now: grown up, it
+    /// gets out of a boat it no longer fits (`AbstractBoat.hasEnoughSpaceFor`). `Goat` and
+    /// `Hoglin` override it without the super call, and a zoglin is no `AgeableMob`, so they stay.
+    pub(in crate::game) fn leave_outgrown_boat(&mut self, id: u32) {
+        let outgrown = self.mob_object(id).is_some_and(|m| {
+            !m.is_baby()
+                && horizon_client::mobs::finalize::ageable(m.species())
+                && !matches!(m.species(), Species::Goat | Species::Hoglin)
+                && m.extra
+                    .mount
+                    .and_then(|v| self.boat_object(v))
+                    .is_some_and(|boat| m.width() >= boat.width())
+        });
+        if outgrown {
+            self.dismount_mob(id);
         }
     }
     /// `positionRider`: the player sits on the mount after it moves.
@@ -1207,6 +1235,7 @@ impl Game<'_> {
                 Who::Player => self.stop_riding(),
                 Who::Mob(id) => self.dismount_mob(id),
             },
+            MobEvent::GrewUpAboard { mob } => self.leave_outgrown_boat(mob),
             _ => {}
         }
     }

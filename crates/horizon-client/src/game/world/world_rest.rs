@@ -274,7 +274,7 @@ pub(super) fn load_world_rest(
             horizon_client::mobs::cem::CemModels::default()
         }));
         horizon_client::mobs::trial_spawner::load_registry(root);
-        Ok((mob_types, mob_data))
+        Ok((mob_types, mob_data, types.raid_waves.map(Arc::from)))
     };
     let load_transformers = || -> Result<_> {
         let _step = startup::step("rest.transformers_models");
@@ -411,7 +411,7 @@ pub(super) fn load_world_rest(
     };
     let (items, recipes, stations, recipes_use_class_tags) = items?;
     let (animate, fog) = animate?;
-    let (mob_types, mob_data) = mobs?;
+    let (mob_types, mob_data, raid_waves) = mobs?;
     let (transformers, (player_type, player_arm, player_arm_slim, spin_attack)) = transformers?;
     let nether_environment = nether_environment?;
     let end_environment = end_environment?;
@@ -437,6 +437,7 @@ pub(super) fn load_world_rest(
         items: Arc::new(items),
         recipes: Arc::new(recipes),
         transformers,
+        dispense_behaviors: horizon_client::dispense_behavior::load(root)?,
         providers,
         block_entity_render: block_entity_render?,
         animate,
@@ -461,6 +462,7 @@ pub(super) fn load_world_rest(
             })
             .collect(),
         mob_types,
+        raid_waves,
         mob_data,
         player_type,
         player_arm,

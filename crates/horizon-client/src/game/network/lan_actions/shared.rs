@@ -351,8 +351,13 @@ struct ItemRules<'a>(
     &'a horizon_client::items::Items,
     &'a horizon_client::enchant::Enchantments,
     Option<&'a dyn horizon_client::menu::SlotRules>,
+    &'a dyn horizon_client::menu::Maps,
+    &'a std::cell::Cell<u32>,
 );
 impl Rules for ItemRules<'_> {
+    fn map_handouts(&self) -> Option<(&dyn horizon_client::menu::Maps, &std::cell::Cell<u32>)> {
+        Some((self.3, self.4))
+    }
     fn items(&self) -> &horizon_client::items::Items {
         self.0
     }
@@ -565,6 +570,7 @@ mod tests {
     fn a_block_break_suppresses_its_positional_duplicate_but_not_an_entity_sound() {
         let mut sound = horizon_client::audio::CapturedSound {
             event: "minecraft:block.stone.break".into(),
+            fixed_range: None,
             position: [1.5, 64.5, -2.5],
             volume: 1.0,
             pitch: 1.0,

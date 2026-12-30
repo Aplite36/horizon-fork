@@ -373,9 +373,15 @@ A screen that puts the pointer on what it edits, as Create's value settings boar
 host.set_pointer([row_x + 8.0, row_y + 4.0]);
 ```
 
+- A move asked for before a frame is drawn, as from `screen_init_post`, shows in that frame: a
+  menu the server closes and opens again can be first drawn with the pointer where the player left
+  it. One asked for from `screen_render_pre` or later shows from the next frame.
+- Keep the place from `screen_render_post`'s `screen.mouse`. `screen_init_post` is raised for a
+  menu the server opens, also one of the type already open; menus opened in turn before a frame
+  are told once, and one a `screen_opening` listener refuses or replaces is not told.
 - `cursor()` reads the new position at once. The move itself follows the hook, before the next
-  input event or frame, as GLFW's cursor callback follows the call: until then `screen.mouse` is
-  where the pointer was, then the next screen mouse events, a drag if a button is held, and
+  input event or the frame after, as GLFW's cursor callback follows the call: until then `screen.mouse` is
+  where the pointer was, except in the frame that shows the move; then the next screen mouse events, a drag if a button is held, and
   `screen_render_post`'s `screen.mouse` are at `at`. A controller driving the menu keeps it: the
   move is not the mouse taking over.
 - The window's pointer goes to `at` times the GUI scale (`Window.getGuiScale`), in window pixels,
@@ -467,6 +473,24 @@ key does not cancel the separate typed-character event. In `screen_char_typed_pr
 `field` is `None`; use the snapshot to read it instead. Render cancellation alone does not change
 input. Unconsumed input takes the stock editing, page navigation, close or save path and retains all
 existing text checks and server validation.
+
+### The text the editor submits
+
+`client_sign_submit` runs as the sign editor closes, on a remote server and in the window's own world, with
+the sign's `pos`, the `front` side flag and the four `lines` as typed. Change `event.lines` to submit other
+text, or return `Flow::Cancel` to submit nothing:
+
+```rust,ignore
+fn client_sign_submit(&self, _: &dyn ClientHost, event: &mut ClientSignSubmitEvent<'_>) -> Flow {
+    if event.lines[0] == ":heart:" {
+        event.lines[0] = "\u{2764}".into();
+    }
+    Flow::Continue
+}
+```
+
+A cancelled sign shows the text it had when the editor opened. A remote server is sent nothing, so it counts
+this player as the sign's editor until they move out of reach.
 
 ## Reading and interacting with a container
 

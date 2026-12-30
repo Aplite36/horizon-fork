@@ -634,7 +634,9 @@ impl Game<'_> {
                 // below would otherwise discard a merge that sets them.
                 // Applied to the credit map after the slot borrow ends.
                 let mut merged_player_hurt: Option<(Option<[i32; 4]>, i32)> = None;
+                let mut was_baby = false;
                 if let Some(slot) = self.mobs.iter_mut().find(|m| m.id == id) {
+                    was_baby = slot.is_baby();
                     // LivingEntity.readAdditionalSaveData only replaces a decoded
                     // Brain. Keep the Allay's modeled LIKED_PLAYER when the
                     // required root memory map cannot load; valid empty maps clear it.
@@ -729,6 +731,7 @@ impl Game<'_> {
                     // Mob.readAdditionalSaveData updates persistent home fields,
                     // while retaining the rest of the live AI/runtime state.
                     entity_nbt::read_mob_home(slot, &tag);
+                    slot.extra.leash_distances = old.extra.leash_distances;
                     slot.extra.armor_attributes = old.extra.armor_attributes;
                     horizon_client::mobs::armor::load_live(slot, &self.motion.attributes, &mut tag);
                     // LivingEntity.lastEquipmentItems is runtime state Entity.load
@@ -768,6 +771,10 @@ impl Game<'_> {
                     );
                 } else if merged_player_hurt.is_some() {
                     self.last_hurt_by_player.remove(&id);
+                }
+                // `AgeableMob.readAdditionalSaveData` ends in `setAge`.
+                if was_baby {
+                    self.leave_outgrown_boat(id);
                 }
                 if replaces_mount_inventory {
                     self.invalidate_mount_windows(id);
@@ -1039,13 +1046,20 @@ impl Game<'_> {
                 self.clean_saved_stack(&mut tag, "item");
                 let loaded = entity_nbt::trident_from_nbt(&tag).ok_or_else(stale)?;
                 let uuid = self.uuid_for(id);
+                let p = loaded.position;
+                let place = self.hit_place(Some([p.x, p.y, p.z]));
                 let trident = self
                     .tridents
                     .iter_mut()
                     .find(|trident| trident.id == id)
                     .ok_or_else(stale)?;
                 trident.load_nbt(loaded, &tag, &self.pack.assets.registry);
-                trident.read_loyalty(&world_stations!(self).enchantments, &mut self.world.random);
+                trident.loyalty = horizon_gameplay::trident::loyalty_from_item_at(
+                    &world_stations!(self).enchantments,
+                    &trident.stack,
+                    &place,
+                    &mut self.world.random,
+                );
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
             Target::Rocket(id) => {

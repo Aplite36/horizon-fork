@@ -95,6 +95,7 @@ impl Game<'_> {
         self.dialog_open()
             || self.code_of_conduct.is_some()
             || self.link_prompt.is_some()
+            || self.session_joins.asking()
             || self.command_prompt.is_some()
             || self.server_packs.prompt.is_some()
     }
@@ -126,6 +127,7 @@ impl Game<'_> {
             && self.book.is_none()
             && self.sign_edit.is_none()
             && self.server_packs.prompt.is_none()
+            && !self.session_joins.asking()
             && !self.dialog_open()
         {
             self.pause_focus = None;
@@ -397,6 +399,45 @@ impl Game<'_> {
         self.keyboard_mouse && !self.captured && self.screen_view_now().is_some()
     }
 
+    /// A move `set_pointer` queued while this frame was being made (from `screen_init_post`,
+    /// say) is drawn by it: the pointer is put there for the drawing, and answered where it
+    /// was, so `apply_pointer_request` still makes the move, with its events, afterwards.
+    /// Returns what to hand `end_pointer_for_frame`.
+    pub(in crate::game) fn pointer_for_frame(&mut self) -> Option<[super::GuiPointer; 2]> {
+        let (x, y) = self.pointer_request.get()?;
+        if !self.pointer_free_over_screen() {
+            return None;
+        }
+        let metrics = self.pointer_metrics()?;
+        let scale = metrics.scale;
+        let position =
+            winit::dpi::PhysicalPosition::new(f64::from(x * scale), f64::from(y * scale));
+        let was = self.cursor;
+        self.cursor = metrics.project(position);
+        self.warp_window_pointer(position);
+        Some([was, self.cursor])
+    }
+    /// The frame is made: the pointer is back where the events had it, unless it moved since.
+    pub(in crate::game) fn end_pointer_for_frame(&mut self, moved: Option<[super::GuiPointer; 2]>) {
+        if let Some([was, shown]) = moved
+            && self.cursor.position == shown.position
+            && self.pointer_request.get().is_some()
+        {
+            self.cursor = was;
+        }
+    }
+    /// The window's own pointer to `position` in it, as `glfwSetCursorPos`: only while the
+    /// window has the focus, and never in an agent's run.
+    fn warp_window_pointer(&self, position: winit::dpi::PhysicalPosition<f64>) {
+        if let Some(window) = &self.window
+            && self.focused
+            && !self.internal_grab()
+        {
+            let [vx, vy] = self.view_at.map(f64::from);
+            let at = winit::dpi::PhysicalPosition::new(vx + position.x, vy + position.y);
+            let _ = window.set_cursor_position(at);
+        }
+    }
     /// The move `set_pointer` queued, as GLFW makes it: the window's pointer goes to the GUI
     /// position times the GUI scale (while the window has the focus, and never in an agent's
     /// run, `internal_grab`), and `MouseHandler.onMove` hears of it, here a `CursorMoved` of the
@@ -415,14 +456,7 @@ impl Game<'_> {
         };
         let position =
             winit::dpi::PhysicalPosition::new(f64::from(x * scale), f64::from(y * scale));
-        if let Some(window) = &self.window
-            && self.focused
-            && !self.internal_grab()
-        {
-            let [vx, vy] = self.view_at.map(f64::from);
-            let at = winit::dpi::PhysicalPosition::new(vx + position.x, vy + position.y);
-            let _ = window.set_cursor_position(at);
-        }
+        self.warp_window_pointer(position);
         let id = self
             .window
             .as_ref()
@@ -510,6 +544,7 @@ impl Game<'_> {
             keeps_pointer: self.server_packs.prompt.is_some()
                 || self.dialog_open()
                 || self.command_prompt.is_some()
+                || self.session_joins.asking()
                 || screen_keeps_pointer(self.screen, self.native_screen_pointer.grab),
         }
     }

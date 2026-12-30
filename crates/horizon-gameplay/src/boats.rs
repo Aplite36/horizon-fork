@@ -4,7 +4,7 @@ use horizon_client::{
     entity_rules::EntityRules,
     items::ItemStack,
     mobs::{
-        leash::{Holder, Pending},
+        leash::{Distances, Holder, Pending},
         riders,
     },
 };
@@ -124,6 +124,8 @@ pub struct Boat {
     pub leash_pending: Option<Pending>,
     /// `LeashData.angularMomentum`.
     pub leash_spin: f64,
+    /// Elastic and snap distances on this boat. A server mod can change them until unload.
+    pub leash_distances: Distances,
     /// `Entity.tickCount`, for the 100 ticks a saved holder is waited for.
     pub age: i32,
     pub random: EntityRandom,
@@ -229,6 +231,7 @@ impl Boat {
             leash_player: None,
             leash_pending: None,
             leash_spin: 0.0,
+            leash_distances: Distances::DEFAULT,
             age: 0,
             random: EntityRandom::own(horizon_client::random_source::entity()),
             size_answer: None,
@@ -471,7 +474,18 @@ impl EntityRules for Boat {
         0.04
     }
 }
-horizon_client::impl_joined!(Boat);
+impl horizon_client::join_seq::Joined for Boat {
+    fn join_seq(&self) -> horizon_client::join_seq::JoinSeq {
+        self.join
+    }
+    fn set_join_seq(&mut self, seq: horizon_client::join_seq::JoinSeq) {
+        self.join = seq;
+    }
+    /// Boats are found by box through their list's cell grid (`join_seq/grid.rs`).
+    fn grid_point(&self) -> Option<[f64; 3]> {
+        Some([self.position.x, self.position.y, self.position.z])
+    }
+}
 horizon_mod_runtime::impl_attachment_lifetime!(Boat);
 
 /// `AbstractBoat.clampRotation` for a non-mob passenger (the player): wraps

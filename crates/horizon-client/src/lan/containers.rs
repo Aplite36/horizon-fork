@@ -32,9 +32,11 @@ pub fn captured_sound_packet(
     sound_id: Option<i32>,
     seed: i64,
 ) -> (C, f64) {
+    // A pack can define a fixed range even for a registered location.
+    // Sending the registry id would discard that override.
     let holder = match sound_id {
-        Some(id) => (id, None),
-        None => (-1, Some((sound.event.clone(), None))),
+        Some(id) if sound.fixed_range.is_none() => (id, None),
+        _ => (-1, Some((sound.event.clone(), sound.fixed_range))),
     };
     let packet = match sound.entity {
         Some(id) => C::SoundEntity(play::SoundEntity {
@@ -61,11 +63,12 @@ pub fn captured_sound_packet(
 
 pub(super) fn captured_sound_range(sound: &crate::audio::CapturedSound) -> f64 {
     // SoundEvent.getRange multiplies as floats before the broadcast widens it.
-    f64::from(if sound.volume > 1.0 {
+    let variable = if sound.volume > 1.0 {
         16.0 * sound.volume
     } else {
         16.0
-    })
+    };
+    f64::from(sound.fixed_range.unwrap_or(variable))
 }
 
 /// A container click read from the world and not yet run (`Hub::prepare_click`).
@@ -986,22 +989,25 @@ impl Hub {
         }
     }
 
-    fn hashed_matches(&mut self, claimed: &Option<Hashed>, mine: &Option<ItemStack>) -> bool {
-        match (claimed, mine) {
-            (None, None) => true,
-            (Some(h), Some(s)) => h.item == self.item_id(&s.item) && h.count == s.count as i32,
-            _ => false,
-        }
-    }
-
-    /// `RemoteSlot.matches`: the client's hash of a stack, components included, is the hash of
+    /// `RemoteSlot.Synchronized.matches`: the client's hash of a stack, components included, is the hash of
     /// the server's. A component that has no hash here can't be compared, so a stack holding one
     /// never matches.
     pub fn claim_matches(&mut self, claimed: &Option<Hashed>, mine: &Option<ItemStack>) -> bool {
-        let (claimed, mine) = match (claimed, self.stack(mine)) {
+        let (claimed, stack) = match (claimed, mine) {
             (None, None) => return true,
-            (Some(claimed), Some(mine)) => (claimed, mine),
+            (Some(claimed), Some(stack)) => (claimed, stack),
             _ => return false,
+        };
+        if claimed.count != stack.count as i32 || claimed.item != self.item_id(&stack.item) {
+            return false;
+        }
+        // No component patch to encode for an ordinary, undamaged stack. A
+        // prediction with a patch still needs correcting, even at the same count.
+        if stack.damage == 0 && stack.data().is_none() {
+            return claimed.added.is_empty() && claimed.removed.is_empty();
+        }
+        let Some(mine) = self.stack(mine) else {
+            return false;
         };
         let names = SyncedNames {
             builtin: &self.sync.builtin,
@@ -1014,10 +1020,19 @@ impl Hub {
             .as_deref()
             .and_then(|patch| WirePatch::decode(patch).ok())
             .map_or(mine.added.len(), |(added, _)| added.len());
-        if hashed.added.len() != components {
+        if hashed.added.len() != components
+            || claimed.added.len() != components
+            || claimed.removed.len() != hashed.removed.len()
+        {
             return false;
         }
+        if *claimed == hashed {
+            return true;
+        }
         // HashedPatchMap holds a map and a set: their order says nothing.
+        if components <= 1 && hashed.removed.len() <= 1 {
+            return false;
+        }
         let mut claimed = claimed.clone();
         for stack in [&mut claimed, &mut hashed] {
             stack.added.sort_unstable();
@@ -1441,13 +1456,13 @@ impl Hub {
         changed: &[usize],
     ) -> bool {
         let carried = self.guests[i].carried.clone();
-        if !self.hashed_matches(&p.carried, &carried) {
+        if !self.claim_matches(&p.carried, &carried) {
             return false;
         }
         let claimed: HashMap<usize, &Option<Hashed>> =
             p.changed.iter().map(|(s, h)| (*s as usize, h)).collect();
         (0..total).all(|slot| match claimed.get(&slot) {
-            Some(c) => self.hashed_matches(c, &view(slot)),
+            Some(c) => self.claim_matches(c, &view(slot)),
             None => !changed.contains(&slot),
         })
     }
@@ -1496,7 +1511,7 @@ impl Hub {
         for slot in 0..total {
             let mine = self.view_slot(i, world, slot);
             let agreed = match claimed.get(&slot) {
-                Some(c) => self.hashed_matches(c, &mine),
+                Some(c) => self.claim_matches(c, &mine),
                 None => !changed.contains(&slot),
             };
             if !agreed {
@@ -1525,7 +1540,7 @@ impl Hub {
             });
         }
         let carried = self.guests[i].carried.clone();
-        if !self.hashed_matches(&p.carried, &carried) {
+        if !self.claim_matches(&p.carried, &carried) {
             let net = self.stack(&carried);
             self.guests[i].send(&C::SetCursorItem(play::SetCursorItem { item: net }));
         }

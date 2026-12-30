@@ -5990,6 +5990,20 @@ impl Game<'_> {
         }
         Some(index)
     }
+    /// PlayerInteractTrigger for a click that mob `id` took, whatever it did: with the hand's
+    /// stack as it was, empty or not, and the mob as the click left it.
+    pub(super) fn mob_took_click(&mut self, id: u32, used: Option<&ItemStack>) {
+        let Some(mob) = self.mobs.iter().find(|m| m.id == id) else {
+            return;
+        };
+        let target = self.mob_entity(mob);
+        let empty = ItemStack::new("minecraft:air", 0);
+        self.trigger_item_entity(
+            "minecraft:player_interacted_with_entity",
+            used.unwrap_or(&empty),
+            &target,
+        );
+    }
     /// Right click on a mob (Mob.interact / mobInteract), on the mob under the
     /// crosshair or on the one a guest's interact packet named: returns true
     /// when consumed.
@@ -6322,8 +6336,8 @@ impl Game<'_> {
                 horizon_client::mobs::fox::add_trusted_entity(child, spawner);
             }
         }
-        self.trigger_item_entity("minecraft:player_interacted_with_entity", &stack, &target);
         self.consume_held();
+        self.trigger_item_entity("minecraft:player_interacted_with_entity", &stack, &target);
         // `Mob.interact`: the egg's `SUCCESS_SERVER` consumes the click, so the
         // interaction posts `ENTITY_INTERACT` with the player, at the mob.
         let ctx = self.who_context(Some(Who::Player), None);
@@ -7028,6 +7042,7 @@ impl Game<'_> {
                                 &lookup,
                                 packed,
                                 self.res.mob_data(),
+                                &worn,
                                 hidden,
                                 &mut silhouette,
                             );
@@ -7494,12 +7509,39 @@ impl Game<'_> {
             // server sent (`ThrowableItemProjectile.getItem`: a blue egg,
             // another `item_model`) is drawn as that stack's model the same
             // way; without one, as its kind's sprite below.
-            if let Some(stack) = a.item.as_ref().filter(|_| {
+            // With no stack sent, a mod's look still applies to the kind's own item. The
+            // answer is kept, so that a listener is asked once a draw.
+            let looked = a
+                .item
+                .is_none()
+                .then(|| a.kind_item())
+                .flatten()
+                .and_then(|item| {
+                    let stack = horizon_client::items::ItemStack::new(item, 1);
+                    match self.drawn_stack(&stack) {
+                        std::borrow::Cow::Owned(look) => Some(look),
+                        std::borrow::Cow::Borrowed(_) => None,
+                    }
+                });
+            let carried = a.item.as_ref().filter(|_| {
                 a.kind.is_item_fireball()
-                    || matches!(a.kind, ProjectileKind::Snowball | ProjectileKind::Egg)
-            }) {
+                    || matches!(
+                        a.kind,
+                        ProjectileKind::Snowball | ProjectileKind::IceBall | ProjectileKind::Egg
+                    )
+            });
+            let drawn = carried
+                .map(|stack| self.drawn_stack(stack))
+                .or(looked.map(std::borrow::Cow::Owned));
+            if let Some(stack) = drawn {
                 let owner = super::item_draw::owner_at(at, 0.0, a.kind.id());
-                let state = self.resolve_item(stack, DisplayContext::Ground, Some(&owner), 0);
+                let state = self.resolve_drawn_item(
+                    &stack,
+                    DisplayContext::Ground,
+                    Some(&owner),
+                    0,
+                    horizon_client::cit::Hand::Main,
+                );
                 let pose = glam::Mat4::from_translation(c)
                     * glam::Mat4::from_quat(self.camera_orientation())
                     * glam::Mat4::from_scale(glam::Vec3::splat(a.sprite_scale()));
