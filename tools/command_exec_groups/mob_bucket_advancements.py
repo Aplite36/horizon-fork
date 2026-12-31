@@ -1,0 +1,70 @@
+"""`mob bucket advancements`: when and how often a mob scooped into a bucket fires its triggers."""
+
+GROUP = 'mob bucket advancements'
+
+# (mob, summon NBT, the bucket it takes, the bucket it becomes)
+MOBS = [
+    ('cod', '', 'water_bucket', 'cod_bucket'),
+    ('axolotl', '', 'water_bucket', 'axolotl_bucket'),
+    ('tadpole', '', 'water_bucket', 'tadpole_bucket'),
+    ('sulfur_cube', 'Size:2', 'bucket', 'sulfur_cube_bucket'),
+]
+# (name, game mode, how many buckets are in the hand, whether the inventory is full)
+HANDS = [('one', 'survival', 1, False), ('two', 'survival', 2, False), ('full', 'survival', 2, True),
+         ('creative', 'creative', 1, False)]
+TRIGGERS = {'click': 'player_interacted_with_entity', 'filled': 'filled_bucket'}
+SPACE = 'mob_buckets'
+
+
+def advancements():
+    """`TRIGGER/any` with each of the conditions, and `TRIGGER/count`, which its reward function takes back."""
+    found = {}
+    for name, trigger in TRIGGERS.items():
+        def on(**conditions):
+            return {'criteria': {'on': {'trigger': f'minecraft:{trigger}', 'conditions': conditions}}}
+        found[f'{SPACE}:{name}/count'] = {**on(), 'rewards': {'function': f'{SPACE}:{name}'}}
+        for bucket in sorted({b for _, _, *buckets in MOBS for b in buckets}):
+            held = {'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': {
+                'minecraft:equipment': {'mainhand': {'items': f'minecraft:{bucket}'}}}}
+            found[f'{SPACE}:{name}/holding_{bucket}'] = on(player=held)
+            found[f'{SPACE}:{name}/item_{bucket}'] = on(item={'items': f'minecraft:{bucket}'})
+    return found
+
+
+def functions():
+    return {f'{SPACE}:{name}': f'scoreboard players add @s {SPACE}_{name} 1\n'
+                               f'advancement revoke @s only {SPACE}:{name}/count\n' for name in TRIGGERS}
+
+
+def cases(cmd, setup):
+    """`Bucketable.bucketMobPickup` puts the filled bucket in the hand, then fires `filled_bucket`, and
+    `handleInteract` fires `player_interacted_with_entity` once, after the whole click."""
+    x0, y0, z0 = 8544, 250, 8224
+    chunk = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-2, 3) for dz in range(-2, 3)]
+    ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
+           cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
+    ops += setup(*(f'/scoreboard objectives add {SPACE}_{name} dummy' for name in TRIGGERS))
+    n = 0
+    for mob, nbt, bucket, filled in MOBS:
+        for _, mode, count, full in HANDS:
+            n += 1
+            uuid = f'{0x0c11e:08x}-0000-0000-0000-{n:012x}'
+            stack = f'{bucket}[minecraft:max_stack_size=16] {count}'
+            ops += setup(f'/gamemode {mode} @s', f'/tp @s {x0 + 8}.5 {y0} {z0 + 11}.0', '/clear @s')
+            if full:
+                ops += setup(*(f'/item replace entity @s container.{slot} with stone 64' for slot in range(36)))
+            ops.append(cmd(f'/summon {mob} {x0 + 8}.5 {y0} {z0 + 8}.5 {{UUID:[I;{0x0c11e},0,0,{n}],NoAI:1b,Silent:1b,'
+                           f'PersistenceRequired:1b{"," + nbt if nbt else ""}}}', expect_result=1))
+            ops += setup(f'/item replace entity @s weapon.mainhand with {stack}')
+            ops += [{'op': 'tick', 'n': 2}, *setup('/advancement revoke @s everything'),
+                    *setup(*(f'/scoreboard players set @s {SPACE}_{name} 0' for name in TRIGGERS)),
+                    {'op': 'mob_interact', 'uuid': uuid}]
+            ops += [cmd(f'/scoreboard players get @s {SPACE}_{name}', expect_result=1) for name in TRIGGERS]
+            for name in sorted(advancements()):
+                if name.endswith((bucket, filled)) and not name.endswith('/count'):
+                    ops.append(cmd(f'/execute if entity @s[advancements={{{name}=true}}]'))
+            ops += setup('/kill @e[type=!player]')
+            ops.append({'op': 'tick', 'n': 2})
+    ops += setup(*(f'/scoreboard objectives remove {SPACE}_{name}' for name in TRIGGERS))
+    return ops + setup('/clear @s', '/gamemode creative @s', '/advancement revoke @s everything',
+                       f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} air', f'/forceload remove {x0} {z0}')

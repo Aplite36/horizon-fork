@@ -389,20 +389,29 @@ impl Game<'_> {
         if occupied {
             return false;
         }
-        // `Entity.startRiding`: a passenger first gets off what it rides
-        // (`stopRiding`), so a seated player moves to this cushion.
+        self.sit_on_cushion(id);
+        // `SUCCESS_SERVER`, or `CONSUME` when the player did not sit down.
+        let used = self.held().cloned();
+        self.entity_took_click(super::commands::Target::Cushion(id), used.as_ref());
+        true
+    }
+
+    /// `Entity.startRiding` on a free cushion, with its sound.
+    fn sit_on_cushion(&mut self, id: u32) {
+        // A passenger first gets off what it rides (`stopRiding`), so a seated player moves to
+        // this cushion.
         if !self.native_may_board(id) {
-            return true;
+            return;
         }
         self.stop_riding();
         // startRiding stops when stopRiding left the passenger seated (a mod
         // canceled the dismount).
         if self.riding.is_some() {
-            return true;
+            return;
         }
         // The hooks above had `&mut self`: find the cushion again by id.
         let Some(i) = self.cushions.iter().position(|c| c.id == id) else {
-            return true;
+            return;
         };
         self.start_riding(id);
         let p = self.cushions[i].position;
@@ -413,7 +422,6 @@ impl Game<'_> {
             1.0,
         );
         self.swing_arm();
-        true
     }
 
     /// `BlockAttachedEntity.skipAttackInteraction`, then `Cushion.hurtServer`
