@@ -147,7 +147,7 @@ fn a_click_that_the_sheep_takes_gives_the_off_hand_no_turn() {
 
 /// `AbstractNautilus.mobInteract` on a client: food ends the click, and the hand
 /// swings only when it ages a baby up, heals, or opens a tame adult's screen for a
-/// player who sneaked at the last tick.
+/// player who sneaked at the last tick. The lead's holder unties it first, which swings.
 #[test]
 #[ignore = "daily"]
 fn a_nautilus_that_only_consumes_its_food_does_not_swing_the_hand() {
@@ -155,23 +155,35 @@ fn a_nautilus_that_only_consumes_its_food_does_not_swing_the_hand() {
         let (mut reader, _server) = scene(game);
         let kind = game.res.mob_types().get("minecraft:nautilus").unwrap();
         let kind = kind.clone();
-        // (item, baby, locked, tame, health, sneaking, the hand swings)
-        for (item, baby, locked, tame, health, sneaking, swings) in [
-            ("cod", true, false, false, 15.0, false, true),
-            ("cod", true, true, false, 15.0, false, false),
-            ("cod", true, true, false, 5.0, false, false),
-            ("golden_dandelion", true, true, false, 15.0, false, true),
-            ("pufferfish", false, false, false, 15.0, false, false),
-            ("cod", false, false, true, 15.0, false, false),
-            ("cod", false, false, true, 15.0, true, true),
-            ("cod", false, false, true, 5.0, false, true),
-            ("stick", false, false, true, 15.0, false, true),
+        // (item, baby, locked, tame, health, sneaking, leashed, the hand swings)
+        for (item, baby, locked, tame, health, sneaking, leashed, swings) in [
+            ("cod", true, false, false, 15.0, false, false, true),
+            ("cod", true, true, false, 15.0, false, false, false),
+            ("cod", true, true, false, 5.0, false, false, false),
+            (
+                "golden_dandelion",
+                true,
+                true,
+                false,
+                15.0,
+                false,
+                false,
+                true,
+            ),
+            ("pufferfish", false, false, false, 15.0, false, false, false),
+            ("cod", false, false, true, 15.0, false, false, false),
+            ("cod", false, false, true, 15.0, true, false, true),
+            ("cod", false, false, true, 5.0, false, false, true),
+            ("cod", false, false, true, 15.0, false, true, true),
+            ("cod", true, true, false, 15.0, false, true, true),
+            ("stick", false, false, true, 15.0, false, false, true),
         ] {
             let mut nautilus = Mob::new(42, kind.clone(), Vec3::new(0.5, 65.45, 2.5), 0.0);
             nautilus.extra.age = if baby { -24_000 } else { 0 };
             nautilus.extra.age_locked = locked;
             nautilus.extra.tame = tame;
             nautilus.health = health;
+            nautilus.extra.leash = leashed.then_some(horizon_client::mobs::leash::Holder::Player);
             game.mobs.clear();
             game.mobs.push(nautilus);
             game.crosshair.mob = crate::game::client_targeting::Pick::Live;
@@ -183,7 +195,7 @@ fn a_nautilus_that_only_consumes_its_food_does_not_swing_the_hand() {
             let asked = game.swings_asked;
             game.remote_use(mod_api::InteractionAttempt::Press);
             let case = format!(
-                "{item} baby={baby} locked={locked} tame={tame} health={health} sneaking={sneaking}"
+                "{item} baby={baby} locked={locked} tame={tame} health={health} sneaking={sneaking} leashed={leashed}"
             );
             let packets = sent(&mut reader);
             assert_eq!(clicks(&packets), [("Interact", 0, Some(42))], "{case}");
