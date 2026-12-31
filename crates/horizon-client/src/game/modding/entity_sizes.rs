@@ -16,7 +16,6 @@
 use super::Game;
 use super::commands::Target;
 use horizon_client::entities::ArmorStand;
-use horizon_client::mobs::{Mob, MobWorld};
 use horizon_client::motion::PlayerMotion;
 use horizon_client::pose::{Dimensions, SizeAnswer};
 use horizon_client::projectiles::{Projectile, ProjectileKind};
@@ -116,7 +115,7 @@ impl Game<'_> {
 
     /// [`Self::entity_size_answer`] with the listeners told by `tell`, which is given the entity,
     /// its old size and the size to change.
-    fn entity_size_answer_from(
+    pub(super) fn entity_size_answer_from(
         &self,
         id: u32,
         pose: Pose,
@@ -176,26 +175,6 @@ impl Game<'_> {
             && m.id == id
         {
             m.size_answer = Some(answer);
-        }
-    }
-
-    /// Ask `entity_size` for `mob`, whose size changed in its own tick. The game has lent its mob
-    /// list to the tick, so the hook reads the tick's view, which has `mob` in hand.
-    pub(in crate::game) fn native_mob_size_in_tick(&self, mob: &mut Mob, world: &MobWorld<'_>) {
-        let (id, pose, vanilla, previous) =
-            (mob.id, mob.pose(), mob.vanilla_dims(), mob.size_answer);
-        if !mod_api::__private::listened(mod_api::HookId::EntitySize)
-            || previous.is_some_and(|answer| answer.asked(pose, vanilla))
-        {
-            return;
-        }
-        let answer = self.with_tick_view(mob, world, |host| {
-            self.entity_size_answer_from(id, pose, vanilla, previous, |entity, old, size| {
-                mod_api::dispatch_entity_size(host, entity, pose, old, size);
-            })
-        });
-        if answer.is_some() {
-            mob.size_answer = answer;
         }
     }
 

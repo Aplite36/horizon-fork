@@ -68,6 +68,9 @@ pub trait GoalHost {
         actor: &Mob,
         world: &MobWorld<'_>,
     ) -> Option<mod_api::LivingRef>;
+    /// `EntityEvent.Size` for a mob whose size its own tick just recalculated
+    /// (`Entity.refreshDimensions`): the listeners' answer is kept on it.
+    fn mob_resized_in_tick(&self, mob: &mut Mob, world: &MobWorld<'_>);
     /// `Entity.pick` with the live mob, while the game list is lent to this tick.
     fn mob_pick(
         &self,

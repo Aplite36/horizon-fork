@@ -55,9 +55,6 @@ pub trait MobHooks {
     ) -> TargetChange {
         TargetChange::Set(target)
     }
-    /// `EntityEvent.Size` for `mob`, whose size its own tick just recalculated
-    /// (`Entity.refreshDimensions`): the listeners' answer is kept on it.
-    fn entity_size(&self, _mob: &mut Mob, _world: &MobWorld<'_>) {}
     /// `IBlockExtension.canEntityDestroy`: whether mob `mob` may destroy the
     /// block at `pos`, `vanilla` (the mob's own rule) unless the block's parts
     /// answer otherwise. Asked after the griefing gate and before

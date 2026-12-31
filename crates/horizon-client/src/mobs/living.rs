@@ -443,8 +443,8 @@ impl Mob {
     /// a small mob whose box grew is moved to a free spot
     /// ([`fudge_position_after_size_change`](Self::fudge_position_after_size_change)).
     pub fn refresh_dimensions_after(&mut self, w: &MobWorld, old_w: f64, old_h: f64) {
-        if let Some(hooks) = w.mob_hooks {
-            hooks.entity_size(self, w);
+        if let Some(host) = w.goal_host {
+            host.mob_resized_in_tick(self, w);
         }
         let (new_w, new_h, _) = self.dims();
         let small = new_w <= 4.0 && new_h <= 4.0;

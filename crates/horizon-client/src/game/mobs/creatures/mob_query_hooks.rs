@@ -68,9 +68,6 @@ impl horizon_client::mobs::MobHooks for Game<'_> {
     ) -> horizon_client::mobs::TargetChange {
         self.native_mob_change_target_in_tick(mob, world, is_brain, target)
     }
-    fn entity_size(&self, mob: &mut Mob, world: &MobWorld<'_>) {
-        self.native_mob_size_in_tick(mob, world);
-    }
 
     fn enderman_anger_suppressed(&self, enderman: u32, player: &PlayerView) -> bool {
         if !mod_api::__private::listened(mod_api::HookId::EndermanAnger) {

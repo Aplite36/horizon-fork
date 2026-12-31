@@ -788,6 +788,29 @@ impl mobs::part_goals::GoalHost for Game<'_> {
         ) && self.native_player_controls(mob, target)
     }
 
+    fn mob_resized_in_tick(&self, mob: &mut Mob, world: &MobWorld<'_>) {
+        let (id, pose, vanilla, previous) =
+            (mob.id, mob.pose(), mob.vanilla_dims(), mob.size_answer);
+        if !mod_api::__private::listened(mod_api::HookId::EntitySize)
+            || previous.is_some_and(|answer| answer.asked(pose, vanilla))
+        {
+            return;
+        }
+        let context = GoalCx {
+            m: mob,
+            w: world,
+            host: self,
+            blows: None,
+        };
+        let answer =
+            self.entity_size_answer_from(id, pose, vanilla, previous, |entity, old, size| {
+                mod_api::dispatch_entity_size(&context, entity, pose, old, size);
+            });
+        if answer.is_some() {
+            mob.size_answer = answer;
+        }
+    }
+
     fn mob_pick(
         &self,
         mob: &Mob,
@@ -1082,29 +1105,19 @@ impl Game<'_> {
         pos: [f64; 3],
         result: &mut mod_api::Despawn,
     ) {
-        self.with_tick_view(mob, world, |host| {
-            super::native_hooks::NativeHookHost { host }
-                .native_mob_despawn(dimension, entity, kind, pos, result);
-        });
-    }
-    /// Run `ask` with the tick's own read view of `mob` as its host. A hook
-    /// that is asked in a tick needs no mod goal of its own, but the goal view
-    /// is what resolves a handle in a tick that has lent its list: stand the
-    /// game in as its goal host for this call only.
-    pub(in crate::game) fn with_tick_view<R>(
-        &self,
-        mob: &mut Mob,
-        world: &MobWorld<'_>,
-        ask: impl FnOnce(&dyn Host) -> R,
-    ) -> R {
+        // The despawn check needs no mod goal of its own, but the goal view is
+        // what resolves a handle in a tick that has lent its list: stand the
+        // game in as its goal host for this call only.
         let mut world = world.clone();
         world.goal_host = Some(self as &dyn mobs::part_goals::GoalHost);
-        ask(&GoalCx {
+        let context = GoalCx {
             m: mob,
             w: &world,
             host: self,
             blows: None,
-        })
+        };
+        super::native_hooks::NativeHookHost { host: &context }
+            .native_mob_despawn(dimension, entity, kind, pos, result);
     }
     /// Dispatch a target change against the mob tick's scoped read view. The
     /// game has lent its mob list to the tick, so using `Game` itself as the
