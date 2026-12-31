@@ -22,17 +22,20 @@ impl Game<'_> {
         }
         self.fill_held(ItemStack::new("minecraft:water_bucket", 1));
     }
-    /// `Nautilus.playEatingSound` and `ZombieNautilus.playEatingSound`:
     /// `LivingEntity.makeSound`, which draws the pitch from the nautilus's own
     /// random before `Entity.playSound` finds it silent.
-    fn nautilus_eats(&mut self, index: usize) {
+    fn nautilus_sound(&mut self, index: usize, sound: &str) {
         let m = &mut self.mobs[index];
         let pitch = m.voice_pitch();
         if !m.silent {
-            let sound = format!("minecraft:{}", nautilus::eat_sound(m));
             let feet = [m.position.x, m.position.y, m.position.z];
-            self.audio
-                .play_on(m.sound_source().index(), &sound, Some(feet), 1.0, pitch);
+            self.audio.play_on(
+                m.sound_source().index(),
+                &format!("minecraft:{sound}"),
+                Some(feet),
+                1.0,
+                pitch,
+            );
         }
     }
     /// `AbstractNautilus.interact` (`super.interact` is `Mob.interact`): any
@@ -71,8 +74,9 @@ impl Game<'_> {
             let m = &mut self.mobs[index];
             let secs = ((-m.extra.age / 20) as f32 * 0.1) as i32;
             horizon_client::mobs::ai::age_up(m, secs, true);
+            let sound = nautilus::eat_sound(m);
             self.use_nautilus_food(item);
-            self.nautilus_eats(index);
+            self.nautilus_sound(index, sound);
             return true;
         }
         // AbstractNautilus.mobInteract: shift + use on a tame adult opens its
@@ -99,9 +103,10 @@ impl Game<'_> {
                 if tamed {
                     self.set_event_ai_target(self.mobs[index].id, None, self.lan_acting);
                 }
+                let sound = nautilus::eat_sound(&self.mobs[index]);
                 // TamableAnimal.spawnTamingParticles (entity event 7 or 6).
                 self.mob_event_particles(self.mobs[index].id, if tamed { 7 } else { 6 });
-                self.nautilus_eats(index);
+                self.nautilus_sound(index, sound);
                 if tamed {
                     let view = self.mob_entity(&self.mobs[index]);
                     self.trigger_entity("minecraft:tame_animal", "entity", &view);
@@ -112,6 +117,7 @@ impl Game<'_> {
             let m = &self.mobs[index];
             if food && m.health < m.attrs.max_health {
                 // feed(player, hand, stack, 2, 1).
+                let sound = nautilus::eat_sound(m);
                 // TamableAnimal.feed: heals 2 x the food's nutrition, 1 for an
                 // item with no food component.
                 let nutrition = self
@@ -123,7 +129,7 @@ impl Game<'_> {
                 let m = &mut self.mobs[index];
                 m.heal(&self.loop_context, nautilus::feed_heal(nutrition));
                 self.use_nautilus_food(item);
-                self.nautilus_eats(index);
+                self.nautilus_sound(index, sound);
                 return true;
             }
             // Equippable.equipOnInteract: a saddle or nautilus armour on a
@@ -188,6 +194,7 @@ impl Game<'_> {
             let cause = self.acting_player_uuid();
             let m = &mut self.mobs[index];
             let loved = loved && m.extra.tame;
+            let sound = nautilus::eat_sound(m);
             let id = m.id;
             if loved {
                 m.extra.in_love = 600;
@@ -200,7 +207,7 @@ impl Game<'_> {
             }
             self.use_nautilus_food(item);
             if let Some(index) = self.feeding_animal_index(index, id) {
-                self.nautilus_eats(index);
+                self.nautilus_sound(index, sound);
                 // Animal.setInLove: entity event 18.
                 if loved {
                     self.mob_event_particles(id, 18);
