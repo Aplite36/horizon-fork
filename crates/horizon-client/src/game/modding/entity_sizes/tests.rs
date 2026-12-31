@@ -530,6 +530,40 @@ fn a_horse_that_a_mod_keeps_small_grows_up_and_stays_in_its_boat() {
     }
 }
 
+/// Keeps a horse small while it does not burn, which a mob's own tick cannot read.
+struct SizeUnburntHorses([f32; 3]);
+
+#[mod_api::__subscriptions]
+impl Hooks for SizeUnburntHorses {
+    fn entity_size(&self, host: &dyn Host, event: &mut EntitySizeEvent<'_>) {
+        if event.entity.is_on_fire(host) == Some(false) {
+            *event.size = self.0;
+        }
+    }
+}
+
+/// An answer given without a read that the tick's view refuses does not stick.
+#[test]
+#[ignore = "daily"]
+fn a_mod_that_reads_more_than_a_tick_can_answer_sizes_a_grown_horse_after_it() {
+    let small = [0.9, 1.0, 0.8];
+    let mods = vec![mod_api::ModEntry::new(
+        "size_unburnt_horses",
+        Box::new(SizeUnburntHorses(small)),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            let i = foal_beside_a_wall(game);
+            assert_eq!(game.mobs[i].dims(), wide(small));
+            game.tick_creature_entities().unwrap();
+            game.native_mob_sizes();
+            assert_eq!(game.mobs[i].extra.age, 0);
+            assert_eq!(game.mobs[i].dims(), wide(small));
+        })
+    });
+}
+
 struct DiscardOnCrossing;
 
 #[mod_api::__subscriptions]
