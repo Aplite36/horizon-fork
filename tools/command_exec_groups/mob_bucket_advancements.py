@@ -9,9 +9,9 @@ MOBS = [
     ('tadpole', '', 'water_bucket', 'tadpole_bucket'),
     ('sulfur_cube', 'Size:2', 'bucket', 'sulfur_cube_bucket'),
 ]
-# (name, game mode, how many buckets are in the hand, whether the inventory is full)
-HANDS = [('one', 'survival', 1, False), ('two', 'survival', 2, False), ('full', 'survival', 2, True),
-         ('creative', 'creative', 1, False)]
+# (the hand that clicks, game mode, how many buckets are in it, whether the inventory is full)
+HANDS = [('mainhand', 'survival', 1, False), ('mainhand', 'survival', 2, False), ('mainhand', 'survival', 2, True),
+         ('mainhand', 'creative', 1, False), ('offhand', 'survival', 1, False), ('offhand', 'survival', 2, False)]
 TRIGGERS = {'click': 'player_interacted_with_entity', 'filled': 'filled_bucket'}
 SPACE = 'mob_buckets'
 
@@ -24,9 +24,10 @@ def advancements():
             return {'criteria': {'on': {'trigger': f'minecraft:{trigger}', 'conditions': conditions}}}
         found[f'{SPACE}:{name}/count'] = {**on(), 'rewards': {'function': f'{SPACE}:{name}'}}
         for bucket in sorted({b for _, _, *buckets in MOBS for b in buckets}):
-            held = {'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': {
-                'minecraft:equipment': {'mainhand': {'items': f'minecraft:{bucket}'}}}}
-            found[f'{SPACE}:{name}/holding_{bucket}'] = on(player=held)
+            for hand in ('mainhand', 'offhand'):
+                held = {'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': {
+                    'minecraft:equipment': {hand: {'items': f'minecraft:{bucket}'}}}}
+                found[f'{SPACE}:{name}/{hand}_{bucket}'] = on(player=held)
             found[f'{SPACE}:{name}/item_{bucket}'] = on(item={'items': f'minecraft:{bucket}'})
     found[f'{SPACE}:whisk/count'] = {
         'criteria': {'on': {'trigger': 'minecraft:filled_bucket'}}, 'rewards': {'function': f'{SPACE}:whisk'}}
@@ -52,7 +53,7 @@ def cases(cmd, setup):
     whisked = [(mob, f'{nbt}{"," if nbt else ""}Tags:["{SPACE}_whisked"]', *buckets)
                for mob, nbt, *buckets in (MOBS[0], MOBS[3])]
     for mob, nbt, bucket, filled in MOBS + whisked:
-        for _, mode, count, full in HANDS:
+        for hand, mode, count, full in HANDS:
             n += 1
             uuid = f'{0x0c11e:08x}-0000-0000-0000-{n:012x}'
             stack = f'{bucket}[minecraft:max_stack_size=16] {count}'
@@ -61,10 +62,10 @@ def cases(cmd, setup):
                 ops += setup(*(f'/item replace entity @s container.{slot} with stone 64' for slot in range(36)))
             ops.append(cmd(f'/summon {mob} {x0 + 8}.5 {y0} {z0 + 8}.5 {{UUID:[I;{0x0c11e},0,0,{n}],NoAI:1b,Silent:1b,'
                            f'PersistenceRequired:1b{"," + nbt if nbt else ""}}}', expect_result=1))
-            ops += setup(f'/item replace entity @s weapon.mainhand with {stack}')
+            ops += setup(f'/item replace entity @s weapon.{hand} with {stack}')
             ops += [{'op': 'tick', 'n': 2}, *setup('/advancement revoke @s everything'),
                     *setup(*(f'/scoreboard players set @s {SPACE}_{name} 0' for name in TRIGGERS)),
-                    {'op': 'mob_interact', 'uuid': uuid}]
+                    {'op': 'mob_interact', 'uuid': uuid, 'hand': int(hand == 'offhand')}]
             checked = ['filled'] if '_whisked' in nbt else list(TRIGGERS)
             ops += [cmd(f'/scoreboard players get @s {SPACE}_{name}', expect_result=1) for name in checked]
             for name in sorted(advancements()):

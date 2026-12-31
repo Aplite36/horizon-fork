@@ -1048,12 +1048,13 @@ public final class VanillaCommandExecOracle {
                             net.minecraft.world.phys.Vec3.ZERO, false));
                     }
                     case "mob_interact" -> {
-                        // The player's real Interact packet on a live mob, by UUID.
+                        // The player's real Interact packet on a live mob, by UUID, with the off hand for `hand` 1.
                         var mob = level.getEntity(UUID.fromString(op.get("uuid").getAsString()));
                         if (!(mob instanceof net.minecraft.world.entity.Mob) || !mob.isAlive())
                             throw new IllegalStateException("mob click: missing live mob");
                         player.connection.handleInteract(new net.minecraft.network.protocol.game.ServerboundInteractPacket(
-                            mob.getId(), net.minecraft.world.InteractionHand.MAIN_HAND,
+                            mob.getId(), op.has("hand") && op.get("hand").getAsInt() == 1
+                                ? net.minecraft.world.InteractionHand.OFF_HAND : net.minecraft.world.InteractionHand.MAIN_HAND,
                             net.minecraft.world.phys.Vec3.ZERO, false));
                     }
                     case "entity_interact" -> {

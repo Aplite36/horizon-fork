@@ -50,6 +50,7 @@ CLICKS = [
     ('glow_item_frame', '', 'stick', LOW, True),
     ('cushion', '', None, LOW, True),
     ('cushion', '', 'stick', LOW, True),
+    ('cushion', 'Tags:["throws_off"]', None, LOW, True),
     ('cushion', f'Passengers:[{PIG}]', None, LOW, False),
     # The knot a pig's lead makes; the NBT is that of a second pig.
     ('leash_knot', '', None, LOW, True),  # the player takes the pig
@@ -88,7 +89,8 @@ def advancements():
 
 def functions():
     return {f'{SPACE}:count': f'scoreboard players add @s {SPACE} 1\nadvancement revoke @s only {SPACE}:count\n',
-            f'{SPACE}:rides': 'execute if entity @e[tag=throws_off] run ride @s dismount\n'}
+            f'{SPACE}:rides': f'scoreboard players add @s {SPACE}_rides 1\nadvancement revoke @s only {SPACE}:rides\n'
+                              'execute if entity @e[tag=throws_off] run ride @s dismount\n'}
 
 
 def cases(cmd, setup):
@@ -100,7 +102,7 @@ def cases(cmd, setup):
     chunk = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-2, 3) for dz in range(-2, 3)]
     ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
            cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
-    ops += setup(f'/scoreboard objectives add {SPACE} dummy')
+    ops += setup(f'/scoreboard objectives add {SPACE} dummy', f'/scoreboard objectives add {SPACE}_rides dummy')
     clicks = [('survival', *click) for click in CLICKS] + [('spectator', *click) for click in SPECTATED]
     for n, (mode, kind, nbt, item, height, taken) in enumerate(clicks, 1):
         uuid = f'{0x0c11d:08x}-0000-0000-0000-{n:012x}'
@@ -122,13 +124,14 @@ def cases(cmd, setup):
         if item:
             ops += setup(f'/item replace entity @s weapon.mainhand with {item}')
         ops += [{'op': 'tick', 'n': 2},
-                *setup('/advancement revoke @s everything', f'/scoreboard players set @s {SPACE} 0'),
+                *setup('/advancement revoke @s everything', f'/scoreboard players set @s {SPACE} 0',
+                       f'/scoreboard players set @s {SPACE}_rides 0'),
                 {'op': 'entity_interact', **click, 'at': [0.0, height, 0.0]}]
         ops.append(cmd(f'/scoreboard players get @s {SPACE}', expect_result=int(taken)))
         ops.append(cmd(f'/execute if entity @s[advancements={{{SPACE}:any={str(taken).lower()}}}]', expect_result=1))
         ops += [cmd(f'/execute if entity @s[advancements={{{name}=true}}]') for name in sorted(advancements())
                 if name not in (f'{SPACE}:count', f'{SPACE}:rides')]
         ops += setup('/ride @s dismount', '/kill @e[type=!player]', f'/fill {x} {y0} {z - 1} {x} {y0} {z} air')
-        ops += [{'op': 'tick', 'n': 22}, *setup('/kill @e[type=!player]')]
-    return ops + setup(f'/scoreboard objectives remove {SPACE}', '/clear @s', '/gamemode creative @s', '/advancement revoke @s everything',
+        ops += [{'op': 'tick', 'n': 22}, cmd(f'/scoreboard players get @s {SPACE}_rides'), *setup('/kill @e[type=!player]')]
+    return ops + setup(f'/scoreboard objectives remove {SPACE}', f'/scoreboard objectives remove {SPACE}_rides', '/clear @s', '/gamemode creative @s', '/advancement revoke @s everything',
                        f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} air', f'/forceload remove {x0} {z0}')

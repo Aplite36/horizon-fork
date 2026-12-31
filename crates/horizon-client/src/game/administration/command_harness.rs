@@ -957,7 +957,7 @@ impl Game<'_> {
     }
 
     fn harness_mob_interact(&mut self, op: &Value) -> Result<()> {
-        // The owner's real Interact packet on a live mob, by UUID.
+        // The owner's real Interact packet on a live mob, by UUID, with the off hand for `hand` 1.
         let uuid = u128::from_str_radix(
             &op["uuid"]
                 .as_str()
@@ -987,7 +987,7 @@ impl Game<'_> {
                 horizon_protocol::packets::play::Serverbound::Interact(
                     horizon_protocol::packets::play::Interact {
                         id: id as i32,
-                        hand: 0,
+                        hand: op["hand"].as_i64().unwrap_or(0) as _,
                         location: [0.0; 3],
                         secondary: false,
                     },

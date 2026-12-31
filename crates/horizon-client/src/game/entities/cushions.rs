@@ -408,8 +408,11 @@ impl Game<'_> {
         let Some(i) = self.cushions.iter().position(|c| c.id == id) else {
             return;
         };
-        self.start_riding(id);
         let p = self.cushions[i].position;
+        self.riding = Some(id);
+        self.seat_acting_player(id);
+        // Inside `startRiding`, so a reward has run before the click counts. Nobody else is aboard.
+        self.trigger_player("minecraft:started_riding");
         self.audio.play(
             "minecraft:entity.cushion.sit",
             Some([p.x, p.y, p.z]),

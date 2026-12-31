@@ -447,7 +447,9 @@ impl Game<'_> {
             return EntityView::default();
         };
         let defaults = &self.items().component_defaults;
-        let mut eq = worn_views(self.held(), self.offhand.as_ref(), &self.armor, defaults);
+        // `EquipmentSlot.MAINHAND` is the selected slot, whichever hand acts.
+        let main = self.inventory.get(self.selected).and_then(Option::as_ref);
+        let mut eq = worn_views(main, self.offhand.as_ref(), &self.armor, defaults);
         eq[6] = Some(body_view(&self.equipment, defaults));
         let vehicle = self.riding.and_then(|id| {
             if !mounted {
