@@ -5,10 +5,7 @@
 //! `TransportItemsBetweenContainers.pickUpItems` leaves it
 //! (`setGuaranteedDrop(MAINHAND)`).
 use super::*;
-use horizon_client::mobs::{
-    drops::drop_preserved_equipment,
-    transport_items::{held, set_held},
-};
+use horizon_client::mobs::transport_items::{held, set_held};
 use horizon_core::geometry::Vec3;
 use std::sync::Arc;
 
@@ -53,7 +50,7 @@ fn preserved_equipment_drops_from_every_slot() {
         chances[SADDLE] = 2.0;
         m.extra.drop_chances = Some(Box::new(chances));
 
-        let dropped = drop_preserved_equipment(&mut m);
+        let dropped = Game::golem_preserved_equipment(&mut m);
         let items: Vec<&str> = dropped.iter().map(|s| &*s.item).collect();
         assert_eq!(
             items,
@@ -116,9 +113,8 @@ fn a_tracked_held_stack_keeps_its_identity_on_statue_conversion() {
 }
 
 /// On the death path `finish_death` has already dropped and cleared a
-/// preserved main hand when `dropPreservedEquipment` runs. The first drop is
-/// then a later preserved slot, with its own stack, even when it carries the
-/// same item.
+/// preserved main hand when this runs. The first drop is then a later
+/// preserved slot, with its own stack, even when it carries the same item.
 #[test]
 #[ignore = "daily"]
 fn a_later_preserved_slot_is_not_overwritten_by_the_held_stack() {
@@ -144,7 +140,7 @@ fn a_later_preserved_slot_is_not_overwritten_by_the_held_stack() {
         chances[HEAD] = 2.0;
         m.extra.drop_chances = Some(Box::new(chances));
 
-        let dropped = drop_preserved_equipment(&mut m);
+        let dropped = Game::golem_preserved_equipment(&mut m);
         assert_eq!(dropped.len(), 1, "only the preserved head slot drops here");
         assert!(
             dropped[0].stack_id.same_id(head_id),
@@ -167,7 +163,7 @@ fn unpreserved_equipment_stays_on_the_golem() {
         chances[OFFHAND] = 2.0;
         m.extra.drop_chances = Some(Box::new(chances));
         assert!(
-            drop_preserved_equipment(&mut m).is_empty(),
+            Game::golem_preserved_equipment(&mut m).is_empty(),
             "nothing is preserved"
         );
         assert_eq!(

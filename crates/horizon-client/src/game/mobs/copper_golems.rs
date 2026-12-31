@@ -345,11 +345,16 @@ impl Game<'_> {
             raw.insert("CustomName".into(), name);
         }
     }
-    /// `Mob.dropPreservedEquipment`, each `spawnAtLocation` at the golem's feet
+    /// `Mob.dropPreservedEquipment`: every equipment slot whose drop chance
+    /// is preserved (> 1.0), in `EquipmentSlot` order, taken off the golem.
+    pub(super) fn golem_preserved_equipment(m: &mut Mob) -> Vec<ItemStack> {
+        horizon_client::mobs::drops::drop_preserved_equipment(m)
+    }
+    /// `golem_preserved_equipment`, each `spawnAtLocation` at the golem's feet
     /// (a golem turning into a statue).
     pub(super) fn golem_drop_equipment(&mut self, m: &mut Mob) {
         let at = m.position;
-        for stack in horizon_client::mobs::drops::drop_preserved_equipment(m) {
+        for stack in Self::golem_preserved_equipment(m) {
             self.spawn_at_location(at, 0.0, stack);
         }
     }
