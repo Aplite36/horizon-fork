@@ -852,16 +852,19 @@ fn a_golem_loaded_with_an_item_in_hand_puts_it_in_a_chest() {
     let right = [1, 64, 0];
     for (pos, state) in [(left, h.chest_left), (right, h.chest_right)] {
         h.world.set(pos[0], pos[1], pos[2], state).unwrap();
-        h.world.block_entities.insert(
-            (pos[0], pos[1], pos[2]),
-            BlockEntity::Chest(vec![None; 27]),
-        );
+        h.world
+            .block_entities
+            .insert((pos[0], pos[1], pos[2]), BlockEntity::Chest(vec![None; 27]));
     }
     let saved = Tag::compound([
         ("id", Tag::String("minecraft:copper_golem".into())),
         (
             "Pos",
-            Tag::List([0.5_f64, 64.0, 1.3].map(|v| Tag::Double(v.to_bits())).into()),
+            Tag::List(
+                [0.5_f64, 64.0, 1.3]
+                    .map(|v| Tag::Double(v.to_bits()))
+                    .into(),
+            ),
         ),
         (
             "equipment",
@@ -882,6 +885,7 @@ fn a_golem_loaded_with_an_item_in_hand_puts_it_in_a_chest() {
     for t in 32..=61 {
         h.step(&mut transport, &mut golem, t);
     }
-    assert_eq!(h.count_in_be(left, "minecraft:diamond"), 5);
+    // A double chest's slots start in its right half (`DoubleBlockCombiner`).
+    assert_eq!(h.count_in_be(right, "minecraft:diamond"), 5);
     assert_eq!(golem.extra.main_hand_stack(), None);
 }
