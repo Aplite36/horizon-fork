@@ -14,7 +14,7 @@ Options.setGraphicsPresetToCustom	inline	crates/horizon-client-render/src/option
 Options.processOptions	inline	crates/horizon-client-render/src/options_file.rs::OptionsFile::parse	gap: minor: the save direction is OptionsFile::serialize
 Options.dataFix	port	crates/horizon-client-render/src/options_fixes.rs::update
 Options.getFullscreenVideoModeString	inline	crates/horizon-client-input/src/window.rs::VideoMode::write	options.txt keeps fullscreenResolution as `VideoMode::write`'s mode JSON, not as a separate 'WxH@Hz' string; `Settings.video_mode_index` reads it back to place the Video screen's mode slider
-Options.buildPlayerInformation	port	crates/horizon-client/src/net.rs::run	gap: player: only view distance and chat visibility are sent; language, skin parts, main hand, particles and text filtering stay at defaults
+Options.buildPlayerInformation	port	crates/horizon-client/src/net/login_flow.rs::run	gap: player: only view distance and chat visibility are sent; language, skin parts, main hand, particles and text filtering stay at defaults
 Options.setModelPart	port	crates/horizon-client-render/src/options_file.rs::OptionsFile::model_customisation	the seven modelPart_* options are read back and sent as the PlayerModelPart set
 Options.chatDelay	port	crates/horizon-client-render/src/options_ui_values.rs::chat_delay_label	options.chat.delay_none at zero, options.chat.delay with the delay to one decimal otherwise; the IntRange(0, 60) slider's tenths are in the same module
 Options.loadSelectedResourcePacks	port	crates/horizon-client-render/src/packs.rs::enabled	gap: minor: dropped packs are not written back to resourcePacks
@@ -55,7 +55,7 @@ SectionUpdateTracker.SectionDirtyState.setSectionNode	skip:java		section node ex
 StringSplitter.stringWidth	port	crates/horizon-client-render/src/font.rs::Font::width
 StringSplitter.plainIndexAtWidth	port	crates/horizon-client-render/src/screen_draw.rs::Measure::plain	gap: minor: measures without the style (bold widths)
 StringSplitter.plainTailByWidth	port	crates/horizon-client-render/src/screen_draw.rs::Measure::plain	gap: minor: same as plainIndexAtWidth, from the end
-StringSplitter.findLineBreak	port	crates/horizon-client-render/src/block_entity_render.rs::first_line	returns the first styled line rather than the break index; production signs use Font.split_formatted
+StringSplitter.findLineBreak	port	crates/horizon-client-render/src/block_entity_render/sign_text.rs::first_line	returns the first styled line rather than the break index; production signs use Font.split_formatted
 StringSplitter.getWordPosition	port	crates/horizon-mod-vocab/src/client/widgets_text_edit.rs::word_position	single-line word step (re-exported as crate::ui::word_position), which ports EditBox.getWordPosition: forward past the rest of the word and its spaces, backward over spaces to the word's start; gap: minor: StringSplitter's own step also splits at '\n' — its only client caller is TextFieldHelper's sign editing, which Horizon routes per-line through ui::EditBox's single-line step (sign_edit.rs); a sign line holds no newline (the editor navigates between lines) and single-line insertion filters tab and newline, so the space+newline rule is unreachable on that caller
 StringSplitter.FlatComponents.getRemainder	inline	crates/horizon-client-render/src/font.rs::Font::split	the remainder is produced inside split
 StringSplitter.LineBreakFinder.accept	port	crates/horizon-client-render/src/font.rs::Font::split_lines
@@ -66,8 +66,8 @@ KeyframeAnimation.bake	inline	crates/horizon-client/src/mobs/keyframes.rs::Anima
 KeyframeAnimation.getElapsedSeconds	inline	crates/horizon-client/src/mobs/keyframes.rs::Animation::apply	seconds modulo the length when looping
 KeyframeAnimations.degreeVec	inline	crates/horizon-client/src/mobs/keyframes.rs::Animation::apply	the vanilla animation definitions call degreeVec when they build their keyframes, so the pre/post targets the exporter writes and Horizon parses are already radians; apply adds them straight into the pose
 KeyframeAnimations.scaleVec	inline	crates/horizon-client/src/mobs/keyframes.rs::Animation::apply	the definitions call scaleVec first, so a keyframe scale arrives with 1 already subtracted and adds onto the part's scale, as ModelPart.offsetScale does
-ColorLerper.getLerpedColor	port	crates/horizon-client/src/mobs/render.rs::jeb_wool_rgb	a sheep whose custom name is exactly jeb_ cycles through the dye colours by age, as MobRenderer.checkMagicName does
-ColorLerper.getModifiedColor	inline	crates/horizon-client/src/mobs/render.rs::jeb_wool_rgb	the same table walk, inlined for the jeb_ name
+ColorLerper.getLerpedColor	port	crates/horizon-client/src/mobs/render/textures.rs::jeb_wool_rgb	a sheep whose custom name is exactly jeb_ cycles through the dye colours by age, as MobRenderer.checkMagicName does
+ColorLerper.getModifiedColor	inline	crates/horizon-client/src/mobs/render/textures.rs::jeb_wool_rgb	the same table walk, inlined for the jeb_ name
 BlockColors.getTintSource	port	crates/horizon-client-render/src/mesher.rs::MeshTables::tint_source	the tint source at a tint index of a state, None past the layer count or for an untinted face, as getTintSource returns null
 BlockColors.register	skip:data		tint sources come from block data in Horizon
 BlockColors.getColoringProperties	skip:other		only ModelGroupCollector uses it to group block states; Horizon bakes each state
@@ -103,7 +103,7 @@ net/minecraft/client/main/Main#hasValidUuid	skip:other		the --uuid argument is w
 net/minecraft/client/main/Main#isUuidValid	skip:other		the check behind hasValidUuid, which no --uuid argument reaches
 AbstractClientPlayer.getPlayerInfo	inline	crates/horizon-client/src/game/network/remote/tick_entities.rs::Game::remote_pushes_body	the entity id -> uuid -> tab entry lookups stand in for the PlayerInfo; the name, team and game mode are read from that entry
 AbstractClientPlayer.getSkin	port	crates/horizon-client/src/game/network/remote/skins.rs::Game::update_remote_skins_body	the downloaded skin and slim flag, else DefaultPlayerSkin by uuid, as PlayerInfo.getSkin
-AbstractClientPlayer.getParrotVariantOnShoulder	port	crates/horizon-client/src/mobs/render.rs::shoulder_parrot	the shoulder slot's stored variant picks the parrot texture and model in the layer
+AbstractClientPlayer.getParrotVariantOnShoulder	port	crates/horizon-client/src/mobs/render/accessories.rs::shoulder_parrot	the shoulder slot's stored variant picks the parrot texture and model in the layer
 ClientInput.makeJump	inline	crates/horizon-client/src/motion.rs::MotionWorld::controlled_simulation_tick	gap: minor: carries the auto-jump flag; no separate jump input
 FirstPersonHandsAndItems.extractRenderState	inline	crates/horizon-client/src/game/items/hand.rs::Game::visible_hand_items	gap: minor: bob, swing and map state are read elsewhere; no render-state struct
 FirstPersonHandsAndItems.shouldInstantlyReplaceVisibleItem	port	crates/horizon-client/src/game/items/hand.rs::shows_held_stack	the same stack object, or an equal one, which plays no swap animation; the slot a replaced hand changed is the exception

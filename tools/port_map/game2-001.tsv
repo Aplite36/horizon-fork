@@ -15,7 +15,7 @@ SnifferAi.Sniffing.stop	port	crates/horizon-client/src/mobs/animal_brain.rs::B::
 Squid.registerGoals	port	crates/horizon-client/src/mobs/aquatic.rs::register
 Squid.getMovementEmission	port	crates/horizon-client/src/mobs/ai/sounds.rs::movement_sounds	EVENTS: the flop of a beached squid sends the step game event and no sound
 Squid.rotateVector	inline	crates/horizon-client/src/mobs/aquatic.rs::spawn_ink	xRot then yRot of the body angles, inside spawn_ink
-Squid.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	S::Squid arm: ageable group with 0.05 baby chance
+Squid.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	S::Squid arm: ageable group with 0.05 baby chance
 Turtle.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	HAS_EGG and LAYING_EGG as entity metadata 18 and 19
 Turtle.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	home_pos and has_egg written here
 Turtle.checkTurtleSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	S::Turtle arm: below sea+4, sand, bright
@@ -25,12 +25,12 @@ Turtle.playStepSound	port	crates/horizon-client/src/mobs/ai/step.rs::inherited_s
 Turtle.travelInWater	port	crates/horizon-client/src/mobs/turtle.rs::travel	ticked in #3512; `Turtle.travelInWater` is cited at crates/horizon-client/src/mobs/turtle.rs:152
 Turtle.TurtleLayEggGoal.isValidTarget	port	crates/horizon-client/src/mobs/turtle.rs::LayEgg::valid	air above and sand below
 Wolf.registerGoals	port	crates/horizon-client/src/mobs/tame.rs::register
-Wolf.getSoundSet	port	crates/horizon-client/src/mobs/finalize.rs::variant_sound
+Wolf.getSoundSet	port	crates/horizon-client/src/mobs/finalize/variants.rs::variant_sound
 Wolf.createAttributes	skip:data		attribute values come from data tables
 Wolf.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	flags, variant and anger metadata sent to clients
 Wolf.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_save.rs::mob_to_nbt	CollarColor written
 Wolf.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	CollarColor, sound_variant (generic read) and anger (persistent-anger read) read, Sitting restored independently; live command writes initialize the wolf's remaining anger at the current level clock
-Wolf.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	the sound variant is stored and `variant_sound` reads it for the wolf's growl, pant and whine
+Wolf.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize/species.rs::Ctx::finalize	the sound variant is stored and `variant_sound` reads it for the wolf's growl, pant and whine
 Wolf.getAmbientSound	port	crates/horizon-client/src/mobs/ai/sounds.rs::ambient_sound	angry reads the persistent anger timer (`tame::angry`) and plays the variant's growl, else a calm wolf plays its variant's pant or whine
 Wolf.die	port	crates/horizon-client/src/mobs/tame.rs::die	`drops::die` asks it first: isWet/isShaking and both shake animations are cleared
 Wolf.getHeadRollAngle	port	crates/horizon-client/src/mobs/tame.rs::anim	
@@ -94,11 +94,11 @@ ArmorStand.getClickedSlot	inline	crates/horizon-client/src/game/entities/armor_s
 ArmorStand.isDisabled	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::interact_armor_stand	gap: minor: disabled-slot bits are not read; hands gated by show_arms only
 ArmorStand.handleEntityEvent	port	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::armor_stand_hit_event	event 32 on a client: lastHit (the wobble) and the local hit sound on NEUTRAL; reached from the remote EntityEvent arm
 ArmorStand.showBreakingParticles	port	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::show_breaking_particles	ticked in arismoko/horizon#3514; `ArmorStand.showBreakingParticles` is cited at crates/horizon-client/src/game/entities/armor_stands.rs:616
-ArmorStand.causeDamage	port	crates/horizon-client/src/entities.rs::ArmorStand::environment_tick	gap: minor: fire damage only (4 per second burning, 0.15 per contact); hit and explosion paths are elsewhere
+ArmorStand.causeDamage	port	crates/horizon-client/src/entities/armor_stand.rs::ArmorStand::environment_tick	gap: minor: fire damage only (4 per second burning, 0.15 per contact); hit and explosion paths are elsewhere
 ArmorStand.brokenByPlayer	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::attack_armor_stand	stand item dropped, then the equipment
 ArmorStand.brokenByAnything	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::attack_armor_stand	the hand-break path ends in break_armor_stand_with_source, whose broken_armor_stand_equipment leaves out vanishing-curse items as the burn path does
 ArmorStand.playBrokenSound	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::attack_armor_stand	break sound on both break paths
-ArmorStand.setYBodyRot	port	crates/horizon-client/src/entities.rs::ArmorStand::set_body_yaw	writes the previous body and rotation samples and both head samples
+ArmorStand.setYBodyRot	port	crates/horizon-client/src/entities/armor_stand.rs::ArmorStand::set_body_yaw	writes the previous body and rotation samples and both head samples
 ArmorStand.setYHeadRot	skip:other		client rotation setter from packets; a stand turns only with its yaw field
 ArmorStand.kill	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::attack_armor_stand	removes the stand; no game event
 ArmorStand.setSmall	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_from_nbt	Small tag
@@ -113,12 +113,12 @@ ArmorStand.setBit	skip:other		packed-flag helper; Horizon keeps separate bools a
 ArmorStand.skipAttackInteraction	missing		minor: adventure-mode protection on stand hits is not checked
 ArmorStand.onSyncedDataUpdated	skip:other		client refresh when flags sync; bounds are computed on demand
 ArmorStand.getDimensionsMarker	inline	crates/horizon-client/src/game/entities/armor_stands/combat.rs::Game::armor_stand_hit	marker stands are skipped, so they have no box
-ArmorStand.getLightProbePosition	port	crates/horizon-client/src/entities.rs::ArmorStand::light_probe	a marker walks the cells of its non-marker box (BlockPos.betweenClosed, x fastest) for a brightness-15 cell, else the brightest; any other stand is lit from its eye (eyeHeight 1.7775, 0.9875 small)
+ArmorStand.getLightProbePosition	port	crates/horizon-client/src/entities/armor_stand.rs::ArmorStand::light_probe	a marker walks the cells of its non-marker box (BlockPos.betweenClosed, x fastest) for a brightness-15 cell, else the brightest; any other stand is lit from its eye (eyeHeight 1.7775, 0.9875 small)
 ArmorStand.setArmorStandPose	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_from_nbt	Pose tag read into the six pose parts
 ArmorStand.getArmorStandPose	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::armor_stand_to_nbt	Pose tag written from the six pose parts
 BlockAttachedEntity.skipAttackInteraction	inline	crates/horizon-client/src/game/entities/cushions.rs::Game::attack_cushion	the mayInteract gate and the break; frames and paintings keep their own copies
 BlockAttachedEntity.kill	inline	crates/horizon-client/src/game/entities/cushions.rs::Game::break_cushion	removal and the break; no game event
-BlockAttachedEntity.ignoreExplosion	port	crates/horizon-client/src/game/entities/explosion.rs::blast_spares_decorations	a source in water spares paintings, item frames, cushions and armour stands, and so does a blast that keeps blocks without mob griefing; read when the blast picks its entities
+BlockAttachedEntity.ignoreExplosion	port	crates/horizon-client/src/game/entities/explosion/damage.rs::blast_spares_decorations	a source in water spares paintings, item frames, cushions and armour stands, and so does a blast that keeps blocks without mob griefing; read when the blast picks its entities
 BlockAttachedEntity.move	missing		minor: a piston push does not break a cushion, painting or frame here
 BlockAttachedEntity.push	missing		minor: a push from a blast or piston does not break a cushion, painting or frame
 BlockAttachedEntity.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/decor_and_vehicles.rs::cushion_from_nbt	gap: minor: no 16-block check on block_pos; the stored block is used as is

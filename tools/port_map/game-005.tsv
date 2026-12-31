@@ -1,5 +1,5 @@
 Entity.<init>	port	crates/horizon-client/src/mobs.rs::Mob::new	mobs only; players and projectiles are built by their own structs and the synched defaults (flags, air, name, pose) are plain fields
-Entity.get	port	crates/horizon-client/src/game/interface/advancements/mod.rs::Game::mob_entity	mob predicate projection: live custom_name Text and the existing type-variant component; gap: custom_data is not projected
+Entity.get	port	crates/horizon-client/src/game/interface/advancements/entity_views.rs::Game::mob_entity	mob predicate projection: live custom_name Text and the existing type-variant component; gap: custom_data is not projected
 Entity.getMovementEmission	port	crates/horizon-client/src/mobs/ai/sounds.rs::movement_sounds	EVENTS for silverfish, endermite, bats, squids, glow squids, guardians, elder guardians and breezes (game events, no sounds), NONE for a shulker (ai.rs::emits_movement), ALL for every other type
 Entity.isColliding	port	crates/horizon-client/src/game/network/remote/blocks.rs::Game::block_meets_player_body	the state's collision shape at the player's pose against the player's box; `end_predictions` asks it for a restored block and snaps the player to the position the prediction remembered (`snap_target`, guarded by `onTeleport`)
 Entity.canInteractWithLevel	inline	crates/horizon-client/src/mobs/leash.rs::tick	the leashed mob's life, and its player holder's life and spectator state, are checked: a dead or spectating holder drops the lead
@@ -60,18 +60,18 @@ Entity.toString	skip:debug		debug text
 Entity.isInvulnerableToBase	port	crates/horizon-world/src/damage_immunity.rs::base_immunity	removed, invulnerable without bypass, fire immune and fall immune
 Entity.copyPosition	inline	crates/horizon-client/src/game/mobs/creatures/mob_spawning.rs::Game::convert_to	new mob at the old position and yaw; conversion::single sets previous to from.position and the previous yaws (mobs/conversion.rs:81); zombie cures spawn at the old position and carry_over
 Entity.restoreFrom	inline	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::resolve_arrivals	the saved tag is loaded again as the new entity; PortalCooldown is written into the tag
-Entity.teleport	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::teleport_to_in_level	gap: minor: same level /tp only; a riding mob is not dismounted first, so it is pulled back onto its vehicle next tick (the player does stop riding); portals use send_through_portal
-Entity.teleportSameDimension	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::teleport_to_in_level	position, rotation and old rotation set; riders are re-seated each tick by position_riders
+Entity.teleport	inline	crates/horizon-client/src/game/administration/commands/teleport.rs::Game::teleport_to_in_level	gap: minor: same level /tp only; a riding mob is not dismounted first, so it is pulled back onto its vehicle next tick (the player does stop riding); portals use send_through_portal
+Entity.teleportSameDimension	inline	crates/horizon-client/src/game/administration/commands/teleport.rs::Game::teleport_to_in_level	position, rotation and old rotation set; riders are re-seated each tick by position_riders
 Entity.teleportSpectators	port	crates/horizon-client/src/game/world/server_travel/spectators.rs::Game::teleport_spectators	the guests in the old level whose camera is the traveller go through the same transition, then their camera returns to them; through a portal they land where the traveller lands (players, and entities by portal or command)
 Entity.calculatePassengerTransition	inline	crates/horizon-client/src/game/entities/passengers.rs::Game::position_riders	riders are seated on the vehicle each tick instead of getting an offset transition
-Entity.sendTeleportTransitionToPlayers	inline	crates/horizon-client/src/lan/entity.rs::ServerEntity::send_changes	a LAN guest sees a teleport as an EntityPositionSync when the jump is too big for a relative move; no ClientboundTeleportEntity is sent
+Entity.sendTeleportTransitionToPlayers	inline	crates/horizon-client/src/lan/entity/server_entity.rs::ServerEntity::send_changes	a LAN guest sees a teleport as an EntityPositionSync when the jump is too big for a relative move; no ClientboundTeleportEntity is sent
 Entity.forceSetRotation	inline	crates/horizon-gameplay/src/commands/rotate.rs::rotate	/rotate goes through teleport_to_in_level with the new rotation; the pitch of non-players is not clamped separately
 Entity.placePortalTicket	port	crates/horizon-client/src/game/blocks/nether_portal.rs::Game::place_portal_ticket	a TicketType.PORTAL ticket of radius 3 on the chunk, 300 ticks, on the server only (a client has no levels of its own); the nether and end travel paths call it on arrival
 Entity.canTeleport	inline	crates/horizon-client/src/game/world/end.rs::Game::tick_end	leaving the End before the credits have been seen shows the credits instead of teleporting the player
 Entity.fillCrashReportCategory	skip:debug		crash report detail
 Entity.teleportPassengers	inline	crates/horizon-client/src/game/entities/passengers.rs::Game::position_riders	riders and riders of riders are seated again each tick
 Entity.teleportRelative	port	crates/horizon-client/src/landing.rs::MotionWorld::teleport_relative	gap: minor: only the player is lifted out of a block that turns solid; mobs are lifted by trample_farmland, dropped items and boats are not
-Entity.fixupDimensions	inline	crates/horizon-client/src/mobs/living.rs::Mob::dims	dimensions are worked out on each call from size, age and pose, so there is nothing to refresh after a slime resize
+Entity.fixupDimensions	inline	crates/horizon-client/src/mobs/living/dimensions.rs::Mob::dims	dimensions are worked out on each call from size, age and pose, so there is nothing to refresh after a slime resize
 Entity.createHoverEvent	inline	crates/horizon-client/src/game/network/lan_trading.rs::Game::merchant_display_name	gap: minor: only players and merchants get the show_entity hover in chat; other mobs' names have none
 Entity.getInterpolatedBoundingBox	port	crates/horizon-client/src/game/interface/entity_culling/mod.rs::Game::standing_entity_in_view	the box is moved to the interpolated position for culling
 Entity.getFirstPassenger	inline	crates/horizon-client/src/game/entities/passengers.rs::Game::sync_riders	gap: minor: one rider id per mob vehicle (extra.rider), not a list
@@ -104,7 +104,7 @@ EntityAttachments.getAverage	inline	crates/horizon-client/src/mobs/riders.rs::pa
 EntityAttachments.getClamped	inline	crates/horizon-client/src/mobs/riders.rs::seat	the point turned by the vehicle's yaw and added to its position
 EntityAttachments.Builder.attach	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	attachment points are a match per species; only PASSENGER (and VEHICLE in vehicle_attachment) exist
 EntityAttachments.Builder.build	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	the fallback when a species has no point is the top of its box
-EntityDimensions.scale	port	crates/horizon-client/src/mobs/living.rs::Mob::dims	baby and size scaling multiply width, height and eye height; gap: minor: attachments are not scaled
+EntityDimensions.scale	port	crates/horizon-client/src/mobs/living/dimensions.rs::Mob::dims	baby and size scaling multiply width, height and eye height; gap: minor: attachments are not scaled
 EntityDimensions.withEyeHeight	skip:data		eye heights come from entity-types.json (MobType.eye_height)
 EntityDimensions.withAttachments	inline	crates/horizon-client/src/mobs/riders.rs::passenger_attachment	attachments are a per species table, not part of a dimensions value
 EntityEquipment.isEmpty	port	crates/horizon-world/src/player_inventory.rs::PlayerInventory::is_empty
@@ -136,10 +136,10 @@ EquipmentSlot.byName	skip:data		slot names are read as strings from data and NBT
 EquipmentSlotGroup.bySlot	inline	crates/horizon-client/src/game/network/lan_attributes.rs::slot_in_group	a slot is its own group, so the test is group == slot
 EquipmentTable.createForAllSlots	skip:data		drop chances come from the loot and entity data
 ExperienceOrb.<init>	port	crates/horizon-client/src/game/items/item_entities.rs::Game::add_orb	via add_orb_toward: random yaw/motion from the orb's own random, rough direction offset and unstuck when a direction is given; plain add_orb passes ZERO
-ExperienceOrb.unstuckIfPossible	port	crates/horizon-client/src/entities.rs::ExperienceOrb::unstuck	an orb spawned with its box inside blocks moves to the nearest free position (find_free_position over the border), run by the spawn path
+ExperienceOrb.unstuckIfPossible	port	crates/horizon-client/src/entities/experience_orb.rs::ExperienceOrb::unstuck	an orb spawned with its box inside blocks moves to the nearest free position (find_free_position over the border), run by the spawn path
 ExperienceOrb.awardWithDirection	port	crates/horizon-client/src/game/items/item_entities.rs::Game::spawn_orbs	spawn_orbs_toward carries the rough direction (thrown xp bottles at potions.rs:2529); plain spawn_orbs passes zero
-ExperienceOrb.setUnderwaterMovement	port	crates/horizon-client/src/entities.rs::ExperienceOrb::set_underwater_movement	widened float arithmetic; gap: minor: caller still tests the block at the orb's feet, not its eyes
-ExperienceOrb.hurtServer	port	crates/horizon-client/src/entities.rs::ExperienceOrb::hurt	ticked in #3514; `ExperienceOrb.hurtServer` is cited at crates/horizon-client/src/entities.rs:538
+ExperienceOrb.setUnderwaterMovement	port	crates/horizon-client/src/entities/experience_orb.rs::ExperienceOrb::set_underwater_movement	widened float arithmetic; gap: minor: caller still tests the block at the orb's feet, not its eyes
+ExperienceOrb.hurtServer	port	crates/horizon-client/src/entities/experience_orb.rs::ExperienceOrb::hurt	ticked in #3514; `ExperienceOrb.hurtServer` is cited at crates/horizon-client/src/entities.rs:538
 ExperienceOrb.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::orb_to_nbt	Health is written from the orb's own health field
 ExperienceOrb.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/objects.rs::orbs_from_nbt	Health is read back, five when the tag has none
 HumanoidArm.getOpposite	inline	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::hand_geometry	the main hand's side is main_hand_left; the off hand is the other side
