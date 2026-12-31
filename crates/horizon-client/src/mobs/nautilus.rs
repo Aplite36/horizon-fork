@@ -166,12 +166,6 @@ pub fn saddle_sound(m: &Mob) -> &'static str {
         "item.nautilus_saddle_equip"
     }
 }
-/// `Entity.playSound` (through `makeSound`): nothing from a silent nautilus.
-fn sound(m: &Mob, name: &'static str, events: &mut Vec<MobEvent>) {
-    if !m.silent {
-        events.push(MobEvent::Sound(name, m.center(), 1.0, 1.0));
-    }
-}
 /// `AbstractNautilus.travelInWater`: its own speed, no fluid drag but 0.9.
 pub fn travel(
     m: &mut Mob,
@@ -305,7 +299,7 @@ pub fn ai_step(
     check_restriction(m);
     if m.extra.scratch[1] != 0 {
         m.extra.scratch[1] = 0;
-        sound(m, dash_sound(m), events);
+        m.voice(dash_sound(m), events);
     }
     // applyEffects: the rider breathes under water.
     if m.rider.is_some() {
@@ -331,7 +325,7 @@ pub fn ai_step(
     if m.extra.anim_ticks > 0 {
         m.extra.anim_ticks -= 1;
         if m.extra.anim_ticks == 0 {
-            sound(m, dash_ready_sound(m), events);
+            m.voice(dash_ready_sound(m), events);
         }
     }
     if m.fluids.in_water {
@@ -558,7 +552,10 @@ impl Goal for Charge {
             } else {
                 "entity.nautilus.dash"
             };
-            sound(m, name, cx.events);
+            // ChargeAttack.start: `Entity.playSound(sound)`, at volume and pitch 1.
+            if !m.silent {
+                cx.events.push(m.played_sound(name, 1.0, 1.0));
+            }
         }
     }
     fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
@@ -1295,29 +1292,80 @@ mod feed_heal_tests {
 }
 
 #[cfg(test)]
-mod silent_sound_tests {
+mod sound_tests {
     use super::*;
+    use crate::mobs::world::{level_random, test_player, with_test_world};
+    use horizon_core::random::RandomSource;
     use std::sync::Arc;
 
-    /// The eat/dash/dash-ready sounds go through `makeSound` →
-    /// `Entity.playSound` (#20950): a silent nautilus makes none of them.
-    #[test]
-    fn a_silent_nautilus_makes_no_action_sound() {
-        for silent in [false, true] {
-            let mut kind = crate::mobs::sensor_scan_tests::kind();
-            let ty = Arc::make_mut(&mut kind);
-            ty.id = "minecraft:nautilus".into();
-            ty.species = Species::Nautilus;
-            let mut m = Mob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+    /// What the dash, the end of its cooldown and a charge sound like, and
+    /// the nautilus's own random before and after each.
+    fn sounds_of(silent: bool) -> Option<Vec<(Vec<MobEvent>, Mob, Mob)>> {
+        let mut out = Vec::new();
+        with_test_world(&[], |w, types| {
+            let mut w = w.clone();
+            w.player = Some(test_player(Vec3::new(0.5, 64.0, 4.5)));
+            let kind = Arc::new(types.types["minecraft:nautilus"].clone());
+            let mut m = Mob::new(1, kind, Vec3::new(0.5, 64.25, 0.5), 0.0);
             m.silent = silent;
-            let mut events = Vec::new();
-            sound(&m, "entity.nautilus.eat", &mut events);
-            assert_eq!(events.len(), usize::from(!silent), "silent: {silent}");
-            if !silent {
-                assert!(
-                    matches!(events[0], MobEvent::Sound("entity.nautilus.eat", ..)),
-                    "a non-silent nautilus still eats audibly"
-                );
+            let mut dash = m.clone();
+            dash.extra.scratch[1] = 1;
+            let mut ready = m.clone();
+            ready.extra.anim_ticks = 1;
+            for mut m in [dash, ready] {
+                let (before, mut events) = (m.clone(), Vec::new());
+                ai_step(&mut m, &w, &mut level_random(0), &mut events);
+                out.push((events, before, m));
+            }
+            m.ai.target = Some(Who::Player);
+            let (before, mut events) = (m.clone(), Vec::new());
+            let mut test_level = crate::health::TestLevel::new(1);
+            let mut cx = Cx {
+                w: &w,
+                level: &mut test_level.level(),
+                events: &mut events,
+            };
+            Charge::new(0.6).start(&mut m, &mut cx);
+            out.push((events, before, m));
+        });
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// `makeSound` pitches the dash and dash-ready sounds from two floats of
+    /// the nautilus's own random, drawn even while it is silent;
+    /// `ChargeAttack.start` plays at pitch 1 and draws nothing. All of them
+    /// play at its feet, and none from a silent nautilus.
+    #[test]
+    #[ignore = "daily"]
+    fn a_nautilus_dashes_audibly_at_its_feet_unless_silent() {
+        for silent in [false, true] {
+            let Some(cases) = sounds_of(silent) else {
+                return;
+            };
+            let names = [
+                ("entity.nautilus.dash_land", true),
+                ("entity.nautilus.dash_ready_land", true),
+                ("entity.nautilus.dash", false),
+            ];
+            for ((events, before, mut after), (name, voiced)) in cases.into_iter().zip(names) {
+                let mut own = before.random.clone();
+                let pitch = if voiced {
+                    (own.next_float() - own.next_float()) * 0.2 + 1.0
+                } else {
+                    1.0
+                };
+                let heard: Vec<_> = events
+                    .iter()
+                    .filter_map(|e| match e {
+                        MobEvent::Sound(name, at, volume, pitch) => {
+                            Some((*name, *at, *volume, *pitch))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let expected = [(name, [0.5, 64.25, 0.5], 1.0, pitch)];
+                assert_eq!(heard, expected[usize::from(silent)..], "silent: {silent}");
+                assert_eq!(after.random.next_long(), own.next_long(), "{name}");
             }
         }
     }
