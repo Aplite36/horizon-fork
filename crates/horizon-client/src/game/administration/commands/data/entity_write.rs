@@ -159,12 +159,13 @@ impl Game<'_> {
                     slot.rider = old.rider;
                     // Runtime-only state (AI, animation) carries over.
                     // Reset saved armadillo and nautilus sensors from the resident random.
-                    if tag.get("Brain").is_some() {
-                        if slot.species() == horizon_client::mobs::Species::Armadillo {
-                            horizon_client::mobs::armadillo::delay_sensors(slot);
-                        } else if horizon_client::mobs::nautilus::is_nautilus(slot.species()) {
-                            horizon_client::mobs::nautilus::delay_sensors(slot);
-                        }
+                    if slot.species() == horizon_client::mobs::Species::Armadillo
+                        && tag.get("Brain").is_some()
+                    {
+                        horizon_client::mobs::armadillo::delay_sensors(slot);
+                    }
+                    if horizon_client::mobs::nautilus::is_nautilus(slot.species()) {
+                        horizon_client::mobs::nautilus::delay_loaded_sensors(slot, &tag);
                     }
                     // Entity.load keeps the unsaved Allay.jukeboxPos and
                     // DATA_DANCING of the entity it loads into.

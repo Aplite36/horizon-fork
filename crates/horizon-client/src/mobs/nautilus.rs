@@ -41,11 +41,20 @@ fn zombie(m: &Mob) -> bool {
 }
 /// `Brain.Provider.makeBrain`: `Sensor.randomlyDelayStart` (`nextInt(20)`) for
 /// each of `BRAIN_PROVIDER`'s five sensors, the same for both species, from the
-/// nautilus's own random. The constructor runs it, and a load whose tag has a
-/// `Brain` (`LivingEntity.readAdditionalSaveData` makes the brain again).
+/// nautilus's own random. The constructor runs it, and so does
+/// `delay_loaded_sensors`.
 pub fn delay_sensors(m: &mut Mob) {
     for _ in 0..5 {
         let _ = m.random.next_int_bound(20);
+    }
+}
+/// `LivingEntity.readAdditionalSaveData` makes the brain again when `Brain`
+/// decodes as `Brain.Packed`: `memories` must be a compound, but its entries
+/// may be bad.
+pub fn delay_loaded_sensors(m: &mut Mob, tag: &horizon_core::nbt::Tag) {
+    let memories = tag.get("Brain").and_then(|brain| brain.get("memories"));
+    if matches!(memories, Some(horizon_core::nbt::Tag::Compound(_))) {
+        delay_sensors(m);
     }
 }
 pub fn register(m: &mut Mob) {
@@ -714,9 +723,7 @@ pub fn to_nbt(m: &Mob, map: &mut horizon_core::nbt::Compound) {
 /// `TamableAnimal.readAdditionalSaveData`: Sitting is independent of Owner.
 pub fn from_nbt(m: &mut Mob, tag: &horizon_core::nbt::Tag) {
     use horizon_core::nbt::Tag;
-    if tag.get("Brain").is_some() {
-        delay_sensors(m);
-    }
+    delay_loaded_sensors(m, tag);
     m.extra.owner = crate::save::owner_uuid_from_tag(tag.get("Owner"));
     m.extra.tame = m.extra.owner.is_some();
     crate::mobs::tame::restore_sitting(m, crate::entity_nbt::flag(tag, "Sitting"));

@@ -17,6 +17,7 @@ CLICKS = [
     ('nautilus', HURT, 'cod', 'Health'),
     ('nautilus', TAME, 'cod', 'InLove'),
     ('nautilus', HURT + ',Brain:{memories:{}}', 'cod', 'Health'),  # its sensors' delays are drawn again
+    ('nautilus', HURT + ',Brain:{}', 'cod', 'Health'),  # they are not, without memories
     ('nautilus', ',Age:-2000', 'cod', 'Age'),
     ('nautilus', TAME, 'saddle', 'equipment'),
     ('nautilus', TAME, 'iron_nautilus_armor', 'equipment'),
