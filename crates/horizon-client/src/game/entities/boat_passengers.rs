@@ -623,7 +623,7 @@ impl Game<'_> {
                 let boards = pick_up
                     && count < max
                     && m.extra.mount.is_none()
-                    && m.width() < super::boats::WIDTH as f32
+                    && m.width() < self.boats[i].width()
                     && !self.entity_type_is("minecraft:cannot_be_pushed_onto_boats", &m.kind.id);
                 if boards {
                     // startRiding fails quietly (no push) while the mob's

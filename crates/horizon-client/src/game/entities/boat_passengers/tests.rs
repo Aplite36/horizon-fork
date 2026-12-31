@@ -399,3 +399,38 @@ fn a_vehicle_does_not_pick_up_the_mob_that_carries_it() {
         assert_eq!(game.mobs[1].extra.mount, Some(71));
     });
 }
+
+/// `AbstractBoat.hasEnoughSpaceFor` measures the boat it is asked of, whatever size a mod
+/// gave it. A pig is 0.9 blocks wide, a horse 1.3964844 and a normal boat 1.375.
+#[test]
+#[ignore = "daily"]
+fn a_boat_resized_by_a_mod_picks_up_the_mobs_that_fit_it() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        let at = Vec3::new(0.0, 0.86875, 0.0);
+        for (mob, width, boards) in [
+            ("minecraft:horse", None, false),
+            ("minecraft:horse", Some(3.0), true),
+            ("minecraft:pig", None, true),
+            ("minecraft:pig", Some(0.7), false),
+        ] {
+            let mut boat = super::super::boats::Boat::new(71, "oak".into(), at, 0.0);
+            let vanilla = boat.vanilla_dims();
+            boat.size_answer = Some(horizon_client::pose::SizeAnswer {
+                pose: mod_api::Pose::Standing,
+                vanilla,
+                size: width.map(|w| [w, vanilla[1], vanilla[2]]),
+            });
+            game.boats.clear();
+            game.boats.push(boat);
+            let kind = game.res.mob_types().get(mob).unwrap().clone();
+            game.mobs.clear();
+            game.mobs.push(Mob::new(72, kind, at, 0.0));
+            game.boat_contacts(0);
+            assert_eq!(
+                game.mobs[0].extra.mount,
+                boards.then_some(71),
+                "{mob} and a boat {width:?} wide"
+            );
+        }
+    });
+}
