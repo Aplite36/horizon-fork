@@ -39,7 +39,17 @@ pub fn is_nautilus(s: Species) -> bool {
 fn zombie(m: &Mob) -> bool {
     m.species() == Species::ZombieNautilus
 }
+/// `Brain.Provider.makeBrain`: `Sensor.randomlyDelayStart` (`nextInt(20)`) for
+/// each of `BRAIN_PROVIDER`'s five sensors, the same for both species, from the
+/// nautilus's own random. The constructor runs it, and a load whose tag has a
+/// `Brain` (`LivingEntity.readAdditionalSaveData` makes the brain again).
+pub fn delay_sensors(m: &mut Mob) {
+    for _ in 0..5 {
+        let _ = m.random.next_int_bound(20);
+    }
+}
 pub fn register(m: &mut Mob) {
+    delay_sensors(m);
     // SmoothSwimmingMoveControl(85, 10, 0.011, 0, true), SmoothSwimmingLookControl(10).
     m.ai.mov.kind = MoveKind::SmoothSwimming {
         max_turn_x: 85.0,
@@ -1295,7 +1305,6 @@ mod feed_heal_tests {
 mod sound_tests {
     use super::*;
     use crate::mobs::world::{level_random, test_player, with_test_world};
-    use horizon_core::random::RandomSource;
     use std::sync::Arc;
 
     /// What the dash, the end of its cooldown and a charge sound like, and
