@@ -29,7 +29,8 @@ pub trait Hooks {
     /// A mob is also asked during its own tick, before it is moved clear of blocks, when it grows
     /// up or a goat starts or ends a long jump. `host` is then the tick's view, as in
     /// `living_change_target`: it reads the mob directly, but reads that view does not carry
-    /// (such as `entity_is_on_fire`) answer `None`.
+    /// (such as `entity_is_on_fire` and `entity_team`) answer `None`. The answer is kept as any
+    /// other, so a mod that needs such a read calls `refresh_dimensions` after the tick.
     #[hook(
         side = "both",
         contract = "collect",
