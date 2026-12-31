@@ -14,6 +14,7 @@ CLICKS = [
     ('oak_boat', '', None, LOW, True),
     ('oak_boat', '', 'stick', LOW, True),
     ('oak_boat', f'Passengers:[{PIG},{PIG}]', None, LOW, False),
+    ('oak_boat', 'Tags:["throws_off"]', None, LOW, True),  # a reward takes the player off again
     ('oak_boat', '', 'lead', LOW, True),
     ('oak_boat', LED, None, LOW, True),  # taken off its lead
     ('oak_boat', LED, 'stick', LOW, True),  # the same, and the stick is not what the click used
@@ -22,6 +23,7 @@ CLICKS = [
     ('oak_chest_boat', f'Passengers:[{PIG}]', 'stick', LOW, True),  # no seat left: its chest opens
     ('minecart', '', None, LOW, True),
     ('minecart', '', 'stick', LOW, True),
+    ('minecart', 'Tags:["throws_off"]', None, LOW, True),
     ('minecart', f'Passengers:[{PIG}]', None, LOW, False),
     ('chest_minecart', '', None, LOW, True),
     ('hopper_minecart', '', 'stick', LOW, True),
@@ -69,6 +71,8 @@ def advancements():
         return {'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': predicate}
     stick = '{Item:{id:"minecraft:stick"}}'
     return {f'{SPACE}:any': click(), f'{SPACE}:count': {**click(), 'rewards': {'function': f'{SPACE}:count'}},
+            f'{SPACE}:rides': {'criteria': {'ride': {'trigger': 'minecraft:started_riding'}},
+                               'rewards': {'function': f'{SPACE}:rides'}},
             f'{SPACE}:id_tag': click(entity=this({'minecraft:nbt': '{id:"minecraft:oak_boat"}'})),
             f'{SPACE}:empty_hand': click(item={'count': {'max': 0}}),
             f'{SPACE}:item_gone': click(player=this({'minecraft:equipment': {'mainhand': {'count': {'max': 0}}}})),
@@ -83,7 +87,8 @@ def advancements():
 
 
 def functions():
-    return {f'{SPACE}:count': f'scoreboard players add @s {SPACE} 1\nadvancement revoke @s only {SPACE}:count\n'}
+    return {f'{SPACE}:count': f'scoreboard players add @s {SPACE} 1\nadvancement revoke @s only {SPACE}:count\n',
+            f'{SPACE}:rides': 'execute if entity @e[tag=throws_off] run ride @s dismount\n'}
 
 
 def cases(cmd, setup):
@@ -122,7 +127,7 @@ def cases(cmd, setup):
         ops.append(cmd(f'/scoreboard players get @s {SPACE}', expect_result=int(taken)))
         ops.append(cmd(f'/execute if entity @s[advancements={{{SPACE}:any={str(taken).lower()}}}]', expect_result=1))
         ops += [cmd(f'/execute if entity @s[advancements={{{name}=true}}]') for name in sorted(advancements())
-                if name != f'{SPACE}:count']
+                if name not in (f'{SPACE}:count', f'{SPACE}:rides')]
         ops += setup('/ride @s dismount', '/kill @e[type=!player]', f'/fill {x} {y0} {z - 1} {x} {y0} {z} air')
         ops += [{'op': 'tick', 'n': 22}, *setup('/kill @e[type=!player]')]
     return ops + setup(f'/scoreboard objectives remove {SPACE}', '/clear @s', '/gamemode creative @s', '/advancement revoke @s everything',
