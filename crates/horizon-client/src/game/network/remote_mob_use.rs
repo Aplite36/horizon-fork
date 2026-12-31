@@ -301,7 +301,7 @@ impl Game<'_> {
             return stack.is_some_and(|s| s.custom_name().is_some());
         }
         if nautilus::is_nautilus(m.species()) && self.nautilus_food(m, item) {
-            return nautilus::food_swings(m, self.keys.held(Action::Sneak));
+            return nautilus::food_swings(m, self.remote_shift_down());
         }
         let dist_sq = self
             .player
