@@ -82,3 +82,39 @@ fn the_client_plays_the_dye_sound_for_a_wolfs_collar_and_not_for_a_cats() {
         }
     });
 }
+
+/// `AbstractNautilus.mobInteract` on a client: food ends the click, and the hand
+/// swings only when it ages a baby up, heals, or opens a tame adult's screen.
+#[test]
+#[ignore = "daily"]
+fn a_nautilus_that_only_consumes_its_food_does_not_swing_the_hand() {
+    with_client_game(|g| {
+        let (client, _server) = horizon_protocol::connection::Pipe::pair();
+        g.connect_local(client, "nautilus-food-test").unwrap();
+        let kind = g.res.mob_types().get("minecraft:nautilus").unwrap().clone();
+        // (item, baby, locked, tame, health, the hand swings)
+        for (item, baby, locked, tame, health, swings) in [
+            ("cod", true, false, false, 15.0, true),
+            ("cod", true, true, false, 15.0, false),
+            ("cod", true, true, false, 5.0, false),
+            ("golden_dandelion", true, true, false, 15.0, true),
+            ("pufferfish", false, false, false, 15.0, false),
+            ("cod", false, false, true, 15.0, false),
+            ("cod", false, false, true, 5.0, true),
+            ("stick", false, false, true, 15.0, true),
+        ] {
+            let at = horizon_core::geometry::Vec3::new(0.5, 64.0, 2.0);
+            let mut nautilus = horizon_client::mobs::Mob::new(7, kind.clone(), at, 0.0);
+            nautilus.extra.age = if baby { -24_000 } else { 0 };
+            nautilus.extra.age_locked = locked;
+            nautilus.extra.tame = tame;
+            nautilus.health = health;
+            g.mobs.clear();
+            g.mobs.push(nautilus);
+            g.inventory[g.selected] = Some(ItemStack::new(&format!("minecraft:{item}"), 1));
+            let case = format!("{item} baby={baby} locked={locked} tame={tame} health={health}");
+            assert!(g.remote_mob_takes(0, Hand::Main), "{case}");
+            assert_eq!(g.remote_mob_swings(0, Hand::Main), swings, "{case}");
+        }
+    });
+}
