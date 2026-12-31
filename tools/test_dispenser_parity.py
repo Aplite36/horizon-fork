@@ -660,7 +660,7 @@ def main():
     resources = lab.LOCAL / 'horizon-client' / lock['minecraft']['version']
     work = lab.LOCAL / 'dispenser-parity'
     work.mkdir(parents=True, exist_ok=True)
-    all_cases = list(cases(facts, args.count, args.seed, args.only))
+    all_cases = [{**case, 'heard': True} for case in cases(facts, args.count, args.seed, args.only)]
     (work / 'cases.jsonl').write_text(''.join(json.dumps(case) + '\n' for case in all_cases))
     classes = work / 'classes'
     classes.mkdir(exist_ok=True)
