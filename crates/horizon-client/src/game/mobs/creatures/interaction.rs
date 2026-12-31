@@ -151,10 +151,7 @@ impl Game<'_> {
             return Ok(true);
         }
         if self.interact_sulfur_cube(index, &item)? {
-            if let Some(stack) = &held {
-                let target = self.mob_entity(&self.mobs[index]);
-                self.trigger_item_entity("minecraft:player_interacted_with_entity", stack, &target);
-            }
+            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             return Ok(true);
         }

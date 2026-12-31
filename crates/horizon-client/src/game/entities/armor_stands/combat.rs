@@ -264,6 +264,10 @@ impl Game<'_> {
             self.swing_arm();
             return true;
         }
+        // `ArmorStand.interact`: a marker passes.
+        if self.armor_stands[i].marker {
+            return false;
+        }
         let a = &self.armor_stands[i];
         let slot = match &held {
             Some(h) => {

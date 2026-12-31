@@ -28,12 +28,14 @@ def advancements():
                 'minecraft:equipment': {'mainhand': {'items': f'minecraft:{bucket}'}}}}
             found[f'{SPACE}:{name}/holding_{bucket}'] = on(player=held)
             found[f'{SPACE}:{name}/item_{bucket}'] = on(item={'items': f'minecraft:{bucket}'})
+    found[f'{SPACE}:whisk/count'] = {
+        'criteria': {'on': {'trigger': 'minecraft:filled_bucket'}}, 'rewards': {'function': f'{SPACE}:whisk'}}
     return found
 
 
 def functions():
-    return {f'{SPACE}:{name}': f'scoreboard players add @s {SPACE}_{name} 1\n'
-                               f'advancement revoke @s only {SPACE}:{name}/count\n' for name in TRIGGERS}
+    return {f'{SPACE}:whisk': f'execute in the_nether run tp @e[tag={SPACE}_whisked] 8 100 8\n', **{f'{SPACE}:{name}': f'scoreboard players add @s {SPACE}_{name} 1\n'
+                               f'advancement revoke @s only {SPACE}:{name}/count\n' for name in TRIGGERS}}
 
 
 def cases(cmd, setup):
@@ -45,7 +47,11 @@ def cases(cmd, setup):
            cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
     ops += setup(*(f'/scoreboard objectives add {SPACE}_{name} dummy' for name in TRIGGERS))
     n = 0
-    for mob, nbt, bucket, filled in MOBS:
+    # The last scenes have a reward function that takes the mob to another level before the click ends. They check
+    # `filled_bucket` only.
+    whisked = [(mob, f'{nbt}{"," if nbt else ""}Tags:["{SPACE}_whisked"]', *buckets)
+               for mob, nbt, *buckets in (MOBS[0], MOBS[3])]
+    for mob, nbt, bucket, filled in MOBS + whisked:
         for _, mode, count, full in HANDS:
             n += 1
             uuid = f'{0x0c11e:08x}-0000-0000-0000-{n:012x}'
@@ -59,9 +65,10 @@ def cases(cmd, setup):
             ops += [{'op': 'tick', 'n': 2}, *setup('/advancement revoke @s everything'),
                     *setup(*(f'/scoreboard players set @s {SPACE}_{name} 0' for name in TRIGGERS)),
                     {'op': 'mob_interact', 'uuid': uuid}]
-            ops += [cmd(f'/scoreboard players get @s {SPACE}_{name}', expect_result=1) for name in TRIGGERS]
+            checked = ['filled'] if '_whisked' in nbt else list(TRIGGERS)
+            ops += [cmd(f'/scoreboard players get @s {SPACE}_{name}', expect_result=1) for name in checked]
             for name in sorted(advancements()):
-                if name.endswith((bucket, filled)) and not name.endswith('/count'):
+                if name.startswith(tuple(f'{SPACE}:{trigger}/' for trigger in checked)) and name.endswith((bucket, filled)) and not name.endswith('/count'):
                     ops.append(cmd(f'/execute if entity @s[advancements={{{name}=true}}]'))
             ops += setup('/kill @e[type=!player]')
             ops.append({'op': 'tick', 'n': 2})

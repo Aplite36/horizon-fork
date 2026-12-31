@@ -865,6 +865,7 @@ impl Game<'_> {
     /// The end of `Bucketable.bucketMobPickup`: `bucket` holds the mob and takes the place of the
     /// empty one in the hand, `filled_bucket` fires, and the mob leaves its lead and the level.
     pub(super) fn bucket_mob(&mut self, index: usize, bucket: &str) {
+        let id = self.mobs[index].id;
         let mut filled = ItemStack::new(bucket, 1);
         filled.extra = Some(std::sync::Arc::new(
             horizon_client::entity_nbt::bucket_components(&self.mobs[index]),
@@ -874,10 +875,11 @@ impl Game<'_> {
             filled = ItemStack::new("minecraft:air", 0);
         }
         self.trigger_item("minecraft:filled_bucket", &filled);
-        let id = self.mobs[index].id;
-        // Leashable.dropLeash, then discard.
+        // Leashable.dropLeash, then discard: a reward function may have taken the mob away.
         self.break_leash(id, true, false);
-        self.mobs[index].removed = true;
+        if let Some(mob) = self.mobs.iter_mut().find(|m| m.id == id) {
+            mob.removed = true;
+        }
         if let (Some(player), Some(name)) = (self.lan_acting_uuid, self.lan_acting_name.clone()) {
             let species = bucket.trim_end_matches("_bucket");
             self.native_player_bucket_entity(player, &name, id as i32, species);

@@ -39,6 +39,7 @@ CLICKS = [
     ('armor_stand', '', 'stick', LOW, False),  # it has no arms
     ('armor_stand', 'ShowArms:1b', 'stick', LOW, True),
     ('armor_stand', 'DisabledSlots:4144959', 'iron_helmet', LOW, False),
+    ('armor_stand', 'Marker:1b', 'iron_helmet', LOW, False),
     ('armor_stand', '', f'name_tag{NAME}', LOW, True),
     ('item_frame', '', 'stick', LOW, True),
     ('item_frame', '', None, LOW, False),
