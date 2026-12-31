@@ -9,7 +9,6 @@ ARMORER = 'VillagerData:{profession:"minecraft:armorer",level:1,type:"minecraft:
 CLICKS = [
     ('wandering_trader', '', 'villager_spawn_egg', True),
     ('wandering_trader', '', 'wandering_trader_spawn_egg', True),
-    ('wandering_trader', 'Age:-2000', 'villager_spawn_egg', False),
     ('villager', ARMORER, 'villager_spawn_egg[entity_data={id:"minecraft:cow"}]', True),
     ('villager', ARMORER, 'villager_spawn_egg', False),  # a baby villager instead
 ]
