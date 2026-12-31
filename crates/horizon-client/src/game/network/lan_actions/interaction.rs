@@ -1123,12 +1123,12 @@ impl Game<'_> {
             .map(|p| p.bounds())
     }
 
-    /// The fence of the knot whose entity id is `id` (`lan_assign_ids`), a summoned one too.
+    /// The fence of the knot whose entity id is `id` (`lan_assign_ids`).
     pub(super) fn knot_at_id(&self, id: i32) -> Option<[i32; 3]> {
-        let own = self.knot_ids.iter().map(|(&fence, &knot)| (knot, fence));
-        own.chain(self.loose_knots())
-            .find(|&(knot, _)| knot as i32 == id)
-            .map(|(_, fence)| fence)
+        self.knot_ids
+            .iter()
+            .find(|&(_, &knot)| knot as i32 == id)
+            .map(|(&fence, _)| fence)
     }
 
     /// `ServerGamePacketListenerImpl.handleUseItemOn` for guest `conn` (at `gi`) clicking

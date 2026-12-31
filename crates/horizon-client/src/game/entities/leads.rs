@@ -1180,7 +1180,7 @@ impl Game<'_> {
     }
     /// The knots that are entities whether or not a lead hangs on them, with their fences:
     /// summoned and loaded ones, and a server's.
-    pub(super) fn loose_knots(&self) -> impl Iterator<Item = (u32, [i32; 3])> + '_ {
+    fn loose_knots(&self) -> impl Iterator<Item = (u32, [i32; 3])> + '_ {
         let summoned = self.others.iter().filter(|o| o.knot_check.is_some());
         summoned
             .map(|o| (o.id, o.position.components().map(|v| v.floor() as i32)))

@@ -7,7 +7,6 @@ PIG = '{id:"minecraft:pig",NoAI:1b,Silent:1b}'
 HELMET = 'equipment:{head:{id:"minecraft:iron_helmet",count:1}}'
 LED = 'leash:{UUID:[I;-1608632253,-450807400,-1786055591,-2146546415]}'  # by the harness player
 NAME = '[minecraft:custom_name="Bob"]'
-KNOT = 'on the fence'
 # (kind, summon NBT, item in the main hand or None, height of the click, whether the entity takes the click)
 CLICKS = [
     ('interaction', 'width:1f,height:1f', None, LOW, True),
@@ -48,11 +47,15 @@ CLICKS = [
     ('glow_item_frame', '', 'stick', LOW, True),
     ('cushion', '', None, LOW, True),
     ('cushion', '', 'stick', LOW, True),
-    ('leash_knot', '', None, LOW, False),
-    ('leash_knot', KNOT, None, LOW, True),  # its pig is taken by the player
-    ('leash_knot', KNOT, 'shears', LOW, True),
+    ('cushion', f'Passengers:[{PIG}]', None, LOW, False),
+    # The knot a pig's lead makes; the NBT is that of a second pig.
+    ('leash_knot', '', None, LOW, True),  # the player takes the pig
+    ('leash_knot', '', 'lead', LOW, True),
+    ('leash_knot', '', 'shears', LOW, True),
+    ('leash_knot', LED, None, LOW, True),  # the player's own pig is tied to it
     ('text_display', '', None, LOW, False),
 ]
+SPECTATED = [('oak_boat', '', None, LOW, False), ('leash_knot', '', None, LOW, False)]
 ITEMS = sorted({item.split('[')[0].split()[0] for _, _, item, _, _ in CLICKS if item})
 SPACE = 'entity_clicks'
 
@@ -64,7 +67,9 @@ def advancements():
     def this(predicate):
         return {'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': predicate}
     stick = '{Item:{id:"minecraft:stick"}}'
-    return {f'{SPACE}:any': click(), f'{SPACE}:empty_hand': click(item={'count': {'max': 0}}),
+    return {f'{SPACE}:any': click(), f'{SPACE}:count': {**click(), 'rewards': {'function': f'{SPACE}:count'}},
+            f'{SPACE}:id_tag': click(entity=this({'minecraft:nbt': '{id:"minecraft:oak_boat"}'})),
+            f'{SPACE}:empty_hand': click(item={'count': {'max': 0}}),
             f'{SPACE}:item_gone': click(player=this({'minecraft:equipment': {'mainhand': {'count': {'max': 0}}}})),
             f'{SPACE}:aboard': click(player=this({'minecraft:vehicle': {}})),
             f'{SPACE}:boarded': click(entity=this({'minecraft:passenger': {'minecraft:entity_type': 'minecraft:player'}})),
@@ -76,6 +81,10 @@ def advancements():
                for kind in sorted({kind for kind, *_ in CLICKS})}}
 
 
+def functions():
+    return {f'{SPACE}:count': f'scoreboard players add @s {SPACE} 1\nadvancement revoke @s only {SPACE}:count\n'}
+
+
 def cases(cmd, setup):
     """`ServerGamePacketListenerImpl.handleInteract` fires the trigger for every `InteractionResult.Success`, whatever
     entity answers it, with the stack as it was before the click, and the player and the entity as the click left them.
@@ -85,29 +94,35 @@ def cases(cmd, setup):
     chunk = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-2, 3) for dz in range(-2, 3)]
     ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
            cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
-    ops += setup('/gamemode survival @s')
-    for n, (kind, nbt, item, height, taken) in enumerate(CLICKS, 1):
+    ops += setup(f'/scoreboard objectives add {SPACE} dummy')
+    clicks = [('survival', *click) for click in CLICKS] + [('spectator', *click) for click in SPECTATED]
+    for n, (mode, kind, nbt, item, height, taken) in enumerate(clicks, 1):
         uuid = f'{0x0c11d:08x}-0000-0000-0000-{n:012x}'
-        ops += setup(f'/tp @s {x}.5 {y0} {z + 3}.0', '/clear @s')
+        ops += setup(f'/gamemode {mode} @s', f'/tp @s {x}.5 {y0} {z + 3}.0', '/clear @s')
+        click = {'uuid': uuid}
         where, more = f'{x}.5 {y0} {z}.5', nbt
         if 'frame' in kind:
             ops += setup(f'/setblock {x} {y0} {z - 1} stone')
             more = f'Facing:3b,block_pos:[I;{x},{y0},{z}]' + (f',{nbt}' if nbt else '')
         elif kind == 'leash_knot':
             ops += setup(f'/setblock {x} {y0} {z} oak_fence')
-            where, more = f'{x}.5 {y0}.375 {z}.5', f'block_pos:[I;{x},{y0},{z}]'
-        ops.append(cmd(f'/summon {kind} {where} {{UUID:[I;{0x0c11d},0,0,{n}]{"," + more if more else ""}}}',
-                       expect_result=1))
-        if nbt == KNOT:
-            ops.append(cmd(f'/summon pig {x + 2}.5 {y0} {z}.5 {{NoAI:1b,Silent:1b,leash:[I;{x},{y0},{z}]}}',
+            click = {'knot': [x, y0, z]}
+            for dx, leash in ((2, f'leash:[I;{x},{y0},{z}]'), (-2, nbt)):
+                if leash:
+                    ops.append(cmd(f'/summon pig {x + dx}.5 {y0} {z}.5 {{NoAI:1b,Silent:1b,{leash}}}', expect_result=1))
+        if kind != 'leash_knot':
+            ops.append(cmd(f'/summon {kind} {where} {{UUID:[I;{0x0c11d},0,0,{n}]{"," + more if more else ""}}}',
                            expect_result=1))
         if item:
             ops += setup(f'/item replace entity @s weapon.mainhand with {item}')
-        ops += [{'op': 'tick', 'n': 2}, *setup('/advancement revoke @s everything'),
-                {'op': 'entity_interact', 'uuid': uuid, 'at': [0.0, height, 0.0]}]
+        ops += [{'op': 'tick', 'n': 2},
+                *setup('/advancement revoke @s everything', f'/scoreboard players set @s {SPACE} 0'),
+                {'op': 'entity_interact', **click, 'at': [0.0, height, 0.0]}]
+        ops.append(cmd(f'/scoreboard players get @s {SPACE}', expect_result=int(taken)))
         ops.append(cmd(f'/execute if entity @s[advancements={{{SPACE}:any={str(taken).lower()}}}]', expect_result=1))
-        ops += [cmd(f'/execute if entity @s[advancements={{{name}=true}}]') for name in sorted(advancements())]
+        ops += [cmd(f'/execute if entity @s[advancements={{{name}=true}}]') for name in sorted(advancements())
+                if name != f'{SPACE}:count']
         ops += setup('/ride @s dismount', '/kill @e[type=!player]', f'/fill {x} {y0} {z - 1} {x} {y0} {z} air')
         ops += [{'op': 'tick', 'n': 22}, *setup('/kill @e[type=!player]')]
-    return ops + setup('/clear @s', '/gamemode creative @s', '/advancement revoke @s everything',
+    return ops + setup(f'/scoreboard objectives remove {SPACE}', '/clear @s', '/gamemode creative @s', '/advancement revoke @s everything',
                        f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} air', f'/forceload remove {x0} {z0}')

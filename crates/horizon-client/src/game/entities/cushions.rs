@@ -380,18 +380,13 @@ impl Game<'_> {
             return false;
         }
         let id = self.cushions[i].id;
-        let occupied = self.riding == Some(id)
-            || self
-                .lan
-                .as_ref()
-                .is_some_and(|h| h.hub.guests.iter().any(|g| g.vehicle == Some(id)));
         // `Cushion.interact`: an occupied cushion (`isVehicle`) passes.
-        if occupied {
+        if self.seat_counts(id).0 != 0 {
             return false;
         }
+        let used = self.held().cloned();
         self.sit_on_cushion(id);
         // `SUCCESS_SERVER`, or `CONSUME` when the player did not sit down.
-        let used = self.held().cloned();
         self.entity_took_click(super::commands::Target::Cushion(id), used.as_ref());
         true
     }

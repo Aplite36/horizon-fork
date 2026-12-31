@@ -237,7 +237,7 @@ impl Game<'_> {
         entity: commands::Target,
     ) -> horizon_client::advancements::EntityView {
         let mut view = self.entity_view_of(entity);
-        view.nbt = self.predicate_nbt(|game| game.command_target_nbt(entity));
+        view.nbt = self.predicate_nbt(|game| game.entity_tag_to_compare(entity));
         view
     }
 
