@@ -467,6 +467,10 @@ impl Game<'_> {
                     let cart = self.carts.iter().find(|c| c.id == id)?;
                     Some(Box::new(self.object_entity(Target::Cart(cart.id))))
                 })
+                .or_else(|| {
+                    let cushion = self.cushions.iter().find(|c| c.id == id)?;
+                    Some(Box::new(self.object_entity(Target::Cushion(cushion.id))))
+                })
         });
         let slots = slots_asked.then(|| {
             player_slot_map(

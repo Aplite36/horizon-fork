@@ -520,8 +520,8 @@ impl Game<'_> {
         }
     }
 
-    /// `Entity.interact`'s lead part for the boat at `i`; whether it took
-    /// the click.
+    /// `Entity.interact`'s lead part for the boat at `i`: the item context when
+    /// it took the click.
     pub(super) fn interact_boat_leash(&mut self, i: usize) -> Option<LeashInteraction> {
         let item = self.held().map(|s| s.item.to_string());
         let c = center(&self.boats[i]);
