@@ -245,7 +245,7 @@ impl Game<'_> {
             _ => false,
         }
     }
-    /// `AbstractNautilus.isFood`.
+    /// [`nautilus::is_food`] with the loaded taming items.
     fn nautilus_food(&self, m: &Mob, item: &str) -> bool {
         let taming: Vec<String> = self
             .res
