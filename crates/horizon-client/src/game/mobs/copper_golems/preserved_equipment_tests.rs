@@ -82,8 +82,7 @@ fn preserved_equipment_drops_from_every_slot() {
 }
 
 /// Statue conversion drops the carried stack itself: a count-1 tracked held
-/// stack keeps its provenance id on the ground, instead of the plain stack
-/// the generic port synthesizes for it.
+/// stack keeps its provenance id on the ground.
 #[test]
 #[ignore = "daily"]
 fn a_tracked_held_stack_keeps_its_identity_on_statue_conversion() {
