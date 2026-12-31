@@ -1082,19 +1082,29 @@ impl Game<'_> {
         pos: [f64; 3],
         result: &mut mod_api::Despawn,
     ) {
-        // The despawn check needs no mod goal of its own, but the goal view is
-        // what resolves a handle in a tick that has lent its list: stand the
-        // game in as its goal host for this call only.
+        self.with_tick_view(mob, world, |host| {
+            super::native_hooks::NativeHookHost { host }
+                .native_mob_despawn(dimension, entity, kind, pos, result);
+        });
+    }
+    /// Run `ask` with the tick's own read view of `mob` as its host. A hook
+    /// that is asked in a tick needs no mod goal of its own, but the goal view
+    /// is what resolves a handle in a tick that has lent its list: stand the
+    /// game in as its goal host for this call only.
+    pub(in crate::game) fn with_tick_view<R>(
+        &self,
+        mob: &mut Mob,
+        world: &MobWorld<'_>,
+        ask: impl FnOnce(&dyn Host) -> R,
+    ) -> R {
         let mut world = world.clone();
         world.goal_host = Some(self as &dyn mobs::part_goals::GoalHost);
-        let context = GoalCx {
+        ask(&GoalCx {
             m: mob,
             w: &world,
             host: self,
             blows: None,
-        };
-        super::native_hooks::NativeHookHost { host: &context }
-            .native_mob_despawn(dimension, entity, kind, pos, result);
+        })
     }
     /// Dispatch a target change against the mob tick's scoped read view. The
     /// game has lent its mob list to the tick, so using `Game` itself as the

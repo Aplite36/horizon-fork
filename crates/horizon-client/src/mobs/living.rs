@@ -438,10 +438,14 @@ impl MobWorld<'_> {
     }
 }
 impl Mob {
-    /// `Entity.refreshDimensions` after growing from `old_w` by `old_h`: past
-    /// its first tick, a small mob whose box grew is moved to a free spot
+    /// `Entity.refreshDimensions` after growing from `old_w` by `old_h`: the
+    /// `entity_size` hook answers for the new size, then, past its first tick,
+    /// a small mob whose box grew is moved to a free spot
     /// ([`fudge_position_after_size_change`](Self::fudge_position_after_size_change)).
     pub fn refresh_dimensions_after(&mut self, w: &MobWorld, old_w: f64, old_h: f64) {
+        if let Some(hooks) = w.mob_hooks {
+            hooks.entity_size(self, w);
+        }
         let (new_w, new_h, _) = self.dims();
         let small = new_w <= 4.0 && new_h <= 4.0;
         if self.age == 0 || self.no_physics() || !small || !(new_w > old_w || new_h > old_h) {

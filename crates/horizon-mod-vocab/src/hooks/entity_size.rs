@@ -13,7 +13,9 @@ pub trait Hooks {
     /// work while allowing sizes larger than naturally occurring vanilla entities. `host`
     /// reads the side that asks; the entity may be new, so read only what you need of it.
     ///
-    /// Asked on the server for its mobs (before and after their ticks), for each LAN guest's
+    /// Asked on the server for its mobs (before and after their ticks, and during a mob's own tick
+    /// when it grows up or a goat starts or ends a long jump, before the mob is moved clear of blocks; the
+    /// host then reads that mob as it is now), for each LAN guest's
     /// player (once a tick), and before each tick for every other simulated entity family
     /// (dropped items, experience orbs, boats, minecarts, projectiles, armor stands, primed
     /// TNT, falling blocks, firework rockets, thrown tridents, paintings, item frames, and

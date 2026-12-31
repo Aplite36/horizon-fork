@@ -1,0 +1,2 @@
+horizon-client game::entity_sizes::tests::a_horse_that_a_mod_keeps_small_grows_up_beside_a_wall_without_moving lib daily resources
+horizon-client game::entity_sizes::tests::a_horse_that_a_mod_keeps_small_grows_up_and_stays_in_its_boat lib daily resources

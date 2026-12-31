@@ -114,6 +114,7 @@ impl Game<'_> {
                     mod_api::HookId::EntityMobGriefing,
                     mod_api::HookId::LivingVisibility,
                     mod_api::HookId::LivingChangeTarget,
+                    mod_api::HookId::EntitySize,
                 ]
                 .into_iter()
                 .any(mod_api::__private::listened)
