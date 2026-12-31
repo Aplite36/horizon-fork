@@ -791,6 +791,10 @@ impl Game<'_> {
             let full = count == b.max_passengers();
             let delta = b.delta_rotation;
             let boat_box = b.bounds();
+            // The boat's getBbWidth; a client's copy keeps its answer apart from the boat.
+            let width = self
+                .client_copy_answer(id, b.vanilla_dims())
+                .map_or(b.width(), |size| size[0]);
             let ridden = horizon_client::motion::RiddenBoat {
                 under_water: b.under_water(),
                 max_y: boat_box.max_position().y,
@@ -802,8 +806,7 @@ impl Game<'_> {
                     let m = &self.mobs[j];
                     let animal = is_animal(m.species());
                     // Another player's too, on a server's client.
-                    // AbstractBoat's box is 1.375 wide.
-                    let offset = riders::vehicle_attachment(m, 1.375);
+                    let offset = riders::vehicle_attachment(m, width);
                     let index = listed
                         .iter()
                         .position(|&p| p == m.id)
