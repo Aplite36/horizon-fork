@@ -475,7 +475,7 @@ impl Game<'_> {
             // dropAllDeathLoot, so the mods hear it with the rest. It is
             // `spawnAtLocation` with no offset: at the golem's feet.
             let feet = [m.position.x, m.position.y, m.position.z];
-            let equipment = Self::golem_preserved_equipment(m);
+            let equipment = drops::drop_preserved_equipment(m);
             if let Some(mint) = &mut mint {
                 mint.transfers.get_mut().extend(equipment.iter().cloned());
             }
