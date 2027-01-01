@@ -156,14 +156,6 @@ impl Entity for Mob {
             ThunderHit::Untouched
         }
     }
-    /// The kind's own size, as the strike has always read it.
-    fn thunder_bounds(&self) -> Aabb {
-        let (p, w) = (self.position, self.kind.width / 2.0);
-        Aabb::new(
-            Vec3::new(p.x - w, p.y, p.z - w),
-            Vec3::new(p.x + w, p.y + self.kind.height, p.z + w),
-        )
-    }
 }
 
 /// `Entity.setOnGroundWithMovement` also applies to an external shove, even
@@ -496,7 +488,7 @@ impl Entity for Minecart {
     fn bounds(&self) -> Aabb {
         Minecart::bounds(self)
     }
-    /// `tick_blocks` sweeps minecarts along with the players.
+    /// `Game::tick_contacts` sweeps minecarts itself.
     fn sweeps_blocks_inside(&self) -> bool {
         false
     }
@@ -781,6 +773,17 @@ impl Entity for Projectile {
             arrow.fall_distance = 0.0;
         }
     }
+    /// A llama spit never calls `applyEffectsFromBlocks`, and an arrow
+    /// without physics is not affected by blocks (`Entity.isAffectedByBlocks`).
+    fn sweeps_blocks_inside(&self) -> bool {
+        match &self.arrow {
+            Some(arrow) => !arrow.no_physics,
+            None => self.applies_block_effects(),
+        }
+    }
+    fn moves_by_set_pos(&self) -> bool {
+        true
+    }
     fn portal_after_move(&self) -> bool {
         !matches!(
             self.kind,
@@ -1038,6 +1041,9 @@ impl Entity for ThrownTrident {
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
     }
+    fn moves_by_set_pos(&self) -> bool {
+        true
+    }
     fn portal_after_move(&self) -> bool {
         true
     }
@@ -1105,7 +1111,7 @@ impl Entity for ThrownTrident {
     fn piston_slime_bounce(&mut self, movement: Direction) {
         ThrownTrident::piston_slime_bounce(self, movement);
     }
-    /// `GameLevel::tick_blocks` sweeps tridents itself.
+    /// `Game::tick_contacts` sweeps tridents itself.
     fn sweeps_blocks_inside(&self) -> bool {
         false
     }

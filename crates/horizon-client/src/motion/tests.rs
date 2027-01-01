@@ -49,22 +49,22 @@ fn horizontal_collision_minor_by_angle() {
     // Yaw 0 looks along +z; forward input.
     let fwd = [0.0, 1.0];
     assert!(horizontal_collision_minor(
-        0.0,
+        (0.0, 1.0),
         fwd,
         Vec3::new(0.02, 0.0, 0.2)
     ));
     assert!(!horizontal_collision_minor(
-        0.0,
+        (0.0, 1.0),
         fwd,
         Vec3::new(0.2, 0.0, 0.05)
     ));
     assert!(!horizontal_collision_minor(
-        0.0,
+        (0.0, 1.0),
         fwd,
         Vec3::new(0.0, 0.0, 0.0)
     ));
     assert!(!horizontal_collision_minor(
-        0.0,
+        (0.0, 1.0),
         [0.0, 0.0],
         Vec3::new(0.0, 0.0, 0.2)
     ));
@@ -2828,11 +2828,14 @@ fn resident_water_and_lava_are_not_treated_as_air() {
     let extra = horizon_core::nbt::Tag::compound([
         ("Fire", horizon_core::nbt::Tag::Short(160)),
         ("Air", horizon_core::nbt::Tag::Short(8)),
+        ("HurtTime", horizon_core::nbt::Tag::Short(6)),
     ]);
     let mut level = crate::save::Level {
         health: 13.0,
         food: 11,
         saturation: 2.25,
+        food_exhaustion: 1.5,
+        food_tick_timer: 33,
         player_extra: Some(extra),
         flying: true,
         ..Default::default()
@@ -2850,6 +2853,14 @@ fn resident_water_and_lava_are_not_treated_as_air() {
             w.player.health.food.saturation
         ),
         (13.0, 11, 2.25)
+    );
+    assert_eq!(
+        (
+            w.player.health.food.exhaustion,
+            w.player.health.food.timer,
+            w.player.health.hurt.hurt_time
+        ),
+        (1.5, 33, 6)
     );
     let mut respawn = PlayerMotion::new(resources, Vec3::new(20.5, 4.0, 20.5)).unwrap();
     respawn.load_saved_state_once(&mut pending, &level).unwrap();
@@ -3939,4 +3950,26 @@ fn predict_player_displacement_off_platform_clears_ground_and_supporting_block()
     assert!(!player.ground.on_ground);
     assert_eq!(player.ground.supporting_block, None);
     assert!(!player.ground.on_ground_no_blocks);
+}
+
+#[test]
+fn diagonal_walk_uses_the_connected_versions_yaw() {
+    // First forward packet from rest at (18.5, 70, 0.5), yaw -45, on stone.
+    // 26.3 and 1.21.11 quantize cosine one entry below positive 45 degrees.
+    let first_z = |version, yaw| {
+        let input = Vec3::new(0.0, 0.0, f64::from(0.98_f32));
+        0.5 + living_air::input_vector_with_rotation(
+            input,
+            0.1,
+            movement_trig(version).sin_cos(yaw),
+        )
+        .z
+    };
+    // Earlier versions scale in float, so -45 lands on an exact index.
+    assert_eq!(first_z(ServerVersion::V1_21_8, -45.0), 0.5692964657516201);
+    assert_eq!(first_z(ServerVersion::V1_21_8, 31.7), 0.5833834825797753);
+    assert_eq!(first_z(ServerVersion::V26_3, -45.0), 0.5692898242442431);
+    assert_eq!(first_z(ServerVersion::V1_21_11, -45.0), 0.5692898242442431);
+    assert_eq!(first_z(ServerVersion::V26_4, -45.0), 0.5692964657516201);
+    assert_eq!(first_z(ServerVersion::Current, -45.0), 0.5692964657516201);
 }

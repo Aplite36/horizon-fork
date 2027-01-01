@@ -263,13 +263,12 @@ impl Game<'_> {
             if hit {
                 killed = !t.alive();
                 // The hurt or death sound the mob raised.
-                let center = t.center();
                 for event in std::mem::take(&mut t.outbox) {
                     match event {
-                        MobEvent::Sound(s, _, volume, pitch) => {
-                            self.audio.play(&full_id(s), Some(center), volume, pitch);
-                        }
                         // Entity.playSound: where the event recorded it (the feet).
+                        MobEvent::Sound(s, at, volume, pitch) => {
+                            self.audio.play(&full_id(s), Some(at), volume, pitch);
+                        }
                         MobEvent::SourcedSound(s, sound_source, at, volume, pitch) => {
                             self.audio.play_on(
                                 sound_source.index(),
@@ -295,12 +294,13 @@ impl Game<'_> {
         for (at, velocities) in infested {
             self.spawn_infested(at, velocities);
         }
+        // Axolotl.playAttackSound: playSound(AXOLOTL_ATTACK), once the bite hurt.
         if hurt
             && let Some(Who::Mob(attacker)) = source.attacker
             && let Some(m) = self
                 .mobs
                 .iter()
-                .find(|m| m.id == attacker && m.species() == Species::Axolotl)
+                .find(|m| m.id == attacker && m.species() == Species::Axolotl && !m.silent)
         {
             self.audio.play(
                 "minecraft:entity.axolotl.attack",
@@ -754,13 +754,34 @@ impl Game<'_> {
         self.give_player_effect("minecraft:wither", 40, 0);
     }
     pub(in crate::game) fn hurt_player_by(&mut self, damage_type: &str, amount: f32) {
+        self.hurt_player_caused_by(damage_type, amount, None);
+    }
+    /// [`Self::hurt_player_by`] with the living non-player that caused the damage
+    /// (`DamageSource.getEntity`), when there is one: the difficulty then scales it
+    /// (`DamageSource.scalesWithDifficulty`).
+    pub(in crate::game) fn hurt_player_caused_by(
+        &mut self,
+        damage_type: &str,
+        amount: f32,
+        cause: Option<u32>,
+    ) {
         let attack = self.current_attack();
         let events_before = self.player.as_ref().map_or(0, |p| p.events.len());
         let source = self.health_resources.damage.id(damage_type);
         if self.player.is_some()
             && let Some(id) = source
         {
-            let _ = self.hurt_player_equipment(id, amount, None, false, 0, false, &attack, None);
+            let causing = cause.map_or(0, |id| id as i32);
+            let _ = self.hurt_player_equipment(
+                id,
+                amount,
+                None,
+                cause.is_some(),
+                causing,
+                false,
+                &attack,
+                None,
+            );
         }
         let recorded = self
             .player

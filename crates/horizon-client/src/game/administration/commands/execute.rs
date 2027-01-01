@@ -129,9 +129,14 @@ pub(in crate::game) struct ExecState {
     pub callback: Option<Option<(bool, i32)>>,
     /// The innermost function frame's `return`.
     pub returned: Option<Option<i32>>,
+    /// The `execute` chains and functions running, each of which holds command sources
+    /// (left_entities.rs).
+    pub source_frames: u32,
     /// Function IDs in execution order, with the active frame last.
     pub functions: Vec<String>,
     pub prepared_function: Option<super::super::functions::PreparedFunctionCall>,
+    /// `/debug function` is tracing (`ExecutionControl.tracer`).
+    pub tracing: bool,
     /// Original input for the active parsed mod command, including any execute prefix.
     pub native_command_input: Option<String>,
     /// The leaf text of the mod command whose `run_mod_command` listeners run
@@ -212,6 +217,9 @@ impl Game<'_> {
         }
     }
     pub(in crate::game) fn target_rotation(&self, t: Target) -> [f32; 2] {
+        if let Some(left) = self.left_entity(t) {
+            return left.rotation;
+        }
         match t {
             Target::Player => [self.yaw, self.pitch],
             Target::Guest(conn) => self
@@ -395,6 +403,9 @@ impl Game<'_> {
         }
     }
     pub(in crate::game) fn target_eye_height(&self, t: Target) -> f64 {
+        if let Some(left) = self.left_entity(t) {
+            return left.eye_height;
+        }
         match t {
             Target::Player => self
                 .player
@@ -638,6 +649,10 @@ impl Game<'_> {
             .int_at(horizon_client::gamerules::vanilla::MAX_COMMAND_SEQUENCE_LENGTH)
             .max(1) as u32;
         if self.exec.commands > limit {
+            // `ExecutionContext.runCommandQueue`, once for everything the first command ran.
+            if self.exec.commands - 1 == limit {
+                log::info!("Command execution stopped due to limit (executed {limit} commands)");
+            }
             return Err(err("command.failed", &[]));
         }
         match root.literals.first().map(String::as_str) {
@@ -806,8 +821,14 @@ impl Game<'_> {
     }
 
     /// ExecuteCommand: `ctx` is the context holding the `execute` literal.
-    #[inline(never)]
     pub(in crate::game) fn run_execute(&mut self, ctx: &Context) -> R<i32> {
+        let frame = self.hold_sources();
+        let result = self.run_execute_sources(ctx);
+        self.release_sources(frame);
+        result
+    }
+    #[inline(never)]
+    fn run_execute_sources(&mut self, ctx: &Context) -> R<i32> {
         // BuildContexts: a modifier may not bring the sources to this many.
         let fork_limit =
             self.ui
@@ -1029,6 +1050,11 @@ impl Game<'_> {
             return Err(err("command.unknown.command", &[]));
         };
         let last = command.last_child();
+        // `TraceCustomExecutor.runGuarded` refuses to run as a `return run`;
+        // its error leaves the function frame alone.
+        if last.command == Some("debug") && last.literals.iter().any(|l| l == "function") {
+            return Err(err("commands.debug.function.noReturnRun", &[]));
+        }
         let result = self.run_chain(command, last);
         // The command's own callbacks do not fire; the function frame gets
         // its result instead.
@@ -1242,8 +1268,31 @@ impl Game<'_> {
         let Some(entity) = s.entity else {
             return Vec::new();
         };
-        let found: Vec<Target> = match c.literals.last().map(String::as_str) {
-            Some("owner") => match entity {
+        let Some(relation) = c.literals.last() else {
+            return Vec::new();
+        };
+        let found = match self.left_entity(entity) {
+            Some(left) => left.related(relation),
+            None => self.related(relation, entity),
+        };
+        found
+            .into_iter()
+            // Not Entity.isRemoved: a dead player's body leaves its level.
+            .filter(|t| {
+                self.left_entity(*t).is_none()
+                    && self.target_position(*t).is_some()
+                    && !self.player_body_removed(*t)
+            })
+            .map(|t| Source {
+                entity: Some(t),
+                ..s
+            })
+            .collect()
+    }
+    /// The entities `on <relation>` reaches from `entity`, in the level in place.
+    pub(in crate::game) fn related(&mut self, relation: &str, entity: Target) -> Vec<Target> {
+        match relation {
+            "owner" => match entity {
                 // OwnableEntity.getOwner → EntityReference.getLivingEntity:
                 // a marker or a display with that UUID is not an owner.
                 Target::Mob(id) => self
@@ -1262,7 +1311,7 @@ impl Game<'_> {
             },
             // Leashable.getLeashHolder: the server's resolved holder, not a
             // saved UUID that is still waiting for tickLeash to restore it.
-            Some("leasher") => {
+            "leasher" => {
                 let leash =
                     match entity {
                         Target::Mob(id) => self.mobs.iter().find(|m| m.id == id).and_then(|m| {
@@ -1291,7 +1340,7 @@ impl Game<'_> {
             }
             // TraceableEntity.getOwner: who shot a projectile, who threw an
             // item, who summoned a vex, who lit a TNT.
-            Some("origin") => match entity {
+            "origin" => match entity {
                 Target::Projectile(id) => self
                     .creatures
                     .projectiles
@@ -1357,8 +1406,8 @@ impl Game<'_> {
                     .collect(),
                 _ => Vec::new(),
             },
-            Some("vehicle") => self.passenger_vehicle_target(entity).into_iter().collect(),
-            Some("passengers") => {
+            "vehicle" => self.passenger_vehicle_target(entity).into_iter().collect(),
+            "passengers" => {
                 let mut passengers = self.player_passengers(entity);
                 if let Some(id) = super::super::native_entities::target_id(entity) {
                     passengers.extend(
@@ -1369,14 +1418,14 @@ impl Game<'_> {
                 }
                 passengers
             }
-            Some("controller") => match entity {
+            "controller" => match entity {
                 Target::Mob(id) if self.mobs.iter().any(|m| m.id == id && m.rider.is_some()) => {
                     vec![Target::Player]
                 }
                 _ => Vec::new(),
             },
-            Some("target") | Some("attacker") => {
-                let attacker = c.literals.last().is_some_and(|l| l == "attacker");
+            "target" | "attacker" => {
+                let attacker = relation == "attacker";
                 match entity {
                     Target::Mob(id) => self
                         .mobs
@@ -1430,16 +1479,7 @@ impl Game<'_> {
                 }
             }
             _ => Vec::new(),
-        };
-        found
-            .into_iter()
-            // Not Entity.isRemoved: a dead player's body leaves its level.
-            .filter(|t| self.target_position(*t).is_some() && !self.player_body_removed(*t))
-            .map(|t| Source {
-                entity: Some(t),
-                ..s
-            })
-            .collect()
+        }
     }
     /// `TraceableEntity.getOwner` for the entities that keep their owner as a
     /// UUID (`EntityReference`), looked up now: an owner who left is nobody.

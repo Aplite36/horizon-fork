@@ -9,6 +9,7 @@ use horizon_client::{
     join_seq::JoinList,
     mesher::Vertex,
     mobs::{Mob, Species, Who, sulfur_cube},
+    sound_engine::{BLOCKS, PLAYERS},
     text::Text,
 };
 use horizon_core::position::BlockPos;
@@ -95,10 +96,20 @@ impl Game<'_> {
         out.len() > start
     }
 
+    /// `Entity.playSound(sound)`: volume and pitch 1 at the cube's feet,
+    /// nothing from a silent one.
     fn sulfur_sound(&mut self, index: usize, sound: &str) {
-        let at = self.mobs[index].center();
-        self.audio
-            .play(&format!("minecraft:{sound}"), Some(at), 1.0, 1.0);
+        let m = &self.mobs[index];
+        if !m.silent {
+            let feet = [m.position.x, m.position.y, m.position.z];
+            self.audio.play_on(
+                m.sound_source().index(),
+                &format!("minecraft:{sound}"),
+                Some(feet),
+                1.0,
+                1.0,
+            );
+        }
     }
     /// Spit the swallowed block out on top (`EntityAttachment.PASSENGER`).
     fn eject_sulfur_block(&mut self, index: usize) {
@@ -134,7 +145,10 @@ impl Game<'_> {
             // AgeableMob.ageUp: a grown cube is size 2 (SulfurCube.ageBoundaryReached).
             horizon_client::mobs::ai::age_up(m, secs as i32, false);
             self.use_player_item();
-            self.sulfur_sound(index, "entity.small_sulfur_cube.eat");
+            // SulfurCube.playEatingSound: makeSound.
+            let mut events = Vec::new();
+            self.mobs[index].voice("entity.small_sulfur_cube.eat", &mut events);
+            self.handle_mob_events(events)?;
             return Ok(true);
         }
         if sulfur_cube::primed(m) {
@@ -151,6 +165,8 @@ impl Game<'_> {
                 self.send_overlay_message(message);
                 return Ok(false);
             }
+            let block = BlockPos::containing(self.mobs[index].position);
+            let block_center = [block.x, block.y, block.z].map(|v| f64::from(v) + 0.5);
             if sulfur_cube::prime(&mut self.mobs[index], false) {
                 // `primeTime` queued its primed sound and `PRIME_FUSE` in
                 // the cube's outbox; run them now, as the click lights the
@@ -158,10 +174,22 @@ impl Game<'_> {
                 let events = std::mem::take(&mut self.mobs[index].outbox);
                 self.handle_mob_events(events)?;
             }
-            if item == "minecraft:flint_and_steel" {
-                self.damage_held_tool();
-            } else {
+            // `FlintAndSteelItem.playSound` on the player's source, or
+            // `FireChargeItem.playSound` on BLOCKS, silent cube or not.
+            let fire_charge = item == "minecraft:fire_charge";
+            let pitch =
+                horizon_client::items::fire_starter_pitch(fire_charge, &mut self.world.random);
+            self.audio.play_on(
+                if fire_charge { BLOCKS } else { PLAYERS },
+                horizon_client::items::fire_starter_sound(fire_charge),
+                Some(block_center),
+                1.0,
+                pitch,
+            );
+            if fire_charge {
                 self.consume_held();
+            } else {
+                self.damage_held_tool();
             }
             self.award_stat("used", item, 1);
             return Ok(true);
@@ -174,14 +202,16 @@ impl Game<'_> {
             self.eject_sulfur_block(index);
             self.mobs[index].extra.ints[3] = sulfur_cube::PICKUP_TIMER;
             self.sulfur_sound(index, "entity.sulfur_cube.eject");
-            self.damage_held_tool();
             // gameEvent(SHEAR, player).
-            let at = self.mobs[index].position;
+            let (id, at) = (self.mobs[index].id, self.mobs[index].position);
             let ctx = self.who_context(Some(Who::Player), None);
             self.post_game_event("minecraft:shear", [at.x, at.y, at.z], ctx);
+            // Its reward function may take the cube to another level.
+            self.damage_held_tool();
             // CriteriaTriggers.PLAYER_SHEARED_EQUIPMENT with the body block.
-            if let Some(body) = sheared {
-                let target = self.mob_entity(&self.mobs[index]);
+            if let Some(body) = sheared
+                && let Some(target) = self.clicked_mob_entity(id)
+            {
                 self.trigger_item_entity(
                     "minecraft:player_sheared_equipment",
                     &ItemStack::new(&body, 1),
@@ -221,13 +251,7 @@ impl Game<'_> {
     /// (`SulfurCube.canBePickedUpWithBucket`: an empty bucket), as the water
     /// bucket's mobs are picked up in `interact_mob`.
     fn bucket_sulfur_cube(&mut self, index: usize) {
-        let m = &self.mobs[index];
-        self.audio.play(
-            "minecraft:item.bucket.fill_sulfur_cube",
-            Some(m.center()),
-            1.0,
-            1.0,
-        );
+        self.sulfur_sound(index, "item.bucket.fill_sulfur_cube");
         self.bucket_mob(index, "minecraft:sulfur_cube_bucket");
     }
     /// The resident sulfur cubes whose adopted body (`adopted_body`, the
@@ -511,7 +535,10 @@ mod tests {
     /// `SulfurCube.mobInteract` with flint and steel or a fire charge:
     /// `primeTime`'s primed sound and `PRIME_FUSE` go out with the click —
     /// the interact drains the cube's outbox itself, so neither waits for
-    /// the next mob tick's drain.
+    /// the next mob tick's drain. The lighter is heard after it, at the
+    /// centre of the cube's block and from a silent cube too:
+    /// `FlintAndSteelItem.playSound` on PLAYERS, `FireChargeItem.playSound`
+    /// on BLOCKS. A cube already lit takes no second click and no sound.
     #[test]
     #[ignore = "daily"]
     fn player_ignition_primes_a_sulfur_cube_at_once() {
@@ -525,12 +552,17 @@ mod tests {
                 .get("minecraft:sulfur_cube")
                 .unwrap()
                 .clone();
-            for (id, item) in [
-                (12, "minecraft:flint_and_steel"),
-                (13, "minecraft:fire_charge"),
+            let flint = ("minecraft:item.flintandsteel.use", 7);
+            let charge = ("minecraft:item.firecharge.use", 4);
+            for (id, item, silent, lighter) in [
+                (12, "minecraft:flint_and_steel", false, flint),
+                (13, "minecraft:fire_charge", false, charge),
+                (14, "minecraft:flint_and_steel", true, flint),
+                (15, "minecraft:fire_charge", true, charge),
             ] {
                 game.mobs.clear();
-                let mut mob = Mob::new(id, kind.clone(), Vec3::ZERO, 0.0);
+                let mut mob = Mob::new(id, kind.clone(), Vec3::new(-2.8, 64.0, 3.3), 0.0);
+                mob.silent = silent;
                 mob.extra.set_body(Some("minecraft:tnt".into()));
                 mob.extra.armor_attributes =
                     game.motion.attributes.create(&mob.kind.id).map(Box::new);
@@ -547,24 +579,27 @@ mod tests {
                     cube.outbox
                 );
                 let heard = game.audio.capture.take().unwrap_or_default();
-                assert_eq!(
-                    heard
-                        .iter()
-                        .filter(|s| s.event == "minecraft:entity.tnt.primed")
-                        .count(),
-                    1,
-                    "{item}: one primed sound with the click: {heard:?}"
-                );
+                let events: Vec<_> = heard.iter().map(|s| s.event.as_str()).collect();
+                let expected = ["minecraft:entity.tnt.primed", lighter.0];
+                assert_eq!(events, expected[usize::from(silent)..], "{item}");
+                let sound = heard.last().unwrap();
+                assert_eq!(sound.source, lighter.1, "{item}");
+                assert_eq!(sound.position, [-2.5, 64.5, 3.5], "{item}");
+                assert_eq!(sound.volume, 1.0, "{item}");
+                game.audio.capture = Some(Vec::new());
                 assert!(!game.interact_sulfur_cube(0, item).unwrap(), "{item}");
+                assert!(
+                    game.audio.capture.take().unwrap().is_empty(),
+                    "{item}: a lit cube takes no second click"
+                );
             }
         });
     }
 
     /// `SulfurCube.hurtServer`: a burning arrow and a burning thrown
     /// trident prime an explosive cube inside the hurt — the primed sound
-    /// already plays and the outbox is drained when the hit lands, before
-    /// the knockback's hit sound is due — while a trident that is not on
-    /// fire only knocks it.
+    /// already plays and the outbox is drained when the hit lands — while a
+    /// trident that is not on fire only knocks it.
     #[test]
     #[ignore = "daily"]
     fn burning_projectiles_prime_a_sulfur_cube_in_the_hurt() {

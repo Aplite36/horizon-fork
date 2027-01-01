@@ -2178,21 +2178,34 @@ impl Game<'_> {
             None
         };
         self.narrate_recipe_book(batch, book_type, button);
-        tooltip
+        // A narrow window's open book covers the menu, and its button with it.
+        let covered = batch.width < NARROW && self.book_open(book_type);
+        tooltip.or_else(|| self.book_button_tooltip(button, covered || canceled))
     }
-    /// `AbstractRecipeBookScreen`'s narratables: the book button (an
-    /// `ImageButton` without a message) and the `RecipeBookComponent`, which
-    /// narrates its recipe buttons, search box, filter and tabs while open.
+    /// `RecipeBookToggleButton`'s tooltip, while the pointer is on its `button`.
+    fn book_button_tooltip(&self, [x, y, w, h]: [f32; 4], hidden: bool) -> Option<BookTooltip> {
+        let hovered = !hidden && inside(self.cursor.pixel(), x, y, w, h);
+        hovered.then(|| {
+            let name = Text::translate("gui.recipebook.tooltip", &[]);
+            (vec![(name, u32::MAX)], None)
+        })
+    }
+    /// `AbstractRecipeBookScreen`'s narratables: the book button and the
+    /// `RecipeBookComponent`, which narrates its recipe buttons, search box,
+    /// filter and tabs while open.
     fn narrate_recipe_book(&self, batch: &HudBatch, book_type: BookType, button: [f32; 4]) {
         use horizon_client::widgets::{self, Narratable, key_of};
         if !widgets::narrating() {
             return;
         }
         // The button moves with the book: it keeps the focus a click gave it.
-        widgets::narratable(|| {
-            Narratable::button("", button, true).key(key_of(&"recipe_book/button"))
-        });
         let open = self.book_open(book_type);
+        widgets::narratable(|| {
+            let tr = |key: &str| horizon_client::screen_narrator::translate(key, &[]);
+            Narratable::toggle(tr("narrator.button.recipe_book"), button, open)
+                .hint(tr("gui.recipebook.tooltip"))
+                .key(key_of(&"recipe_book/button"))
+        });
         let (xo, yo) = self.book_origin(batch);
         let group = key_of(&"recipe_book");
         widgets::narratable(|| Narratable::group(open, [xo, yo, WIDTH, HEIGHT]).key(group));
@@ -2252,7 +2265,7 @@ impl Game<'_> {
         if let Some(search) = &ui.search {
             widgets::narratable(|| {
                 Narratable::edit_box(
-                    tr("itemGroup.search", &[]),
+                    tr("gui.recipebook.search_box", &[]),
                     search.value.clone(),
                     [xo + 25.0, yo + 13.0, 81.0, 14.0],
                 )
@@ -2262,8 +2275,8 @@ impl Game<'_> {
             });
         }
         widgets::narratable(|| {
-            // A CycleButton of no name that hides its label: ": <value>",
-            // the value's tooltip.
+            // A CycleButton that hides its label: "<name>: <value>", and the value alone
+            // for the one a click moves to. Its tooltip isn't narrated.
             let label = |filtering: bool| {
                 tr(
                     if !filtering {
@@ -2280,24 +2293,25 @@ impl Game<'_> {
                 )
             };
             let filtering = self.book_filtering(book_type);
-            let full = |filtering| tr("options.generic_value", &["", &label(filtering)]);
+            let name = tr("gui.recipebook.filter", &[]);
             Narratable::cycle(
-                full(filtering),
-                full(!filtering),
+                tr("options.generic_value", &[&name, &label(filtering)]),
+                label(!filtering),
                 [xo + 110.0, yo + 12.0, 26.0, 16.0],
                 true,
             )
-            .hint(label(filtering))
+            .without_tooltip()
             .key(key_of(&(group, "filter")))
             .in_group(group)
         });
-        for n in 0..ui.view.tabs.len() {
+        for (n, tab) in ui.view.tabs.iter().enumerate() {
             let (x, y) = self.tab_pos(xo, yo, n);
             let index = (n + 1).to_string();
             let total = ui.view.tabs.len().to_string();
             let pos = tr("narrator.position.tab", &[&index, &total]);
             widgets::narratable(|| {
-                Narratable::button("", [x, y, 35.0, 27.0], true)
+                let name = tr("gui.narrate.tab", &[&tr(&tab.name_key(), &[])]);
+                Narratable::named(name, [x, y, 35.0, 27.0], true)
                     .hint(pos.clone())
                     .key(key_of(&(group, "tab", n)))
                     .in_group(group)
@@ -2308,27 +2322,31 @@ impl Game<'_> {
         if pages > 1 {
             let current = (ui.page + 1).to_string();
             let total = pages.to_string();
-            let here = tr("gui.recipebook.page", &[&current, &total]);
+            let here = tr("narration.recipe_book.current_page", &[&current, &total]);
+            let turn = |key: &str| {
+                let button = tr("gui.narrate.button", &[&tr(key, &[])]);
+                widgets::join_for_narration(&[&button, &here])
+            };
             if ui.page > 0 {
                 widgets::narratable(|| {
-                    Narratable::button(
-                        tr("gui.recipebook.previous_page", &[]),
+                    Narratable::named(
+                        turn("gui.recipebook.previous_page"),
                         [xo + 38.0, yo + 137.0, 12.0, 17.0],
                         true,
                     )
-                    .hint(here.clone())
+                    .without_tooltip()
                     .key(key_of(&(group, "page_previous")))
                     .in_group(group)
                 });
             }
             if ui.page + 1 < pages {
                 widgets::narratable(|| {
-                    Narratable::button(
-                        tr("gui.recipebook.next_page", &[]),
+                    Narratable::named(
+                        turn("gui.recipebook.next_page"),
                         [xo + 93.0, yo + 137.0, 12.0, 17.0],
                         true,
                     )
-                    .hint(here.clone())
+                    .without_tooltip()
                     .key(key_of(&(group, "page_next")))
                     .in_group(group)
                 });
@@ -2421,6 +2439,7 @@ impl Game<'_> {
             .map(|tab| {
                 let (a, b) = tab.icons();
                 TabView {
+                    name: tab.name_key(),
                     icons: (a.to_owned(), b.map(str::to_owned)),
                     selected: *tab == current,
                     anim: ui
@@ -2982,6 +3001,7 @@ mod screen_room_tests {
                 assert_eq!(game.inventory_origin(&batch), (259.0, 37.0));
                 let search = Search::default();
                 let tabs = [screen::TabView {
+                    name: String::new(),
                     icons: ("minecraft:stone".into(), None),
                     selected: true,
                     anim: 0.0,

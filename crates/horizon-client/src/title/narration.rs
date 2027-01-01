@@ -60,25 +60,20 @@ impl Title {
                     ),
                 ]),
             ),
-            // BackupConfirmScreen narrates its title, the question.
-            Mode::BackupBeforeUpgrade { downgrade, .. } => {
-                let question = match downgrade {
-                    Some(_) => get(
-                        "selectWorld.backupQuestion.downgrade",
-                        "Downgrading a world is not supported",
-                    ),
-                    None => get(
-                        "selectWorld.backupQuestion.file_fixing_required",
-                        "Create a backup before upgrading this world?",
-                    ),
-                };
-                ScreenInfo::new("backup_confirm", question)
+            // BackupConfirmScreen narrates its title and its description.
+            Mode::BackupBeforeUpgrade {
+                downgrade, stem, ..
+            } => {
+                let (question, warning, _) = Self::backup_text(downgrade, stem);
+                ScreenInfo::new("backup_confirm", join(&[&question, &warning]))
             }
-            // EditWorldScreen's Optimize World: a BackupConfirmScreen, which
-            // narrates its title.
+            // EditWorldScreen's Optimize World: a BackupConfirmScreen too.
             Mode::OptimizeConfirm { .. } => ScreenInfo::new(
                 "optimize_confirm",
-                get("optimizeWorld.confirm.title", "Optimize World"),
+                join(&[
+                    &get("optimizeWorld.confirm.title", "Optimize World"),
+                    &Self::optimize_text(),
+                ]),
             ),
             Mode::Optimize { world } => ScreenInfo::new(
                 "optimize_world",
@@ -207,6 +202,9 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                         "symlink_warning.title.world",
                         "The world folder contains links",
                     ),
+                    Some(Alert::SavesFolder) => {
+                        get("selectWorld.unable_to_load", "Unable to load worlds")
+                    }
                     None => get("selectWorld.access_failure", "Failed to access world"),
                 };
                 ScreenInfo::new("world_error", join(&[&title, message]))
@@ -254,6 +252,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             Mode::Multiplayer(screen) => {
                 return screen.button_narration(b.id, rect, &b.label, b.enabled);
             }
+            Mode::Onboarding(_) if b.id == onboarding::NARRATOR => {
+                let next = narration_text(horizon_narrator::status().next().key(), &[]);
+                return Narratable::cycle(b.label.clone(), next, rect, b.enabled);
+            }
             _ => return Narratable::button(b.label.clone(), rect, b.enabled),
         }
         // CommonButtons and FriendsButton narrate their `.narration`, and
@@ -300,6 +302,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             }
             (Mode::Main, 7) | (Mode::Onboarding(_), onboarding::ACCESSIBILITY) => {
                 Some("options.accessibility.tooltip")
+            }
+            // RecoverWorldDataScreen's NO_FALLBACK_TOOLTIP, on the disabled button.
+            (Mode::Recover { issues, .. }, 90) if issues[0].is_none() || issues[1].is_some() => {
+                Some("recover_world.no_fallback")
             }
             _ => None,
         }

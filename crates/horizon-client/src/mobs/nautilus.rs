@@ -13,10 +13,7 @@ use super::{
 };
 use crate::blocks::Fluid;
 use crate::health::DamageLevel;
-use horizon_core::{
-    geometry::{Vec3, trig::Mth},
-    random::RandomSource,
-};
+use horizon_core::{geometry::Vec3, random::RandomSource};
 use horizon_world::{move_gate::MoveGate, view_direction::view_vector};
 use std::collections::HashMap;
 
@@ -104,9 +101,13 @@ pub fn finalize(m: &mut Mob, warm_ocean: bool, r: &mut impl RandomSource) {
 pub fn controlled(m: &Mob) -> bool {
     m.rider.is_some() && m.extra.saddled()
 }
+/// A nautilus whose `AbstractNautilus.isFood` asks for taming items: an untamed adult.
+pub fn eats_only_taming_items(m: &Mob) -> bool {
+    is_nautilus(m.species()) && !m.extra.tame && !m.is_baby()
+}
 /// `AbstractNautilus.isFood`: taming items while wild, food otherwise.
 pub fn is_food(m: &Mob, item: &str, taming: &[String]) -> bool {
-    if !m.extra.tame && !m.is_baby() {
+    if eats_only_taming_items(m) {
         taming.iter().any(|t| t == item)
     } else {
         m.kind.food.iter().any(|t| t == item)
@@ -231,8 +232,8 @@ pub fn ridden(m: &mut Mob, w: Option<&MobWorld>) {
     m.ai.mov.operation = Operation::Wait;
     let (mut forward, mut up) = (0.0, 0.0);
     if r.forward != 0.0 {
-        let mut f = r.pitch.to_radians().mcos();
-        let mut u = -r.pitch.to_radians().msin();
+        let (sin, mut f) = m.extra.movement_trig.sin_cos(r.pitch);
+        let mut u = -sin;
         if r.forward < 0.0 {
             f *= -0.5;
             u *= -0.5;
@@ -275,7 +276,7 @@ pub fn on_player_jump(m: &mut Mob, data: i32) -> bool {
 fn dash(m: &mut Mob, amount: f32, w: Option<&MobWorld>) {
     let Some(r) = m.rider else { return };
     let speed_factor = super::equine::block_speed_factor(m, w);
-    let look = view_vector(r.pitch, r.yaw);
+    let look = m.extra.movement_trig.view_vector(r.pitch, r.yaw);
     let power = if m.fluids.in_water { 1.2 } else { 0.5 };
     let k = f64::from(power * amount) * m.movement_speed() * f64::from(speed_factor);
     m.velocity = Vec3::new(

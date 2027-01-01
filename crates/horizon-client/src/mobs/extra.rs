@@ -25,6 +25,8 @@ pub const WOLF_ARMOR_DURABILITY: i32 = 64;
 /// Species-specific persistent state (variants, colours, taming, ageing...).
 #[derive(Clone, Debug, Default)]
 pub struct Extra {
+    /// Overridden while predicting a locally controlled mount.
+    pub movement_trig: horizon_world::view_direction::MovementTrig,
     pub client_side: bool, // `Level.isClientSide`: a client copy, which `Entity.hurt` leaves alone.
     /// Accepted player-controlled moves waiting for the server's block-effects pass.
     pub client_moves: Option<Box<horizon_world::entity_move::MovementHistory>>,
@@ -57,8 +59,9 @@ pub struct Extra {
     pub static_env_stamp: Option<(u64, [u64; 3], [u32; 2])>,
     /// `LivingEntity`'s `minecraft:scale` (`getScale`), which scales its box
     /// (`getDimensions`), eye height and model (`LivingEntityRenderState.scale`):
-    /// the local player's own, and on a server every living entity's from its
-    /// attribute updates; 0 is the default, 1 (`Mob::model_scale`).
+    /// the local player's own, on a client every living entity's from the server's
+    /// attribute updates, and on a server the mob's own attribute as of its last
+    /// `refreshDimensions`; 0 is the default, 1 (`Mob::model_scale`).
     pub model_scale: f32,
     /// Players: crouching and riding (HumanoidModel's poses).
     pub crouching: bool,

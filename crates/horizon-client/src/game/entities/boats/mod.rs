@@ -28,34 +28,36 @@ use horizon_client::entities::body_blocks::BounceRules;
 use horizon_client::entity_rules::EntityRules;
 use horizon_client::{
     blocks::Fluid,
-    collisions::{EntityCollisions, SceneCollisions},
+    collisions::{EntityCollisions, PowderSnowSubject, SceneCollisions},
+    falling_block,
     items::ItemStack,
     mesher::Vertex,
     mobs::{anim::Poses, leash::knot_state},
     motion::{BubbleColumn, RiddenBoat, bubble_column_at},
 };
 use horizon_core::{
-    geometry::{Aabb, ShapeOp, Vec3, VoxelShape, trig},
+    geometry::{Aabb, ShapeOp, Vec3, VoxelShape},
     position::BlockPos,
     random::RandomSource,
 };
 use horizon_world::collision_context::CollisionContext;
 use horizon_world::entity_move::MovementRecord;
 use horizon_world::registry::BlockStateId;
+use horizon_world::view_direction::MovementTrig;
 use std::{f32::consts::PI, sync::Arc};
 
 /// The push the paddles give along the boat's yaw (`tick_boat`'s
 /// controlBoat): the sine and cosine of the yaw in float radians from `Mth`'s
 /// sine table, times the acceleration as floats, widened to double.
-fn paddle_push(yaw: f32, acceleration: f32) -> (f64, f64) {
+fn paddle_push(rotation: MovementTrig, yaw: f32, acceleration: f32) -> (f64, f64) {
     (
-        f64::from(trig::sin(f64::from(-yaw * trig::DEG_TO_RAD)) * acceleration),
-        f64::from(trig::cos(f64::from(yaw * trig::DEG_TO_RAD)) * acceleration),
+        f64::from(rotation.sin_cos(-yaw).0 * acceleration),
+        f64::from(rotation.sin_cos(yaw).1 * acceleration),
     )
 }
 /// What `PowderSnowBlock.entityInside` passes to `makeStuckInBlock`.
 fn powder_snow_stuck() -> Vec3 {
-    Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32))
+    falling_block::powder_snow_multiplier()
 }
 /// The inclusive cell ranges touched by `Entity.checkInsideBlocks`.
 fn cell_ranges(bounds: Aabb) -> [std::ops::RangeInclusive<i32>; 3] {
@@ -393,10 +395,15 @@ impl Game<'_> {
         let mut buoyancy = 0.0;
         let inv_friction: f32;
         let obstacles = self.boat_move_obstacles(&b);
+        let subject = PowderSnowSubject::falling(b.fall_distance).with_walkable(
+            &self.loop_context,
+            b.id,
+            horizon_client::motion::powder_snow_walkable,
+        );
         let mut scene = SceneCollisions {
             world: &self.world,
             binding: self.collision,
-            subject: None,
+            subject: Some(subject),
         };
         if had_status
             && b.old_status == Status::InAir
@@ -463,7 +470,7 @@ impl Game<'_> {
             if down {
                 acceleration -= 0.005;
             }
-            let (x, z) = paddle_push(b.yaw, acceleration);
+            let (x, z) = paddle_push(self.movement_trig(), b.yaw, acceleration);
             b.velocity.x += x;
             b.velocity.z += z;
             b.paddling = [right && !left || up, left && !right || up];
@@ -487,13 +494,14 @@ impl Game<'_> {
         );
         let movement = gate.delta();
         if !gate.skipped()
-            && let Ok(moved) = horizon_client::move_gate::entities_resolve(
+            && let Ok(moved) = horizon_client::move_gate::entities_resolve_with_context(
                 &mut gate,
                 &mut scene,
                 self.client_boat_bounds(&b),
                 movement,
                 0.0,
                 b.on_ground,
+                SceneCollisions::subject_context(Some(subject), b.position.y),
             )
         {
             let from = b.position;
@@ -1087,20 +1095,43 @@ impl Game<'_> {
     /// snow resets the fall on contact and slows the next move. Water sets
     /// the multiplier for the next fall check without resetting it itself.
     fn boat_block_effects(&self, b: &mut Boat, movement: MovementRecord) {
-        let mut stuck = None;
+        let mut sticky = false;
         let broken = self.fall_break_with(
             movement,
             |at| b.bounds_for(at),
-            |name| match name {
-                "minecraft:powder_snow" => stuck = Some(powder_snow_stuck()),
-                "minecraft:cobweb" => stuck = Some(horizon_client::falling_block::web_multiplier()),
-                _ => {}
-            },
+            |name| sticky |= matches!(name, "minecraft:powder_snow" | "minecraft:cobweb"),
         );
-        if let Some(multiplier) = stuck {
-            b.stuck = multiplier;
+        if sticky {
+            let (mut stuck, mut fall_distance) = (b.stuck, b.fall_distance);
+            falling_block::inside_blocks(
+                |at| b.bounds_for(at),
+                movement.from,
+                movement.to,
+                movement.original,
+                |p, _, start, end| {
+                    let held = match &*self.res.facts().get(self.world.block(p.x, p.y, p.z)).name {
+                        "minecraft:powder_snow" => {
+                            let step = end.subtract(start);
+                            if !falling_block::enters_powder_snow(
+                                p,
+                                fall_distance,
+                                b.bounds_for(start),
+                                step,
+                            ) {
+                                return false;
+                            }
+                            powder_snow_stuck()
+                        }
+                        "minecraft:cobweb" => falling_block::web_multiplier(),
+                        _ => return true,
+                    };
+                    (stuck, fall_distance) = (held, 0.0);
+                    true
+                },
+            );
+            (b.stuck, b.fall_distance) = (stuck, fall_distance);
         }
-        if broken.reset || stuck.is_some() {
+        if broken.reset {
             b.fall_distance = 0.0;
         }
         if broken.water {

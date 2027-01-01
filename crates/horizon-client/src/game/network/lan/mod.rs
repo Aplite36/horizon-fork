@@ -604,6 +604,7 @@ impl Game<'_> {
             let _ = host.hub.update_guest(conn, |g| {
                 let mut progress = horizon_client::advancements::Progress::from_json(&json);
                 // PlayerAdvancements.applyFrom: advancements this server lacks are dropped.
+                progress.warn_unknown(&tree, &path);
                 progress
                     .criteria
                     .retain(|id, _| tree.by_id.contains_key(id));
@@ -1573,6 +1574,7 @@ impl Game<'_> {
         let Some(host) = self.lan.as_mut() else {
             return;
         };
+        host.hub.hold_login(conn);
         let default_mode = host.hub.config.default_game_mode;
         // `ServerPlayer.calculateGameModeForNewPlayer`: a player new to the
         // world takes the default mode; a known one keeps its own unless the
