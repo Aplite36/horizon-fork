@@ -1,0 +1,2 @@
+# Boats, minecarts, primed TNT, orbs and armor stands lighting redstone ore boot Game with prepared resources.
+horizon-client game::sculk::tests::redstone_ore_lights_under_vehicles_tnt_orbs_and_stands lib daily resources

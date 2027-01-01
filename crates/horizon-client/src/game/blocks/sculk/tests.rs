@@ -909,6 +909,53 @@ fn idle_sculk_tick_still_lights_redstone_ore_under_a_mob() {
     });
 }
 
+/// `Entity.applyEffectsFromBlocks` steps for a grounded body of any kind, at
+/// `getOnPosLegacy`: a boat or minecart that rests on the ore's edge, its
+/// middle over the next block, lights it, and so do primed TNT, an orb and
+/// an armor stand. A body in the air does not.
+#[test]
+#[ignore = "daily"]
+fn redstone_ore_lights_under_vehicles_tnt_orbs_and_stands() {
+    use horizon_client::entities::{ArmorStand, ExperienceOrb};
+
+    with_game(|game| {
+        step_on_world(game);
+        let registry = &game.pack.assets.registry;
+        let ore = registry.default_state("minecraft:redstone_ore").unwrap();
+        let ores = [1, 4, 7, 10, 13].map(|x| [x, 64, 2]);
+        let on = |x: i32| Vec3::new(f64::from(x) + 0.5, 65.0, 2.5);
+        let edge = |x: i32| on(x).add_vector(Vec3::new(0.8, 0.0, 0.0));
+        let under = |x: i32| Some(BlockPos::new(x, 64, 2));
+        let mut boat = super::super::boats::Boat::new(9_001, "oak".into(), edge(1), 0.0);
+        boat.support.supporting_block = under(1);
+        game.boats.push(boat);
+        let mut cart = Minecart::new(9_002, CartKind::Rideable, edge(4));
+        cart.support.supporting_block = under(4);
+        game.carts.push(cart);
+        game.tnts
+            .push(super::super::tnt::PrimedTnt::new_with_uuid(9_003, on(7)).0);
+        game.orbs
+            .push(ExperienceOrb::new(9_004, on(10), Vec3::ZERO, 3));
+        game.armor_stands.push(ArmorStand::new(9_005, on(13), 0.0));
+
+        for grounded in [false, true] {
+            for p in ores {
+                game.world.set(p[0], p[1], p[2], ore).unwrap();
+            }
+            game.boats.update(0, |b| b.on_ground = grounded);
+            game.carts.update(0, |c| c.on_ground = grounded);
+            game.tnts[0].on_ground = grounded;
+            game.orbs[0].on_ground = grounded;
+            game.armor_stands[0].on_ground = grounded;
+            game.tick_sculk_entities();
+            let lit = ores.map(|p| {
+                game.state_property(game.world.block(p[0], p[1], p[2]), "lit") == Some("true")
+            });
+            assert_eq!(lit, [grounded; 5], "boat, minecart, TNT, orb, stand");
+        }
+    });
+}
+
 /// `Cat.isSteppingCarefully`: while it crouches a cat neither lights the
 /// redstone ore under it, with or without a sculk listener near, nor is
 /// its step heard.

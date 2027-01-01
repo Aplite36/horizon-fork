@@ -333,6 +333,14 @@ impl Game<'_> {
                 standing.push(Standing::of(Who::Mob(m.id).into(), m.position));
             }
         }
+        self.standing_bodies(&mut standing);
+        self.sculk_stand_on(&standing);
+        standing.clear();
+        self.sculk.standing_scratch = standing;
+    }
+    /// The grounded items, orbs, primed TNT and armor stands that tick, each
+    /// with the block it stands on.
+    fn standing_bodies(&self, standing: &mut Vec<Standing>) {
         let ticking = self.entity_ticking_area();
         let ticks_at = |p: Vec3| ticking(p.x.floor() as i32, p.z.floor() as i32);
         for i in self
@@ -371,11 +379,11 @@ impl Game<'_> {
             .iter()
             .filter(|a| !a.marker && !a.no_gravity && a.on_ground && ticks_at(a.position))
         {
-            standing.push(Standing::of(EventSource::Entity(a.id), a.position));
+            standing.push(Standing {
+                step: self.legacy_on_pos(a.position, a.support.supporting_block),
+                ..Standing::of(EventSource::Entity(a.id), a.position)
+            });
         }
-        self.sculk_stand_on(&standing);
-        standing.clear();
-        self.sculk.standing_scratch = standing;
     }
     /// `stepOn` for the player in place: the host, or a guest swapped in
     /// (`guest_server_tick`), as a server has no player of its own.

@@ -122,7 +122,7 @@ impl Game<'_> {
                 self.step_on_redstone_ore(at, carefully, false);
             }
         }
-        self.item_redstone_steps();
+        self.body_redstone_steps();
     }
     /// Prime the trackers for the first tick with a listener, from the
     /// counters the entities keep themselves: a mob's and the player's
@@ -438,19 +438,50 @@ impl Game<'_> {
         self.tick_player_sculk_events();
         self.tick_mob_sculk_events();
         self.tick_vehicle_sculk_events();
-        self.item_redstone_steps();
+        self.body_redstone_steps();
     }
-    /// `ItemEntity.tick` steps on redstone ore even on a tick with no move.
-    fn item_redstone_steps(&mut self) {
+    /// The redstone ore under every grounded body but a player, a mob, a
+    /// bobber and a falling block: `Entity.applyEffectsFromBlocks` steps on it
+    /// even on a tick with no move. A bobber and a falling block light it in
+    /// their own tick, the latter because landing ends it.
+    fn body_redstone_steps(&mut self) {
+        let mut standing = std::mem::take(&mut self.sculk.standing_scratch);
+        standing.clear();
+        self.standing_bodies(&mut standing);
         let ticking = self.entity_ticking_area();
-        for i in 0..self.dropped.len() {
-            let item = &self.dropped[i];
-            let p = item.position;
-            if item.on_ground && ticking(p.x.floor() as i32, p.z.floor() as i32) {
-                let on = self.legacy_on_pos(p, item.support.supporting_block);
-                self.redstone_ore_at([on.x, on.y, on.z], false);
+        let boats = self
+            .boats
+            .iter()
+            .map(|b| (b.id, b.on_ground, b.position, &b.support));
+        let carts = self
+            .carts
+            .iter()
+            .map(|c| (c.id, c.on_ground, c.position, &c.support));
+        let rockets = self
+            .rockets
+            .iter()
+            .map(|r| (r.id, r.on_ground, r.position, &r.support));
+        for (id, on_ground, at, support) in boats.chain(carts).chain(rockets) {
+            if on_ground && ticking(at.x.floor() as i32, at.z.floor() as i32) {
+                standing.push(Standing {
+                    step: self.legacy_on_pos(at, support.supporting_block),
+                    ..Standing::of(EventSource::Entity(id), at)
+                });
             }
         }
+        for body in &standing {
+            self.redstone_ore_at([body.step.x, body.step.y, body.step.z], false);
+        }
+        standing.clear();
+        self.sculk.standing_scratch = standing;
+    }
+    /// `RedStoneOreBlock.stepOn` in the tick of a grounded body at `position`.
+    pub(in crate::game) fn body_steps_on_ore(&mut self, position: Vec3, support: Option<BlockPos>) {
+        if self.remote.is_some() || self.options.execution_role.is_client() {
+            return;
+        }
+        let on = self.legacy_on_pos(position, support);
+        self.redstone_ore_at([on.x, on.y, on.z], false);
     }
 
     /// `Entity.checkFallDamage` emits HIT_GROUND after the block's fallOn.
