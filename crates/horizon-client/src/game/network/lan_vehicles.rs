@@ -521,9 +521,7 @@ impl Game<'_> {
             }
             return;
         }
-        let below = self
-            .as_guest_here(conn, |game| game.rider_attachment())
-            .unwrap_or(horizon_client::mobs::riders::attachment_points::AVATAR_VEHICLE);
+        let below = self.guest_attachment(conn);
         let at = self
             .boats
             .iter()
@@ -980,7 +978,8 @@ impl Game<'_> {
         // last fluid sample. The server walks the accepted moves at tick time.
         let fall = self.boat_fall(&self.boats[i], target.y - old.y);
         self.boats.update(i, |b| b.fall_distance = fall);
-        let seat = self.player_boat_seat(i);
+        let below = self.guest_attachment(conn);
+        let seat = self.boat_seat(i, 0, below);
         let Some(host) = self.lan.as_mut() else {
             return;
         };
@@ -988,6 +987,12 @@ impl Game<'_> {
             g.previous_position = g.position;
             g.position = [seat.x, seat.y, seat.z];
         });
+    }
+
+    /// How far below a vehicle's passenger point the guest `conn` sits.
+    fn guest_attachment(&mut self, conn: u32) -> f64 {
+        self.as_guest_here(conn, |game| game.rider_attachment())
+            .unwrap_or(horizon_client::mobs::riders::attachment_points::AVATAR_VEHICLE)
     }
 
     /// `Entity.getControllingPassenger` of a vehicle a server player rides: a

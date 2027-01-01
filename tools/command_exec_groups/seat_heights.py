@@ -27,7 +27,9 @@ def cases(cmd, setup):
         for rider in ('zombie', 'cave_spider', 'oak_boat', 'armor_stand'):
             ops += setup(f'/summon {rider} 12.5 220 20.5 {{NoAI:1b,Silent:1b,Rotation:[0f,0f],Tags:["sh_m"]}}',
                          f'/ride {mob} mount {vehicle}')
-            ops += wait + [cmd(f'/data get entity {mob} Pos')] + setup(f'/kill {mob}') + [{'op': 'tick', 'n': 25}]
+            ops += wait + [cmd(f'/data get entity {mob} Pos')]
+            ops += [cmd(f'/ride {mob} dismount', expect_result=1), cmd(f'/data get entity {mob} Pos')]
+            ops += setup(f'/kill {mob}') + [{'op': 'tick', 'n': 25}]
     # A size set later counts, and still does once it is the default again.
     ops += rides('interaction')
     for height in (2, 1):

@@ -135,6 +135,14 @@ impl Game<'_> {
                 Target::Cart(id) if id == vehicle => {
                     self.carts.iter().find(|c| c.id == id).map(|c| c.position.y)
                 }
+                Target::Stand(id) if id == vehicle => {
+                    let stand = self.armor_stands.iter().find(|a| a.id == id);
+                    stand.map(|a| a.position.y)
+                }
+                Target::Other(id) if id == vehicle => {
+                    let other = self.others.iter().find(|o| o.id == id);
+                    other.map(|o| o.position.y)
+                }
                 _ => None,
             })
     }

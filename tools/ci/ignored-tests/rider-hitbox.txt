@@ -1,3 +1,0 @@
-# A riding player is hit from its seat up: the test world reads the prepared vanilla data.
-# PACKAGE TEST TARGET daily REASON, sorted.
-horizon-client-lib mobs::goals::melee_range_tests::a_riding_player_is_hit_from_its_seat_up_at_any_scale lib daily resources

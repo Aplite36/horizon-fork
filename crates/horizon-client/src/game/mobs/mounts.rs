@@ -1120,8 +1120,9 @@ impl Game<'_> {
         if let Some(other) = self.others.iter().find(|other| other.id == vehicle)
             && let Some(interaction) = &other.interaction
         {
-            let up = Vec3::new(0.0, f64::from(interaction.height), 0.0);
-            return Some(other.position.add_vector(up));
+            let at = other.position;
+            let top = interaction.bounds(at).max_position().y;
+            return Some(Vec3::new(at.x, top, at.z));
         }
         let bounds = self.local_passenger_vehicle_bounds(vehicle)?;
         let target = self.level_entity(vehicle as i32)?;
