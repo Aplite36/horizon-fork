@@ -59,9 +59,12 @@ impl LeftEntity {
         if let Some(uuid) = uuid {
             self.set("UUID", uuid);
         }
-        if let Some(at) = entity_nbt::position(&self.nbt) {
-            self.move_to([at.x, at.y, at.z]);
-        }
+        let on_ground = entity_nbt::flag(&self.nbt, "OnGround");
+        let no_gravity = entity_nbt::flag(&self.nbt, "NoGravity");
+        entity_nbt::write_saved_flags(&mut self.nbt, on_ground, no_gravity);
+        crate::game::persist::write_static_entity_fields(&mut self.nbt);
+        let at = entity_nbt::position(&self.nbt).unwrap_or(Vec3::ZERO);
+        self.move_to([at.x, at.y, at.z]);
         let [yaw, pitch] = entity_nbt::loaded_rotation_over(&self.nbt, self.rotation);
         self.turn(yaw, Some(pitch));
         let name = self.nbt.get("CustomName").map(scoreboard::tag_to_json);
@@ -69,9 +72,9 @@ impl LeftEntity {
             .as_ref()
             .map_or_else(|| self.type_name.clone(), scoreboard::comp_text);
         self.view.custom_name = name;
-        self.view.on_ground = entity_nbt::flag(&self.nbt, "OnGround");
+        self.view.on_ground = on_ground;
         if let Some(movement) = &mut self.view.movement {
-            let motion = entity_nbt::motion(&self.nbt);
+            let motion = entity_nbt::loaded_motion(&self.nbt);
             movement.per_tick = [motion.x, motion.y, motion.z];
         }
     }
@@ -80,6 +83,10 @@ impl LeftEntity {
         self.bounds = self.bounds.map(|b| b.move_by(Vec3::new(x, y, z)));
         self.position = to;
         self.view.position = to;
+        self.set(
+            "Pos",
+            Tag::List(to.map(|v| Tag::Double(v.to_bits())).to_vec()),
+        );
     }
     /// `Entity.forceSetRotation`, an axis that is not a number left alone.
     pub fn turn(&mut self, yaw: f32, pitch: Option<f32>) {
