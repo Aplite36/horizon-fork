@@ -54,6 +54,10 @@ fn paddle_push(yaw: f32, acceleration: f32) -> (f64, f64) {
         f64::from(trig::cos(f64::from(yaw * trig::DEG_TO_RAD)) * acceleration),
     )
 }
+/// What `PowderSnowBlock.entityInside` passes to `makeStuckInBlock`.
+fn powder_snow_stuck() -> Vec3 {
+    Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32))
+}
 /// The inclusive cell ranges touched by `Entity.checkInsideBlocks`.
 fn cell_ranges(bounds: Aabb) -> [std::ops::RangeInclusive<i32>; 3] {
     let e = f64::from(1.0e-5_f32);
@@ -1097,27 +1101,34 @@ impl Game<'_> {
             |name| sticky |= matches!(name, "minecraft:powder_snow" | "minecraft:cobweb"),
         );
         if sticky {
-            let effects = falling_block::Effects {
-                bounds: |at| b.bounds_for(at),
-                from: movement.from,
-                to: movement.to,
-                original: movement.original,
-            };
-            let (mut velocity, mut fall_distance) = (b.velocity, b.fall_distance);
-            let stuck = falling_block::apply_effects_from_blocks_of(
-                effects,
-                &mut velocity,
-                &mut fall_distance,
-                &mut Vec::new(),
-                |p| match &*self.res.facts().get(self.world.block(p.x, p.y, p.z)).name {
-                    "minecraft:powder_snow" => falling_block::Inside::PowderSnow,
-                    "minecraft:cobweb" => falling_block::Inside::Cobweb,
-                    _ => falling_block::Inside::Nothing,
+            let (mut stuck, mut fall_distance) = (b.stuck, b.fall_distance);
+            falling_block::inside_blocks(
+                |at| b.bounds_for(at),
+                movement.from,
+                movement.to,
+                movement.original,
+                |p, _, start, end| {
+                    let held = match &*self.res.facts().get(self.world.block(p.x, p.y, p.z)).name {
+                        "minecraft:powder_snow" => {
+                            let step = end.subtract(start);
+                            if !falling_block::enters_powder_snow(
+                                p,
+                                fall_distance,
+                                b.bounds_for(start),
+                                step,
+                            ) {
+                                return false;
+                            }
+                            powder_snow_stuck()
+                        }
+                        "minecraft:cobweb" => falling_block::web_multiplier(),
+                        _ => return true,
+                    };
+                    (stuck, fall_distance) = (held, 0.0);
+                    true
                 },
-            )
-            .stuck;
-            b.fall_distance = fall_distance;
-            b.stuck = stuck.unwrap_or(b.stuck);
+            );
+            (b.stuck, b.fall_distance) = (stuck, fall_distance);
         }
         if broken.reset {
             b.fall_distance = 0.0;

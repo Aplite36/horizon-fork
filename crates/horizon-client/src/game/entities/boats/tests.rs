@@ -513,7 +513,7 @@ fn a_stuck_boat_moves_a_part_of_its_velocity_once() {
     b.velocity = Vec3::new(1.0, 0.5, 2.0);
     assert_eq!(b.take_movement(), Vec3::new(1.0, 0.5, 2.0));
     assert_eq!(b.velocity, Vec3::new(1.0, 0.5, 2.0));
-    b.stuck = horizon_client::falling_block::powder_snow_multiplier();
+    b.stuck = powder_snow_stuck();
     let moved = b.take_movement();
     let slow = f64::from(0.9_f32);
     assert_eq!(moved, Vec3::new(slow, 0.75, 2.0 * slow));

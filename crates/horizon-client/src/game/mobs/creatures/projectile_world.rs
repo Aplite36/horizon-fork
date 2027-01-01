@@ -176,13 +176,15 @@ impl ProjectileWorld for ProjWorld<'_, '_> {
         )
     }
     fn stuck_in(&self, p: BlockPos, fall_distance: f64, start: Aabb, movement: Vec3) -> bool {
-        match &*self.w.facts.get(self.w.world.block(p.x, p.y, p.z)).name {
-            "minecraft:cobweb" => true,
-            "minecraft:powder_snow" => {
-                horizon_client::falling_block::enters_powder_snow(p, fall_distance, start, movement)
-            }
-            _ => false,
-        }
+        let name = &*self.w.facts.get(self.w.world.block(p.x, p.y, p.z)).name;
+        horizon_client::projectiles::stuck_speed_of(name).is_some()
+            && (name != "minecraft:powder_snow"
+                || horizon_client::falling_block::enters_powder_snow(
+                    p,
+                    fall_distance,
+                    start,
+                    movement,
+                ))
     }
     fn put_out_by(&self, from: Vec3, to: Vec3, bounds: Aabb, fall_distance: f64) -> Vec<BlockPos> {
         horizon_client::block_contact::put_out_by(from, to, bounds, fall_distance, |p| {

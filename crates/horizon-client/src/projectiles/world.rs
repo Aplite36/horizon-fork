@@ -50,8 +50,8 @@ pub fn swept_cells(from: Vec3, to: Vec3, deflated: Aabb) -> Vec<BlockPos> {
 /// (`WebBlock.entityInside`, `PowderSnowBlock.entityInside`), if any.
 pub fn stuck_speed_of(name: &str) -> Option<Vec3> {
     match name {
-        "minecraft:cobweb" => Some(Vec3::new(0.25, f64::from(0.05_f32), 0.25)),
-        "minecraft:powder_snow" => Some(Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32))),
+        "minecraft:cobweb" => Some(crate::falling_block::web_multiplier()),
+        "minecraft:powder_snow" => Some(crate::falling_block::powder_snow_multiplier()),
         _ => None,
     }
 }

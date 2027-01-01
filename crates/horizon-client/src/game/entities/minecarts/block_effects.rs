@@ -65,7 +65,7 @@ impl Game<'_> {
                     "minecraft:cactus" if self.remote.is_none() => c.cactus_hits += 1,
                     "minecraft:cobweb" => {
                         c.fall_distance = 0.0;
-                        c.stuck = Vec3::new(0.25, f64::from(0.05_f32), 0.25);
+                        c.stuck = horizon_client::falling_block::web_multiplier();
                     }
                     "minecraft:lava_cauldron" => {
                         let hit = horizon_client::entities::touches_lava_cauldron(
