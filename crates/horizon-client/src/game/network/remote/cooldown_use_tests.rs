@@ -337,9 +337,10 @@ fn untying_a_foal_with_wheat_draws_no_growth_particle() {
             game.forced_hit = None;
             game.crosshair.invalidate_block();
             game.inventory[game.selected] = Some(ItemStack::new("minecraft:wheat", 1));
-            game.particles.clear();
+            game.particles.requested = Some(Vec::new());
             game.remote_use(mod_api::InteractionAttempt::Press);
-            assert_eq!(game.particles.len(), drawn, "leash={leash:?}");
+            let particles = game.particles.requested.take().unwrap();
+            assert_eq!(particles.len(), drawn, "leash={leash:?}");
         }
     });
 }
