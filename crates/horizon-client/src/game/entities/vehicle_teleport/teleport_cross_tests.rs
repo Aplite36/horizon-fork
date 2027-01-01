@@ -215,7 +215,8 @@ impl mod_api::Hooks for Dismount {
     }
 }
 
-/// A rider that a mod takes off stays in its level, so a running function keeps the live one.
+/// A rider that a mod takes off stays in its level, so a running function and a
+/// click in progress keep the live one.
 #[test]
 #[ignore = "daily"]
 fn a_rider_a_mod_takes_off_has_not_left() {
@@ -228,7 +229,9 @@ fn a_rider_a_mod_takes_off_has_not_left() {
             "summon minecraft:oak_boat 0.5 2 0.5 {Passengers:[{id:\"minecraft:cow\",NoAI:1b}]}"
         ));
         let boat = Target::Boat(game.boats.iter().next().unwrap().id);
-        let cow = Target::Mob(game.mobs.iter().next().unwrap().id);
+        let cow_id = game.mobs.iter().next().unwrap().id;
+        let cow = Target::Mob(cow_id);
+        game.clicked_mob = Some((cow_id, None));
         let source = game.player_source();
         let held = game.hold_sources();
         let line = "execute in minecraft:the_nether run tp @e[type=minecraft:oak_boat] 0.5 64 0.5";
@@ -237,6 +240,7 @@ fn a_rider_a_mod_takes_off_has_not_left() {
         assert!(game.left_entity(boat).is_some());
         assert_eq!(game.mobs.len(), 1, "the cow stayed");
         assert!(game.left_entity(cow).is_none());
+        assert!(matches!(game.clicked_mob, Some((_, None))));
         game.release_sources(held);
     });
 }

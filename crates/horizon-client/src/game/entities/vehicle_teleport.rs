@@ -544,6 +544,7 @@ impl Game<'_> {
                 game.dismount_mob(root);
             }
             game.prepare_vehicle_transition(root);
+            let clicked_left = matches!(game.clicked_mob, Some((_, Some(_))));
             game.keep_clicked_mob(root);
             let tree = game.passenger_tree(root);
             let mut left = game.leaving_entities(&tree);
@@ -570,6 +571,12 @@ impl Game<'_> {
             left.retain(|(t, _)| {
                 super::native_entities::target_id(*t).is_some_and(|id| tree.contains(&id))
             });
+            if let Some((id, left)) = &mut game.clicked_mob
+                && !clicked_left
+                && !tree.contains(id)
+            {
+                *left = None;
+            }
             // NBT and runtime ownership come from the same ordered object walk,
             // including off-level mobs and riders of every other live kind.
             let (tag, state) = game
