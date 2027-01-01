@@ -487,7 +487,7 @@ impl Kept {
             g.recipe_book = recipes;
         }
         // The body mixes the two: its fall and motion go with the position, its air, fire,
-        // freezing and food exhaustion and timer with the health. What a part does not take
+        // freezing, hurt time, food exhaustion and timer with the health. What a part does not take
         // is put back value by value.
         match (self.body, g.loaded_body.as_mut()) {
             (Some(mine), Some(imported)) => {
@@ -503,6 +503,7 @@ impl Kept {
                     imported.ticks_frozen = mine.ticks_frozen;
                     imported.food_exhaustion = mine.food_exhaustion;
                     imported.food_tick_timer = mine.food_tick_timer;
+                    imported.hurt_time = mine.hurt_time;
                 }
             }
             (Some(mine), None) => g.loaded_body = Some(mine),

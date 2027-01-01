@@ -12,6 +12,7 @@ impl SavedBody {
             velocity: [v.x, v.y, v.z],
             food_exhaustion: motion.health.food.exhaustion,
             food_tick_timer: motion.health.food.timer,
+            hurt_time: motion.health.hurt.hurt_time,
             ticks_frozen: motion.ticks_frozen,
             tick_count: motion.health.tick_count,
             no_gravity: motion.no_gravity,
@@ -30,6 +31,7 @@ impl SavedBody {
         motion.velocity = Vec3::new(x, y, z);
         motion.health.food.exhaustion = self.food_exhaustion;
         motion.health.food.timer = self.food_tick_timer;
+        motion.health.hurt.hurt_time = self.hurt_time;
         motion.ticks_frozen = self.ticks_frozen;
         motion.health.tick_count = self.tick_count;
         motion.no_gravity = self.no_gravity;

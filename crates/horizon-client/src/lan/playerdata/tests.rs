@@ -1156,6 +1156,7 @@ fn saved_body() -> SavedBody {
         velocity: [0.0; 3],
         food_exhaustion: 0.0,
         food_tick_timer: 0,
+        hurt_time: 0,
         ticks_frozen: 0,
         tick_count: 0,
         invulnerable: false,
@@ -1178,6 +1179,28 @@ fn a_saved_burn_and_fall_come_back() {
         ..saved_body()
     });
     let (_, back) = round_trip(&g);
+    assert_eq!(back.loaded_body, g.loaded_body);
+}
+
+/// The file's `HurtTime`, `DeathTime` and `SleepTimer` are the live ones, not those it was
+/// loaded with, and the hurt time goes on the next body.
+#[test]
+fn a_saved_hurt_time_comes_back_and_stale_timers_go() {
+    let mut g = guest();
+    g.saved = Some(Tag::compound([
+        ("HurtTime", Tag::Short(9)),
+        ("DeathTime", Tag::Short(9)),
+        ("SleepTimer", Tag::Short(9)),
+    ]));
+    g.loaded_body = Some(SavedBody {
+        hurt_time: 4,
+        ..saved_body()
+    });
+    g.sleep_timer = 7;
+    let (tag, back) = round_trip(&g);
+    assert_eq!(tag.get("HurtTime"), Some(&Tag::Short(4)));
+    assert_eq!(tag.get("DeathTime"), Some(&Tag::Short(0)));
+    assert_eq!(tag.get("SleepTimer"), Some(&Tag::Short(7)));
     assert_eq!(back.loaded_body, g.loaded_body);
 }
 
@@ -1363,6 +1386,7 @@ fn a_saved_exhaustion_and_food_timer_come_back() {
     g.loaded_body = Some(SavedBody {
         food_exhaustion: 2.75,
         food_tick_timer: 37,
+        hurt_time: 0,
         ..saved_body()
     });
     let (tag, back) = round_trip(&g);

@@ -219,6 +219,8 @@ pub struct SavedBody {
     /// and saturation live on the guest.
     pub food_exhaustion: f32,
     pub food_tick_timer: i32,
+    /// `HurtTime`: ticks left of the last hit's red flash.
+    pub hurt_time: i32,
     /// `TicksFrozen`: the time spent in powder snow.
     pub ticks_frozen: i32,
     /// `Entity.tickCount`: lived ticks of the player body (carried in memory

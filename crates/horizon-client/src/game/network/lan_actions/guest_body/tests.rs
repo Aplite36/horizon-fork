@@ -53,6 +53,7 @@ fn co_located_guests_own_distinct_streams_and_restore_the_saved_body() {
         velocity: [0.25, -0.5, 0.75],
         food_exhaustion: 1.25,
         food_tick_timer: 17,
+        hurt_time: 9,
         ticks_frozen: 23,
         tick_count: 142,
         invulnerable: true,

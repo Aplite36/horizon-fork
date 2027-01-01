@@ -456,6 +456,7 @@ pub fn apply(guest: &mut Guest, level: &Level, prototypes: &crate::item_data::It
         velocity: motion,
         food_exhaustion: level.food_exhaustion,
         food_tick_timer: level.food_tick_timer,
+        hurt_time: short("HurtTime", 0),
         ticks_frozen: short("TicksFrozen", 0),
         tick_count: 0,
         // The `Invulnerable` flag and its window, as the host's own load
@@ -981,6 +982,9 @@ pub fn store(guest: &Guest, level: &mut Level, vehicle: Option<Tag>) {
             let short = |v: i32| horizon_core::nbt::Tag::Short(v.clamp(-32768, 32767) as i16);
             map.insert("Fire".into(), short(body.fire_ticks));
             map.insert("Air".into(), short(body.air));
+            map.insert("HurtTime".into(), short(body.hurt_time));
+            map.insert("DeathTime".into(), short(guest.death_time as i32));
+            map.insert("SleepTimer".into(), short(guest.sleep_timer as i32));
             // Entity.saveWithoutId writes TicksFrozen only above 0, so a
             // count from the file the player thawed since does not come back.
             if body.ticks_frozen > 0 {
