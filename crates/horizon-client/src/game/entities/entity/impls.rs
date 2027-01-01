@@ -702,9 +702,8 @@ impl Entity for PrimedTnt {
         let [w, h, _] = self.dims();
         Some((w, h))
     }
-    fn can_use_portal(&self, _: &Game<'_>) -> bool {
-        // Id 0: not tracked yet, nothing to key its portal state by.
-        self.id != 0
+    fn can_use_portal(&self, game: &Game<'_>) -> bool {
+        game.tnt_can_use_portal(self.id)
     }
     /// An older one ticks before the boats and stands (`ordered_tick.rs`).
     fn portal_opens_tick(&self) -> bool {
