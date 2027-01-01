@@ -290,9 +290,9 @@ fn a_body_that_ends_on_a_plate_still_presses_it() {
     }
     // `PrimedTnt.tick` and `ItemEntity.tick` both apply the blocks' effects
     // before they check the fuse and the age.
-    assert!(game.run_command("summon tnt 4.5 64.3 8.5 {fuse:1}"));
+    assert!(game.run_command("summon tnt 4.5 64.1 8.5 {fuse:1}"));
     let item = "Item:{id:\"minecraft:stone\",count:1},Age:5999";
-    assert!(game.run_command(&format!("summon item 8.5 64.3 8.5 {{{item}}}")));
+    assert!(game.run_command(&format!("summon item 8.5 64.1 8.5 {{{item}}}")));
     game.tick_world(true).unwrap();
     assert!(game.tnts.is_empty() && game.dropped.is_empty());
     assert_eq!(property(&game, [4, 64, 8], "powered"), "true", "the TNT");
