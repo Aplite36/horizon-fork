@@ -52,7 +52,7 @@ fn target(id: u32) -> Option<InteractTarget> {
 
 /// `AbstractNautilus.interact` runs `setPersistenceRequired` before
 /// `Mob.interact`, so a click that does nothing (an empty hand, or something
-/// a wild nautilus does not tame with, the food of a tame one too) still keeps it.
+/// a wild nautilus does not tame with, such as cod) still keeps it.
 #[test]
 #[ignore = "daily"]
 fn a_click_that_does_nothing_still_keeps_the_nautilus() {
