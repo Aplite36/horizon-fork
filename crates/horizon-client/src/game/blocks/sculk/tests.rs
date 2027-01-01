@@ -915,24 +915,20 @@ fn idle_sculk_tick_still_lights_redstone_ore_under_a_mob() {
 /// or without a sculk listener near. A body in the air does not.
 #[test]
 #[ignore = "daily"]
-fn redstone_ore_lights_under_vehicles_and_armor_stands() {
+fn redstone_ore_lights_under_boats_and_armor_stands() {
     use horizon_client::entities::ArmorStand;
-    use horizon_gameplay::minecarts::{CartKind, Minecart};
 
     with_game(|game| {
         step_on_world(game);
         let registry = &game.pack.assets.registry;
         let ore = registry.default_state("minecraft:redstone_ore").unwrap();
         let sensor = registry.default_state("minecraft:sculk_sensor").unwrap();
-        let ores = [1, 4, 7].map(|x| [x, 64, 2]);
+        let ores = [1, 7].map(|x| [x, 64, 2]);
         let edge = |x: i32| Vec3::new(f64::from(x) + 1.3, 65.0, 2.5);
         let under = |x: i32| Some(BlockPos::new(x, 64, 2));
         let mut boat = super::super::boats::Boat::new(9_001, "oak".into(), edge(1), 0.0);
         boat.support.supporting_block = under(1);
         game.boats.push(boat);
-        let mut cart = Minecart::new(9_002, CartKind::Rideable, edge(4));
-        cart.support.supporting_block = under(4);
-        game.carts.push(cart);
         let mut stand = ArmorStand::new(9_003, edge(7), 0.0);
         stand.support.supporting_block = under(7);
         game.armor_stands.push(stand);
@@ -946,16 +942,12 @@ fn redstone_ore_lights_under_vehicles_and_armor_stands() {
                 game.world.set(p[0], p[1], p[2], ore).unwrap();
             }
             game.boats.update(0, |b| b.on_ground = grounded);
-            game.carts.update(0, |c| c.on_ground = grounded);
             game.armor_stands[0].on_ground = grounded;
             game.tick_sculk_entities();
             let lit = ores.map(|p| {
                 game.state_property(game.world.block(p[0], p[1], p[2]), "lit") == Some("true")
             });
-            assert_eq!(
-                lit, [grounded; 3],
-                "boat, minecart, stand; listener {listener}"
-            );
+            assert_eq!(lit, [grounded; 2], "boat, stand; listener {listener}");
         }
     });
 }

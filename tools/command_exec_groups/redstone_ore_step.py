@@ -19,6 +19,7 @@ def cases(cmd, setup):
              ('armor_stand{Marker:1b}', 0, None), ('firework_rocket{LifeTime:60,ShotAtAngle:1b}', 0, None),
              ('firework_rocket{LifeTime:60,ShotAtAngle:1b,FireworksItem:{id:"firework_rocket",count:1,components:'
               '{fireworks:{explosions:[{shape:"star"}]}}}}', 0, None), ('tnt{fuse:4}', 0, None),
+             ('tnt_minecart{fuse:4}', 0, None),
              ('oak_boat', 0, 'smooth_stone_slab'), ('minecart', 0, 'rail')]
     spots = [(x0 + 2 + 5 * (i % 8), z0 + 3 + 6 * (i // 8)) for i in range(len(drops))]
     ops = [cmd(f'/forceload add {x0} {z0} {x0 + 40} {z0 + 15}', False), {'op': 'wait_chunks', 'chunks': chunk},

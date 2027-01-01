@@ -440,10 +440,10 @@ impl Game<'_> {
         self.tick_vehicle_sculk_events();
         self.body_redstone_steps();
     }
-    /// The redstone ore under the grounded items, armor stands, boats and
-    /// minecarts: `Entity.applyEffectsFromBlocks` steps on it even on a tick
-    /// with no move. Bodies that can end in the tick they land (orbs, primed
-    /// TNT, falling blocks, rockets, bobbers) light it in their own tick
+    /// The redstone ore under the grounded items, armor stands and boats:
+    /// `Entity.applyEffectsFromBlocks` steps on it even on a tick with no
+    /// move. Bodies that can end in the tick they land (orbs, primed TNT,
+    /// falling blocks, rockets, bobbers, minecarts) light it in their own tick
     /// ([`Self::body_steps_on_ore`]).
     fn body_redstone_steps(&mut self) {
         use crate::game::entity::Entity;
@@ -464,16 +464,11 @@ impl Game<'_> {
             .boats
             .iter()
             .map(|b| (b.on_ground, b.position, &b.support));
-        let carts = self
-            .carts
-            .iter()
-            .map(|c| (c.on_ground, c.position, &c.support));
         let mut steps = std::mem::take(&mut self.sculk.ore_steps_scratch);
         steps.extend(
             items
                 .chain(stands)
                 .chain(boats)
-                .chain(carts)
                 .filter(|(on_ground, p, _)| {
                     *on_ground && ticking(p.x.floor() as i32, p.z.floor() as i32)
                 })
