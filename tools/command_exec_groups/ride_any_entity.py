@@ -60,17 +60,17 @@ def cases(cmd, setup):
     # A vehicle that changes level takes its rider along.
     home, nether = '/execute in overworld run tp @s 4.5 220 25.5', '/execute in the_nether run '
     settle, level = {'op': 'settle'}, cmd('/data get entity @s Dimension')
-    ops += setup(nether + 'tp @s 4.5 101 20.5') + [settle] + setup(
-        nether + 'fill 6 99 18 11 99 23 stone', nether + 'fill 6 100 18 11 104 23 air', nether + 'forceload add 0 16')
+    ops += setup(nether + 'tp @s 4.5 201 20.5') + [settle] + setup(
+        nether + 'fill 6 199 18 11 199 23 stone', nether + 'fill 6 200 18 11 204 23 air', nether + 'forceload add 0 16')
     for kind in ('item', 'arrow', 'end_crystal', 'cushion', 'evoker_fangs', 'area_effect_cloud'):
         ops += setup(home) + [settle] + board(kind, dict(KINDS)[kind])
-        ops += [cmd(nether + f'tp {vehicle} 8.5 100 20.5', expect_result=1), settle, {'op': 'tick', 'n': 1}, level, pos,
+        ops += [cmd(nether + f'tp {vehicle} 8.5 200 20.5', expect_result=1), settle, {'op': 'tick', 'n': 1}, level, pos,
                 cmd('/ride @s dismount', expect_result=1)] + clear
     # A vehicle turned on the way turns its rider by as much.
     for kind in ('arrow', 'item', 'armor_stand'):
         ops += setup(home) + [settle] + board(kind, dict(KINDS).get(kind, ''))
         ops += setup('/rotate @s 30 10') + [
-            cmd(nether + f'tp {vehicle} 8.5 100 20.5 90 20', expect_result=1), settle, {'op': 'tick', 'n': 1}, level,
+            cmd(nether + f'tp {vehicle} 8.5 200 20.5 90 20', expect_result=1), settle, {'op': 'tick', 'n': 1}, level,
             cmd('/data get entity @s Rotation')] + clear
     # One with a mob aboard takes the mob along too, and the player on the mob.
     stack = '/summon pig 12.5 220 20.5 {NoAI:1b,Silent:1b,Tags:["ra_m"]}'
@@ -80,15 +80,15 @@ def cases(cmd, setup):
         ops += setup(home) + [settle] + setup(
             f'/summon {kind} 8.5 220 20.5 {{NoGravity:1b,Tags:["ra_v"],{dict(KINDS)[kind]}}}'.replace(',}', '}'), stack)
         ops += [cmd(f'/ride {mob} mount {vehicle}', expect_result=1), cmd(f'/ride @s mount {mob}', expect_result=1),
-                {'op': 'tick', 'n': 2}, pos, cmd(nether + f'tp {vehicle} 8.5 100 20.5', expect_result=1), settle,
+                {'op': 'tick', 'n': 2}, pos, cmd(nether + f'tp {vehicle} 8.5 200 20.5', expect_result=1), settle,
                 {'op': 'tick', 'n': 1}, level, pos, *reads] + clear
     # An item merges with its neighbours as it arrives, under a mob too.
-    stone = 'summon item 8.5 100 20.5 {NoGravity:1b,PickupDelay:9999s,Item:{id:"stone",count:%d},Tags:["%s"]}'
+    stone = 'summon item 8.5 200 20.5 {NoGravity:1b,PickupDelay:9999s,Item:{id:"stone",count:%d},Tags:["%s"]}'
     for rider in (False, True):
         ops += setup(home) + [settle] + setup(
-            nether + stone % (40, 'ra_i'), '/' + (stone % (3, 'ra_v')).replace(' 100 ', ' 220 '), stack)
+            nether + stone % (40, 'ra_i'), '/' + (stone % (3, 'ra_v')).replace(' 200 ', ' 220 '), stack)
         ops += [cmd(f'/ride {mob} mount {vehicle}')] * rider
-        ops += [cmd(nether + f'tp {vehicle} 8.5 100 20.5', expect_result=1),
+        ops += [cmd(nether + f'tp {vehicle} 8.5 200 20.5', expect_result=1),
                 cmd('/execute if entity @e[tag=ra_v]'), cmd('/data get entity @e[tag=ra_i,limit=1] Item.count'),
                 {'op': 'tick', 'n': 2}, cmd('/execute if entity @e[type=item]')] + clear
     ops += setup(nether + 'forceload remove all', home) + [settle]
