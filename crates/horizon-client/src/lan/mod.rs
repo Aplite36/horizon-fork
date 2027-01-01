@@ -71,6 +71,7 @@ mod restart;
 pub mod scoreboard;
 mod solids;
 mod sound_order;
+pub mod status_icon;
 mod terrain_view;
 pub mod tracking;
 pub mod viewed_levels;
@@ -554,7 +555,8 @@ impl SecureChat {
     }
 }
 
-/// A player who left and is not saved yet ([`Shared::hold_logout`]).
+/// A player whose file is still theirs though no roster entry says so: who left and is not saved yet
+/// ([`Shared::hold_logout`]), or who has read it and is not placed yet ([`hub::Hub::hold_login`]).
 pub struct Logout {
     uuid: u128,
     abandoned: Option<Arc<AtomicBool>>,
@@ -585,7 +587,7 @@ pub struct Shared {
     /// Every placed player's tab list entry and way to reach them, whichever hub holds them (the server's or a
     /// resident region's), so a join, a leave or a change reaches the lists of the players in other hubs too.
     roster: Mutex<Vec<RosterEntry>>,
-    /// The players who left and are not saved yet, whichever hub held them ([`Self::hold_logout`]).
+    /// The players who left and are not saved yet, and those not placed yet, whichever hub holds them ([`Logout`]).
     logouts: Mutex<Vec<std::sync::Weak<Logout>>>,
     /// Changes when a player enters or leaves the roster, or an entry in it changes ([`Self::roster_update`]).
     roster_revision: AtomicU64,
@@ -609,6 +611,9 @@ pub struct Shared {
     random: Mutex<u64>,
     /// Connections accepted from the network whose thread still runs.
     connections: AtomicUsize,
+    /// `ServerConnectionListener.sessionId`: one random UUID for every login, until the
+    /// last network connection ends.
+    session: Mutex<Option<u128>>,
     /// Those connections by counting key ([`address_key`]: an IPv6 /64 is one address).
     by_address: Mutex<HashMap<IpAddr, usize>>,
     /// Those not admitted yet (handshake, status, login up to `try_admit`), oldest first.
@@ -700,6 +705,14 @@ impl Shared {
     /// `/reload`: the data new connections are sent from now on.
     pub fn set_sync(&self, sync: Arc<data::SyncData>) {
         *self.sync.lock().unwrap_or_else(|e| e.into_inner()) = sync;
+    }
+    /// `ServerConnectionListener.getSessionId`.
+    fn session_id(&self) -> u128 {
+        *self
+            .session
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| playerdata::ints_uuid(crate::save::random_uuid()))
     }
     /// Allocate from the shared network and connectionless actor namespace.
     /// Exhaustion is permanent for this server; never wrap and reuse a token.
@@ -881,13 +894,20 @@ impl Shared {
                     && !(guard.abandoned.as_ref()).is_some_and(|a| a.load(Ordering::Acquire))
             })
     }
-    /// Some hub still has the player `uuid`, or has not saved them since they left. The guard is taken before the
-    /// roster entry goes (`Hub::remove_guest`), so the roster is asked first.
+    /// Some hub still has the player `uuid`, or has not saved them since they left, or has not placed them yet. At a
+    /// leave the guard is taken before the roster entry goes (`Hub::remove_guest`), at a login it goes after the entry
+    /// is there (`Hub::release_login`): the roster is asked first, and stays as it is until the guards are.
     fn still_leaving(&self, uuid: u128) -> bool {
         let held = |e: &RosterEntry| {
             e.uuid == uuid && !(e.held_by.as_ref()).is_some_and(|by| by.load(Ordering::Acquire))
         };
-        self.roster.lock().unwrap().iter().any(held) || self.logout_pending(uuid)
+        let roster = self.roster.lock().unwrap();
+        roster.iter().any(held) || self.logout_pending(uuid)
+    }
+    /// Whether the player `uuid` is on the server, in any region: from the login that takes their place until their
+    /// connection has closed and the save of their leave is written. Their file is theirs for that long.
+    pub fn has_player(&self, uuid: u128) -> bool {
+        self.has_login(uuid) || self.still_leaving(uuid)
     }
     pub fn release(&self, uuid: u128) {
         self.online.lock().unwrap().retain(|(u, _, _)| *u != uuid);
@@ -1688,6 +1708,7 @@ impl Lan {
             next: AtomicU32::new(1),
             stop: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
+            session: Mutex::default(),
             by_address: Mutex::new(HashMap::new()),
             waiting: Mutex::new(Vec::new()),
             next_connection: AtomicU64::new(0),
@@ -1934,7 +1955,12 @@ impl Drop for Counted {
                 by.remove(&self.1);
             }
         }
-        self.0.connections.fetch_sub(1, Ordering::AcqRel);
+        // The integrated server's own player is a connection too, not counted here.
+        if self.0.connections.fetch_sub(1, Ordering::AcqRel) == 1
+            && self.0.config.singleplayer_profile.is_none()
+        {
+            *self.0.session.lock().unwrap() = None;
+        }
     }
 }
 

@@ -149,6 +149,7 @@ impl Game<'_> {
             return Ok(Outcome::NoReturn);
         }
         self.exec.functions.push(f.id.clone());
+        let frame = self.hold_sources();
         let outer = self.exec.returned.take();
         // A pick made for the command that called the function is not the pick of its lines' selectors.
         let pins = std::mem::take(&mut self.exec.pins);
@@ -198,6 +199,7 @@ impl Game<'_> {
         self.exec.held_stores = held;
         self.exec.stores_elsewhere = elsewhere;
         self.exec.functions.pop();
+        self.release_sources(frame);
         Ok(match returned {
             None => Outcome::NoReturn,
             Some(Some(v)) => Outcome::Value(v),
@@ -280,10 +282,18 @@ impl Game<'_> {
         let source = self.command_source.unwrap_or_else(|| self.player_source());
         let mut out = Vec::new();
         for f in functions {
-            let result = match self.run_function(&f, args, source)? {
-                Outcome::NoReturn => None,
-                Outcome::Value(v) => Some(v),
-                Outcome::Fail => Some(0),
+            let result = match self.run_function(&f, args, source) {
+                Ok(Outcome::NoReturn) => None,
+                Ok(Outcome::Value(v)) => Some(v),
+                Ok(Outcome::Fail) => Some(0),
+                // `scheduleFunctionConditionsAndTest` only reports a function it can't
+                // instantiate, never seen after a fork: those before it run, those after it
+                // don't, and the condition is tested on their fallthrough.
+                Err(e) if e.key == "commands.function.instantiationFailure" => {
+                    out.push(None);
+                    break;
+                }
+                Err(e) => return Err(e),
             };
             out.push(result);
             // `ExecuteCommand.addIsolatedCall` queues the tag's functions with

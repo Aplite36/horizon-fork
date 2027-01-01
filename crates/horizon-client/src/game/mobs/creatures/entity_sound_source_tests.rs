@@ -15,15 +15,19 @@ const NEUTRAL: usize = SoundSource::Neutral as usize;
 /// A survival player at (0.5, 64, 0.5) in an empty chunk.
 fn fixture(test: impl FnOnce(&mut Game<'_>)) {
     crate::game::native_entity_refs::tests::with_game(|game| {
-        game.world
-            .chunks
-            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
-        game.screen = Screen::Playing;
-        game.selected = 0;
-        game.set_mode_id(0);
+        playing(game);
         test(game);
     });
+}
+
+fn playing(game: &mut Game<'_>) {
+    game.world
+        .chunks
+        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+    game.screen = Screen::Playing;
+    game.selected = 0;
+    game.set_mode_id(0);
 }
 
 fn spawn(game: &mut Game<'_>, kind: &str, id: u32) -> usize {
@@ -49,6 +53,33 @@ fn heard(game: &mut Game<'_>, event: &str) -> Vec<(usize, [f64; 3])> {
         .filter(|s| s.event == event)
         .map(|s| (s.source, s.position))
         .collect()
+}
+
+/// `Cat.hiss`: `makeSound`, so the voice's pitch, at the cat's feet, and
+/// nothing from a silent one.
+#[test]
+#[ignore = "daily"]
+fn a_cats_hiss_is_heard_at_its_feet_unless_silent() {
+    use horizon_core::random::RandomSource;
+    fixture(|game| {
+        for silent in [false, true] {
+            game.mobs.clear();
+            let cat = spawn(game, "minecraft:cat", 7);
+            game.mobs[cat].silent = silent;
+            let mut random = game.mobs[cat].random.clone();
+            let pitch = (random.next_float() - random.next_float()) * 0.2 + 1.0;
+            game.audio.capture = Some(Vec::new());
+            game.handle_mob_events(vec![horizon_client::mobs::MobEvent::Hiss { mob: 7 }])
+                .unwrap();
+            let sounds = game.audio.capture.take().unwrap();
+            let heard: Vec<_> = sounds
+                .iter()
+                .map(|s| (s.source, s.position, s.volume, s.pitch))
+                .collect();
+            let expected = [(NEUTRAL, [2.5, 64.0, 2.5], 1.0, pitch)];
+            assert_eq!(heard, expected[usize::from(silent)..], "silent: {silent}");
+        }
+    });
 }
 
 /// `Bucketable.bucketMobPickup`: `pickupEntity.playSound(getPickupSound())`,
@@ -126,6 +157,92 @@ fn a_sheared_saddle_is_heard_on_the_mobs_source() {
             heard(game, "minecraft:item.saddle.unequip"),
             [(NEUTRAL, [2.5, 64.0, 2.5])]
         );
+    });
+}
+
+/// A mod that sends every mob to another level from `shear` and `animal_tame`.
+struct Taker;
+impl Taker {
+    fn take(host: &mut dyn mod_api::ServerHost) -> mod_api::Flow {
+        let tp = "execute in the_nether run tp @e[type=!minecraft:player] 8 100 8";
+        assert!(host.commands().run_command(tp));
+        mod_api::Flow::Continue
+    }
+}
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for Taker {
+    fn vanilla_game_event(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::VanillaGameEventEvent<'_>,
+    ) -> mod_api::Flow {
+        if event.event == "minecraft:shear" {
+            return Self::take(host);
+        }
+        mod_api::Flow::Continue
+    }
+    fn animal_tame(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        _event: &mut mod_api::AnimalTameEvent<'_>,
+    ) -> mod_api::Flow {
+        Self::take(host)
+    }
+}
+
+/// A click goes on when a mod takes its mob away.
+#[test]
+#[ignore = "daily"]
+fn a_mod_may_take_the_mob_away_during_a_click() {
+    let mods = vec![mod_api::ModEntry::new("taker", Box::new(Taker))].into();
+    mod_platform::testing::with_mods(mods, || {
+        // A mod's commands run on a server with guests only.
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.build_registries();
+            playing(game);
+            game.reset_entity_residency();
+            let origin = horizon_core::position::ChunkPos::new(0, 0);
+            game.block_ticks.add_empty_chunk(origin).unwrap();
+            let back = game.enter_command_level(crate::game::Dim::Nether);
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let _ = game.block_ticks.add_empty_chunk(origin);
+            game.enter_command_level(back.expect("the fixture is in the overworld"));
+
+            let index = spawn(game, "minecraft:pig", 7);
+            game.mobs[index].set_saddle(Some(ItemStack::new("minecraft:saddle", 1)));
+            game.inventory[0] = Some(ItemStack::new("minecraft:shears", 1));
+            game.audio.capture = Some(Vec::new());
+            game.shear_equipment(
+                index,
+                horizon_items::equipment::SADDLE,
+                "minecraft:item.saddle.unequip",
+            );
+            assert!(game.mobs.is_empty(), "the mod took the pig");
+            assert_eq!(
+                heard(game, "minecraft:item.saddle.unequip"),
+                [(NEUTRAL, [2.5, 64.0, 2.5])]
+            );
+
+            for (id, kind, food) in [
+                (8, "minecraft:wolf", "minecraft:bone"),
+                (9, "minecraft:cat", "minecraft:cod"),
+                (10, "minecraft:parrot", "minecraft:wheat_seeds"),
+                (11, "minecraft:nautilus", "minecraft:pufferfish"),
+            ] {
+                spawn(game, kind, id);
+                // Each roll may fail: one in ten tames a parrot.
+                for _ in 0..200 {
+                    if game.mobs.is_empty() {
+                        break;
+                    }
+                    game.inventory[0] = Some(ItemStack::new(food, 1));
+                    assert!(game.interact_mob(target(id)).unwrap(), "{kind}");
+                }
+                assert!(game.mobs.is_empty(), "the mod took the {kind}");
+            }
+        });
     });
 }
 
@@ -245,5 +362,36 @@ fn a_returning_trident_is_heard_on_neutral() {
             .map(|(source, _)| source)
             .collect();
         assert_eq!(sources, [NEUTRAL]);
+    });
+}
+
+/// `AbstractCubeMob.dealDamage`: `playSound(SLIME_ATTACK, 1, pitch)` once the
+/// hit lands, at the slime's feet on HOSTILE, and nothing from a silent one.
+#[test]
+#[ignore = "daily"]
+fn a_slimes_attack_is_heard_at_its_feet_unless_silent() {
+    use horizon_client::mobs::{Damage, MobEvent};
+    const HOSTILE: usize = SoundSource::Hostile as usize;
+    fixture(|game| {
+        for silent in [false, true] {
+            game.mobs.clear();
+            let slime = spawn(game, "minecraft:slime", 7);
+            game.mobs[slime].silent = silent;
+            spawn(game, "minecraft:iron_golem", 8);
+            game.audio.capture = Some(Vec::new());
+            let strike = MobEvent::CubeHurtMob {
+                cube: 7,
+                target: 8,
+                amount: 3.0,
+                source: Damage::mob(7, [2.5, 64.0, 2.5]),
+            };
+            game.handle_mob_events(vec![strike]).unwrap();
+            let expected = [(HOSTILE, [2.5, 64.0, 2.5])];
+            assert_eq!(
+                heard(game, "minecraft:entity.slime.attack"),
+                expected[usize::from(silent)..],
+                "silent: {silent}"
+            );
+        }
     });
 }

@@ -152,13 +152,13 @@ fn can_rear(s: Species) -> bool {
 /// `AbstractHorse.getPassengerAttachmentPoint`: what it adds to its seat
 /// before the yaw turns it. A horse up on its hind legs slides its rider back
 /// and up by the stand animation of the last tick (`standAnimO`), at
-/// `getAgeScale`. Camels and llamas never rear.
+/// `getScale` times `getAgeScale`. Camels and llamas never rear.
 pub fn rear_offset(m: &Mob) -> [f64; 3] {
     if !can_rear(m.species()) {
         return [0.0; 3];
     }
     let stand = f64::from(m.anim.vo[STAND]);
-    let scale = f64::from(if m.is_baby() { 0.5_f32 } else { 1.0 });
+    let scale = f64::from(m.model_scale() * if m.is_baby() { 0.5 } else { 1.0 });
     [0.0, 0.15 * stand * scale, -0.7 * stand * scale]
 }
 /// `AbstractHorse.isImmobile`: no goals while it eats or rears, rider or
@@ -1067,7 +1067,7 @@ pub fn ridden_step(m: &mut Mob, context: &LoopContext, w: Option<&MobWorld>) {
         let impulse = m.jump_power_with_factor(r.jump, block_jump_factor(m, w));
         m.velocity.y = f64::from(impulse);
         if m.ai.zza > 0.0 {
-            let (s, c) = (m.yaw.to_radians().msin(), m.yaw.to_radians().mcos());
+            let (s, c) = m.extra.movement_trig.sin_cos(m.yaw);
             m.velocity.x += f64::from(-0.4 * s * r.jump);
             m.velocity.z += f64::from(0.4 * c * r.jump);
         }

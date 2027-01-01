@@ -3849,7 +3849,7 @@ fn add_entity_refuses_a_player_with_no_player_info_entry() {
         assert_eq!(remote.entities[&31].position, [10.0, 64.0, 12.0]);
         assert_eq!(game.remote_camera_id(), Some(31));
         assert_eq!(remote.level_players.get(&31), None);
-        assert!(!remote.seen_players.contains(&stranger));
+        assert!(!remote.seen_players.contains_key(&stranger));
         assert!(!bound[0].state().removed, "its sound is untouched");
         assert!(!game.controls_camera());
         assert!(game.hides_as_camera(31));
@@ -3882,7 +3882,7 @@ fn add_entity_refuses_a_player_with_no_player_info_entry() {
         let remote = game.remote.as_ref().unwrap();
         assert!(!remote.entities.contains_key(&32));
         assert_eq!(remote.level_players.get(&32), None);
-        assert!(!remote.seen_players.contains(&stranger));
+        assert!(!remote.seen_players.contains_key(&stranger));
         assert!(game.mobs.iter().all(|m| m.id != 32));
 
         // The roster entry arrives (unlisted): the same packet now spawns
@@ -3901,7 +3901,7 @@ fn add_entity_refuses_a_player_with_no_player_info_entry() {
         let remote = game.remote.as_ref().unwrap();
         assert_eq!(remote.entities[&31].kind, "minecraft:player");
         assert_eq!(remote.level_players.get(&31), Some(&stranger));
-        assert!(remote.seen_players.contains(&stranger));
+        assert!(remote.seen_players.contains_key(&stranger));
         assert_eq!(
             game.remote_camera_id(),
             None,
@@ -3979,7 +3979,7 @@ fn add_entity_spawns_a_known_but_unlisted_player() {
         let remote = game.remote.as_ref().unwrap();
         assert_eq!(remote.entities[&41].kind, "minecraft:player");
         assert_eq!(remote.level_players.get(&41), Some(&known));
-        assert!(remote.seen_players.contains(&known));
+        assert!(remote.seen_players.contains_key(&known));
         let mob = game.mobs.iter().find(|m| m.id == 41).unwrap();
         assert_eq!(&*mob.kind.id, "minecraft:player");
     });
@@ -4848,9 +4848,9 @@ fn the_chunk_storage_takes_any_radius_and_centre_a_server_sends() {
 }
 
 use super::{
-    boat_interact_passes, chat_after_event, client_has_level, hold_server_fire,
-    item_frame_interact_passes, keep_client_state, open_hash_order, remote_object_swings,
-    remote_use_swings, shape_meets, snap_target, synced_local_use,
+    chat_after_event, client_has_level, hold_server_fire, item_frame_interact_passes,
+    keep_client_state, open_hash_order, remote_object_swings, remote_use_swings, shape_meets,
+    snap_target, synced_local_use,
 };
 
 #[test]
@@ -5260,7 +5260,7 @@ fn a_servers_client_takes_its_speed_from_the_attributes_not_the_effect() {
     );
 }
 
-/// `ItemFrame.interact`, `AbstractBoat.interact`, and `Minecart.interact`:
+/// `ItemFrame.interact` and `Minecart.interact`:
 /// interactions that pass leave the click to the held item without swinging;
 /// vehicle boarding answers CONSUME and ends the click without a predicted swing (#9120).
 #[test]
@@ -5273,20 +5273,6 @@ fn object_interactions_pass_and_swing_vanilla() {
     assert!(!item_frame_interact_passes(false, true, false)); // rotates
     assert!(!item_frame_interact_passes(false, false, true)); // inserts
     assert!(!item_frame_interact_passes(false, true, true)); // rotates
-
-    // Boat: sneaking or out of control passes.
-    assert!(boat_interact_passes(false, true, false, true)); // sneaking
-    assert!(boat_interact_passes(false, false, true, true)); // out of control
-    // Boat: the client answers SUCCESS, room or not (startRiding is the server's).
-    assert!(!boat_interact_passes(false, false, false, true));
-    assert!(!boat_interact_passes(false, false, false, false));
-
-    // Chest boat: sneaking opens the chest; boarding answers SUCCESS.
-    assert!(!boat_interact_passes(true, true, false, true)); // opens chest
-    assert!(!boat_interact_passes(true, false, false, false)); // boards (client)
-    // Chest boat out of control: passes with room, else opens the chest.
-    assert!(boat_interact_passes(true, false, true, true));
-    assert!(!boat_interact_passes(true, false, true, false));
 
     // Swings: boarding a rideable cart answers CONSUME (no swing).
     assert!(!remote_object_swings(None, true));

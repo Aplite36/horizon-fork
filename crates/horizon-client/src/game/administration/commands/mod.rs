@@ -18,6 +18,7 @@ pub(super) mod extra;
 mod give;
 mod item_predicate;
 pub(in crate::game) mod items;
+pub(in crate::game) mod left_entities;
 pub(in crate::game) mod message;
 mod misc;
 mod modprofile;
@@ -574,6 +575,9 @@ impl Game<'_> {
     }
     /// Entity.getDisplayName.
     pub(super) fn target_name(&self, t: Target) -> Text {
+        if let Some(left) = self.left_entity(t) {
+            return self.left_name(left);
+        }
         match t {
             Target::Player => {
                 let name = self.acting_player_name();
@@ -590,27 +594,18 @@ impl Game<'_> {
                 Some(g) => self.player_text(&g.name, g.uuid),
                 None => Text::empty(),
             },
-            // ItemEntity.getName: its CustomName, else the stack's item name
-            // (`getItemName`: `minecraft:item_name`, else the item's own
-            // description). An authored `item_name` keeps its component; a
-            // default carries its translation key, with no baked-in literal
-            // in one language, so each reader's language resolves it.
+            // ItemEntity.getName: its CustomName, else the stack's
+            // `getItemName`: a part's `item_name`, else the name its contents
+            // give it (a potion), else `minecraft:item_name`. The stack's own
+            // `custom_name` is not read. Names keep their component, so each
+            // reader's language resolves them.
             Target::Item(id) => {
                 if let Some(c) = self.persist_raw(id).and_then(|r| r.get("CustomName")) {
                     return horizon_client::scoreboard::comp_text(
                         &horizon_client::scoreboard::tag_to_json(c),
                     );
                 }
-                let stack = self.dropped.iter().find(|i| i.id == id).map(|i| &i.stack);
-                match stack.and_then(|s| s.item_name_text()) {
-                    Some(name) => name,
-                    None => {
-                        // A missing stack is vanilla's `ItemStack.EMPTY`:
-                        // the air item's name.
-                        let item = stack.map_or("minecraft:air", |s| &*s.item);
-                        Text::translate(&self.item_description_key(item), &[])
-                    }
-                }
+                self.target_type_name(t)
             }
             // FallingBlockEntity.getTypeName: `entity.minecraft.falling_block_type`
             // with the block's name.
@@ -627,14 +622,7 @@ impl Game<'_> {
                         &horizon_client::scoreboard::tag_to_json(c),
                     );
                 }
-                let block = self
-                    .falling
-                    .iter()
-                    .find(|f| f.id == id)
-                    .map(|f| self.res.facts().get(f.state).name.replace(':', "."))
-                    .unwrap_or_default();
-                let block = Text::translate(&format!("block.{block}"), &[]);
-                Text::translate("entity.minecraft.falling_block_type", &[block])
+                self.target_type_name(t)
             }
             Target::Mob(id) => self.mob_command_name(id),
             // `Entity.getName`: the name the stand has now. A name tag changes

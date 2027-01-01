@@ -157,8 +157,12 @@ impl Game<'_> {
             })
         }) {
             // A mod refused a projectile's travel in its flight (`may_leave_by`).
-            if let Some((_, None)) = self.portals.met.remove(&id) {
-                return;
+            match self.portals.met.remove(&id) {
+                Some((_, None)) => return,
+                Some((_, Some(_))) => {
+                    self.portals.carried_allowed.insert(id);
+                }
+                None => {}
             }
             let cooldown = self
                 .portals
@@ -379,6 +383,11 @@ impl Game<'_> {
             && m.extra.mount.is_none()
             && self.riding != Some(m.id)
             && (!self.guest_rides(m.id) || self.carries_riders())
+    }
+    /// `Entity.canUsePortal(false)` for a primed TNT: its riders cross with it.
+    pub(super) fn tnt_can_use_portal(&self, id: u32) -> bool {
+        // Id 0: not tracked yet, nothing to key its portal state by.
+        id != 0
     }
     /// `canUsePortal(false)` of a boat or minecart: it is nobody's passenger;
     /// the mobs riding it, and on a server the players, cross with it.
@@ -828,10 +837,11 @@ impl Game<'_> {
             let at = self.target_position(target)?;
             let (width, height) = match self.entity_dimensions(entity) {
                 Some([width, height]) => (width as f32, height as f32),
-                // A cushion is in none of the lists that a box is read from.
+                // A cushion is in none of the lists that a box is read from. A marker has no box.
                 None => {
-                    let [width, height] =
-                        self.registered_entity_dimensions(&self.target_type(target))?;
+                    let [width, height] = self
+                        .registered_entity_dimensions(&self.target_type(target))
+                        .unwrap_or([0.0; 2]);
                     (width, height)
                 }
             };

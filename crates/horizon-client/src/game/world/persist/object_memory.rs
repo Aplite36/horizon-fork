@@ -886,11 +886,17 @@ impl Game<'_> {
                 tnt.used_portal = true;
             }
         }
-        let items: Vec<u32> = (self.dropped.iter().map(|item| item.id))
-            .filter(|&item| by_source.values().any(|&id| id == item))
+        let items: Vec<(u32, f64)> = (self.dropped.iter())
+            .filter(|item| by_source.values().any(|&id| id == item.id))
+            .map(|item| (item.id, item.position.y))
             .collect();
-        for item in items {
+        for (item, y) in items {
             self.merge_teleported_item(item);
+            // A stack that went into a larger one is nobody's vehicle any more.
+            if !self.dropped.iter().any(|left| left.id == item) {
+                by_source.retain(|_, id| *id != item);
+                self.dismount_removed_passengers(item, Some(y));
+            }
         }
         Some(RestoredVehicleTree { root, by_source })
     }

@@ -55,6 +55,8 @@ pub(super) struct StartupMenu {
     /// the screen it leaves (`Screen.clearFocus`).
     focus_screen: u64,
     pub pending: Option<PendingWorldEntry>,
+    /// Quick play's world does not exist: the title opens on its error.
+    quick_play_failed: bool,
     pub reload_packs: bool,
     /// Browse mods' worker (`mod_browser`).
     mod_jobs: super::mod_browser::Jobs,
@@ -104,6 +106,7 @@ impl StartupMenu {
         };
         let mut menu = Self {
             pending,
+            quick_play_failed: options.quick_play_failed,
             ..Default::default()
         };
         menu.root = options.resources.clone();
@@ -163,6 +166,10 @@ impl StartupMenu {
             // Gui.addInitialScreens: the accessibility onboarding comes first.
             if settings.file.bool("onboardAccessibility") {
                 title.start_onboarding();
+            } else if self.quick_play_failed {
+                title.mode = horizon_client::title::Mode::Multiplayer(
+                    horizon_client::multiplayer::Screen::quick_play_failed(),
+                );
             }
             self.title = Some(title);
         }
@@ -973,6 +980,16 @@ impl Loading {
             Action::Accessibility => self.open_menu_options(Page::Accessibility),
             Action::Language => self.open_menu_options(Page::Language),
             Action::Sounds => self.open_menu_options(Page::Sound),
+            Action::Narrator => {
+                let back = self.menu.modifiers.shift_key();
+                super::narrator::step_status(&mut self.settings, back);
+                super::narrator::update_status(
+                    self.settings.narrator(),
+                    &mut self.menu.pending_narrator_toast,
+                    Some,
+                );
+                self.save_menu_settings();
+            }
             Action::Credits => self.open_menu_options(Page::Credits),
             Action::Mods => {
                 if let Some(options) = &self.options {
@@ -1546,6 +1563,7 @@ impl Loading {
                 && !matches!(title.mode, horizon_client::title::Mode::MissingMods { .. })
             {
                 title.focused_button = None;
+                title.focus_onboarding();
             }
         }
         if self.menu.pending.is_some() {
@@ -1605,6 +1623,10 @@ impl Loading {
         } else if let Some(title) = &mut self.menu.title {
             title.mods = self.settings.mods.installed.len();
             title.poll_backup();
+            if self.window.as_ref().is_none_or(|w| w.has_focus()) && title.take_onboarding_prompt()
+            {
+                super::narrator::say_onboarding_prompt();
+            }
             if std::mem::take(&mut title.onboarding_finished) {
                 // Options.onboardingAccessibilityFinished.
                 self.settings.file.set(

@@ -344,6 +344,41 @@ fn tabs_name_the_hovered_or_current_tab() {
     );
 }
 
+/// `GroupNarration.grid(4, ..)`: the cell under the mouse is said with its
+/// column and row among as many columns as there are cells to fill.
+#[test]
+fn a_grid_narrates_the_cells_column_and_row() {
+    let mut h = Harness::new();
+    let screen = ScreenInfo::new("container", "Stonecutter");
+    let list = widgets::key_of(&"recipes");
+    let items = |count: usize, hovered: usize| {
+        let mut items =
+            vec![Narratable::grid(4, count, Some(hovered), [52.0, 15.0, 64.0, 54.0]).key(list)];
+        items.extend((0..count).map(|i| {
+            let (x, y) = (52.0 + (i % 4) as f32 * 16.0, 15.0 + (i / 4) as f32 * 18.0);
+            Narratable::named(format!("Recipe {i}"), [x, y, 16.0, 18.0], true)
+                .key(widgets::key_of(&i))
+                .without_tooltip()
+                .child_of(list, i)
+        }));
+        items
+    };
+    h.draw(0, &screen, &items(10, 6));
+    h.cursor = (90.0, 40.0);
+    h.at(3000).mouse_moved();
+    assert_eq!(
+        h.draw(3751, &screen, &items(10, 6)),
+        ["Recipe 6. narrator.position.grid(3, 4, 2, 3). narration.button.usage.hovered"]
+    );
+    h.cursor = (70.0, 20.0);
+    h.at(6000).mouse_moved();
+    let said = h.draw(6751, &screen, &items(2, 1)).concat();
+    assert!(
+        said.contains("narrator.position.grid(2, 2, 1, 1)"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_container_list_narrates_its_row_and_the_rows_widget() {
     let mut h = Harness::new();
@@ -359,6 +394,7 @@ fn a_container_list_narrates_its_row_and_the_rows_widget() {
             What::ContainerList {
                 rows: 3,
                 hovered_row: Some(1),
+                columns: None,
             },
             [0.0, 30.0, 427.0, 150.0],
         )
@@ -581,8 +617,38 @@ fn a_switch_narrates_its_own_message_and_next_value() {
     );
 }
 
+/// `RecipeBookToggleButton.updateWidgetNarration`.
 #[test]
-fn the_recipe_book_narrates_its_hovered_widget_one_level_in() {
+fn a_panels_button_narrates_whether_it_is_open_and_what_a_press_does() {
+    let mut h = Harness::new();
+    let screen = ScreenInfo::new("container", "Crafting");
+    let button = |open| {
+        [Narratable::toggle(
+            "Recipe Book",
+            [100.0, 100.0, 20.0, 18.0],
+            open,
+        )]
+    };
+    h.draw(0, &screen, &button(false));
+    h.cursor = (110.0, 110.0);
+    h.at(3000).mouse_moved();
+    assert_eq!(
+        h.draw(3751, &screen, &button(false)),
+        [
+            "gui.narrate.button(Recipe Book). narration.button.state.closed. narration.button.usage.hovered.open"
+        ]
+    );
+    h.at(5000).mouse_moved();
+    assert_eq!(
+        h.draw(5751, &screen, &button(true)),
+        [
+            "gui.narrate.button(Recipe Book). narration.button.state.open. narration.button.usage.hovered.close"
+        ]
+    );
+}
+
+#[test]
+fn the_recipe_books_widgets_are_narrated_among_the_screens() {
     let mut h = Harness::new();
     let screen = ScreenInfo::new("container", "Crafting");
     let book = widgets::key_of(&"recipe_book");
@@ -617,18 +683,18 @@ fn the_recipe_book_narrates_its_hovered_widget_one_level_in() {
             in_book(Narratable::button("", [10.0, 43.0, 35.0, 27.0], true), 4),
         ]
     };
-    // Visible, it is narrated at once, though nothing in it is hovered.
+    // Visible, it says nothing of its own.
     h.cursor = (80.0, 80.0);
     assert_eq!(
         h.draw(0, &screen, &items(true, false)),
-        ["Crafting. narrator.position.screen(2, 2)"]
+        ["Crafting. narrator.screen.usage"]
     );
-    // A hovered recipe: its result and usage, no tooltip, no position.
+    // A hovered recipe: its place on the screen, result and usage, no tooltip.
     h.at(3000).mouse_moved();
     assert_eq!(
         h.draw_with(3751, &screen, &items(true, false), Some("Torch")),
         [
-            "narration.recipe(Torch). narration.recipe.grid_position(2, 1). narration.button.usage.hovered. narration.recipe.usage.more"
+            "narration.recipe(Torch). narrator.position.screen(3, 6). narration.recipe.grid_position(2, 1). narration.button.usage.hovered. narration.recipe.usage.more"
         ]
     );
     // The filter reads its tooltip.
@@ -637,23 +703,25 @@ fn the_recipe_book_narrates_its_hovered_widget_one_level_in() {
     assert_eq!(
         h.draw(4751, &screen, &items(true, false)),
         [
-            "gui.narrate.button(: Showing All). Showing All. narration.cycle_button.usage.hovered(: Showing Craftable)"
+            "gui.narrate.button(: Showing All). narrator.position.screen(5, 6). Showing All. narration.cycle_button.usage.hovered(: Showing Craftable)"
         ]
     );
     // The focused search box wins over what the mouse is on.
     h.at(5000).mouse_moved();
     assert_eq!(
         h.draw(5751, &screen, &items(true, true)),
-        ["gui.narrate.editBox(Search Items, to)"]
+        [
+            "gui.narrate.editBox(Search Items, to). narrator.position.screen(4, 6). narration.component_list.usage"
+        ]
     );
     // The toggle button before it wins among the hovered.
     h.cursor = (15.0, 105.0);
     h.at(6000).mouse_moved();
     assert_eq!(
         h.draw(6751, &screen, &items(true, false)),
-        ["gui.narrate.button(). narrator.position.screen(1, 2). narration.button.usage.hovered"]
+        ["gui.narrate.button(). narrator.position.screen(1, 6). narration.button.usage.hovered"]
     );
-    // Hidden: never narrated, though still counted.
+    // Hidden: neither narrated nor counted.
     h.cursor = (80.0, 80.0);
     h.at(7000).mouse_moved();
     let hidden = &items(false, false)[..2];

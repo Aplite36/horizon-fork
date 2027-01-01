@@ -478,6 +478,7 @@ impl Game<'_> {
     /// a rider never waits for its own portal delay.
     pub(in crate::game) fn carry_riders_through_portals(&mut self) {
         for (vehicle, entry) in self.take_carrying(self.dim) {
+            let allowed = self.portals.carried_allowed.remove(&vehicle);
             let Some(plan) = self.vehicle_plan(vehicle, entry) else {
                 continue;
             };
@@ -515,7 +516,7 @@ impl Game<'_> {
             }
             // Refused passengers are detached and stay in the source level.
             let cause = TravelCause::of_plan(&plan);
-            if !self.entity_may_travel(vehicle, plan.dim, cause) {
+            if !allowed && !self.entity_may_travel(vehicle, plan.dim, cause) {
                 continue;
             }
             // An End portal's exit is found as a player's (its own respawn
@@ -581,7 +582,14 @@ impl Game<'_> {
                 mounts.push((conn, self.uuid_for(mount)));
             }
         }
-        if mounts.is_empty() || !self.send_ridden_vehicle_through_portal(vehicle, entry, plan) {
+        // With every rider refused by a mod, the vehicle goes without them.
+        let still_ridden = self.lan.as_ref().is_some_and(|host| {
+            (host.hub.guests.iter().filter_map(|g| g.vehicle))
+                .any(|mount| self.vehicle_tree_contains_mount(vehicle, mount))
+        });
+        if (mounts.is_empty() && still_ridden)
+            || !self.send_ridden_vehicle_through_portal(vehicle, entry, plan)
+        {
             return;
         }
         let (target, rider_plan) = (plan.dim, (!plan.end).then_some(plan));

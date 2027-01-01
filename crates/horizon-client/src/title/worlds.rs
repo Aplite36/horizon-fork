@@ -79,6 +79,13 @@ pub(super) fn recover_issues(dir: &Path) -> [Option<crate::save::DatIssue>; 2] {
 pub fn parse_seed(text: &str) -> Option<i64> {
     horizon_server_files::properties::parse_seed(text)
 }
+/// `LevelStorageSource.findLevelCandidates`' failure: a saves folder that exists has to list.
+pub(super) fn check_saves(saves: &Path) -> std::io::Result<()> {
+    match std::fs::read_dir(saves) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
 pub fn list_worlds(saves: &Path) -> Vec<WorldEntry> {
     let mut worlds: Vec<WorldEntry> = std::fs::read_dir(saves)
         .into_iter()
@@ -274,6 +281,14 @@ pub(super) fn world_narration(world: &WorldEntry) -> String {
     // getNarration adds it again.
     let entry = if world.locked {
         crate::widgets::join_for_narration(&[&entry, &narration_text("selectWorld.locked", &[])])
+    } else {
+        entry
+    };
+    let entry = if world.experimental {
+        crate::widgets::join_for_narration(&[
+            &entry,
+            &lang::get_or("selectWorld.experimental", "Experimental"),
+        ])
     } else {
         entry
     };

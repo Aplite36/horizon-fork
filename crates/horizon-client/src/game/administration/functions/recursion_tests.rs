@@ -39,6 +39,36 @@ fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -
 
 #[test]
 #[ignore = "daily"]
+fn a_function_that_needs_arguments_fails_its_condition_without_ending_the_command() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    add_function(&mut game, "t:plain", &["scoreboard players add #plain t 1"]);
+    game.fns.store.functions.insert(
+        "t:macro".into(),
+        Arc::new(Function {
+            id: "t:macro".into(),
+            lines: vec![FunctionLine::Macro("say $(word)".into())],
+            parameters: vec!["word".into()],
+        }),
+    );
+    game.fns.store.function_tags.insert(
+        "t:mixed".into(),
+        ["t:plain", "t:macro"]
+            .map(|id| (id.to_owned(), true, false))
+            .to_vec(),
+    );
+    for (word, ran) in [("if", None), ("unless", Some(1))] {
+        game.exec = ExecState::default();
+        let source = game.player_source();
+        let line = format!("execute {word} function #t:mixed run scoreboard players add #ran t 1");
+        game.execute_line(&line, source).unwrap();
+        assert_eq!(score(&game, "#ran"), ran, "{word}");
+    }
+    assert_eq!(score(&game, "#plain"), Some(2));
+}
+
+#[test]
+#[ignore = "daily"]
 fn a_deep_recursion_runs_to_its_end_and_a_runaway_one_ends_at_the_quota_or_the_native_bound() {
     // The call nests on the native stack, which the thread that runs commands
     // reserves guest-sized; libtest's own thread is far too small for it.
@@ -121,5 +151,49 @@ fn a_function_tag_condition_stops_at_its_first_return() {
             score(&game, "#kept")
         ],
         [Some(1), None, Some(1)]
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn debug_function_is_refused_as_a_return_run() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    add_function(
+        &mut game,
+        "t:traced",
+        &["scoreboard players add #traced t 1"],
+    );
+    game.exec = ExecState::default();
+    let source = game.player_source();
+    let error = game
+        .execute_line("return run debug function t:traced", source)
+        .unwrap_err();
+    assert_eq!(error.key, "commands.debug.function.noReturnRun");
+    assert_eq!(score(&game, "#traced"), None);
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_return_in_a_traced_function_does_not_end_its_caller() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    add_function(
+        &mut game,
+        "t:traced",
+        &["return 1", "scoreboard players add #past t 1"],
+    );
+    add_function(
+        &mut game,
+        "t:caller",
+        &[
+            "debug function t:traced",
+            "scoreboard players add #after t 1",
+        ],
+    );
+    run(&mut game, "function t:caller");
+    assert_eq!(
+        (score(&game, "#past"), score(&game, "#after")),
+        (None, Some(1))
     );
 }

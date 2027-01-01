@@ -64,8 +64,28 @@ impl Title {
             options.refresh_presets(&self.resources, self.preset_data.as_deref());
         }
     }
+    /// `WorldSelectionList.handleLevelLoadFailure`: whether the saves folder could not be read,
+    /// with its error screen opened.
+    pub(super) fn saves_failed(&mut self) -> bool {
+        let Err(error) = worlds::check_saves(&self.saves) else {
+            return false;
+        };
+        log::error!("Couldn't load level list: {error}");
+        self.set_mode(Mode::Error {
+            message: lang::get_or(
+                "selectWorld.load_folder_access",
+                "Unable to read or access the folder where game worlds are saved!",
+            ),
+            return_to: Box::new(Mode::Main),
+            alert: Some(Alert::SavesFolder),
+        });
+        true
+    }
     /// Vanilla bypasses the selector when there are no saves.
     pub fn enter_singleplayer(&mut self) {
+        if self.saves_failed() {
+            return;
+        }
         self.search.clear();
         self.search_focused = true;
         self.scroll.set(crate::ui::Scroll::default());
@@ -180,6 +200,9 @@ impl Title {
     /// back empty (the last world deleted, say) opens a fresh Create New
     /// World, whose Cancel goes to the title screen.
     pub(super) fn return_to_list(&mut self, folder: Option<&str>) {
+        if self.saves_failed() {
+            return;
+        }
         let worlds = list_worlds(&self.saves);
         *self.recent.borrow_mut() = None;
         if worlds.is_empty() {
@@ -197,8 +220,8 @@ impl Title {
         self.set_mode(Mode::Select { worlds, selected });
     }
     /// Deletes the world `Mode::Delete` asks about and goes back to the
-    /// refreshed list; a failure (the world is open elsewhere, say) shows the
-    /// error instead and leaves the world. Returns the deleted world's row in
+    /// refreshed list; a failure (the world is open elsewhere, say) leaves the
+    /// world and shows the toast over that list. Returns the deleted world's row in
     /// the list before it went, for a layout that moves the selection there.
     pub(crate) fn confirm_delete(&mut self) -> Option<usize> {
         let Mode::Delete { world } = &self.mode else {
@@ -209,7 +232,9 @@ impl Title {
             .iter()
             .position(|w| w.folder == folder);
         if let Err(error) = world_management::delete(&self.saves, &folder) {
-            self.failed(error);
+            log::error!("Failed to delete world {folder}: {error}");
+            self.pending_toast = Some(WorldToast::DeleteFailure(folder));
+            self.return_to_list(None);
             return None;
         }
         self.return_to_list(None);
@@ -772,8 +797,14 @@ impl Title {
         if self.preparing {
             return;
         }
-        if self.confirm_experiments.get_mut().take().is_some() {
-            self.reopen_data_packs = true;
+        if let Some(screen) = self.confirm_experiments.get_mut() {
+            // `DetailsScreen.onClose` goes back to the confirm screen, whose own declines.
+            if screen.details {
+                screen.details = false;
+            } else {
+                *self.confirm_experiments.get_mut() = None;
+                self.reopen_data_packs = true;
+            }
             return;
         }
         if self.experiments.get_mut().take().is_some() {
@@ -794,6 +825,10 @@ impl Title {
                 }
                 crate::multiplayer::Outcome::Realms => {
                     self.open_realms_after_disconnect();
+                    return;
+                }
+                crate::multiplayer::Outcome::Worlds => {
+                    self.enter_singleplayer();
                     return;
                 }
                 _ => {}
@@ -834,6 +869,11 @@ impl Title {
                 let folder = world.folder.clone();
                 self.back_from_world(&folder);
             }
+            // ErrorScreen.shouldCloseOnEsc is false.
+            Mode::Error {
+                alert: Some(Alert::SavesFolder),
+                ..
+            } => {}
             Mode::Error { return_to, .. } => self.set_mode(*return_to.clone()),
             Mode::CreateFlat { .. } => {
                 if matches!(&self.mode, Mode::CreateFlat { flat, .. } if flat.page == flat::Page::Presets)

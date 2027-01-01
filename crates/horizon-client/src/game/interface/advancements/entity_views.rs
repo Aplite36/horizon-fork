@@ -154,6 +154,7 @@ impl Game<'_> {
     fn unmounted_view_of(&self, t: super::commands::Target, passengers: bool) -> EntityView {
         use super::commands::Target;
         let mut view = match t {
+            _ if let Some(left) = self.left_entity(t) => self.left_entity_view(left),
             Target::Player => self.player_snapshot(true, true, false),
             Target::Mob(id) => self
                 .mobs
@@ -471,7 +472,7 @@ impl Game<'_> {
                 })
                 .or_else(|| {
                     let target = self.level_entity(id as i32)?;
-                    Some(Box::new(self.object_entity(target)))
+                    Some(Box::new(self.unmounted_view_of(target, true)))
                 })
         });
         let slots = slots_asked.then(|| {

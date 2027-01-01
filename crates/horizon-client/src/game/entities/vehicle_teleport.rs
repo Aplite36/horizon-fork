@@ -7,7 +7,7 @@
 use super::Game;
 use super::commands::Target;
 use super::entity::{Entity as _, with_entity, with_entity_mut};
-use horizon_client::advancements::EntityView;
+use horizon_client::{advancements::EntityView, mobs::Mob};
 use horizon_core::geometry::Vec3;
 use horizon_core::nbt::Tag;
 use horizon_protocol::packets::play::{self, Clientbound as C};
@@ -118,6 +118,15 @@ pub(super) struct LeftMob {
     landing: Option<Option<[i32; 3]>>,
 }
 
+impl LeftMob {
+    /// The pet sits down after it left.
+    pub(super) fn sit(&mut self) {
+        if let Some(Tag::Compound(tag)) = &mut self.view.nbt {
+            tag.insert("Sitting".into(), Tag::Byte(1));
+        }
+    }
+}
+
 impl Game<'_> {
     pub(super) fn cart_dismount_mob(
         &self,
@@ -152,6 +161,16 @@ impl Game<'_> {
         Some((position, standing.then_some(crate::pose::Pose::Standing)))
     }
 
+    /// Mob `id` as `Mob.removeAfterChangingDimensions` leaves it, off its vehicle too.
+    pub(super) fn left_mob(&self, id: u32) -> Option<Mob> {
+        let mut mob = self.mobs.iter().find(|m| m.id == id).cloned()?;
+        mob.extra.mount = None;
+        mob.extra.passenger = false;
+        mob.extra.leash = None;
+        mob.extra.equipment = Default::default();
+        Some(mob)
+    }
+
     /// The mob that the click in progress is on, when it first leaves this level with `root`: where
     /// it stood, off its vehicle and without riders, lead or items
     /// (`Mob.removeAfterChangingDimensions`). A lead whose holder is not found yet stays
@@ -163,13 +182,9 @@ impl Game<'_> {
         if !self.passenger_tree(root).contains(&id) {
             return;
         }
-        let Some(mut mob) = self.mobs.iter().find(|m| m.id == id).cloned() else {
+        let Some(mut mob) = self.left_mob(id) else {
             return;
         };
-        mob.extra.mount = None;
-        mob.extra.passenger = false;
-        mob.extra.leash = None;
-        mob.extra.equipment = Default::default();
         let view = self.removed_mob_entity(&mob);
         mob.on_ground = true;
         let landing = (id == root).then(|| {
@@ -223,20 +238,23 @@ impl Game<'_> {
     }
 
     /// The clicked mob that left, with the scores and the team that the scoreboard has for it now.
-    pub(super) fn left_mob_entity(&self, left: LeftMob) -> EntityView {
-        let mut view = left.view;
+    pub(super) fn left_mob_entity(&self, left: &LeftMob) -> EntityView {
+        let mut view = left.view.clone();
         if let Some(uuid) = left.uuid {
-            let holder = horizon_client::save::uuid_text(uuid);
-            view.team = self
-                .score
-                .board
-                .players_team(&holder)
-                .map(|t| t.name.clone());
-            if view.scores.is_some() {
-                view.scores = Some(self.holder_scores(&holder));
-            }
+            self.refresh_board_view(&mut view, &horizon_client::save::uuid_text(uuid));
         }
         view
+    }
+    /// Gives `view` the scores and the team that the scoreboard has for `holder` now.
+    pub(super) fn refresh_board_view(&self, view: &mut EntityView, holder: &str) {
+        view.team = self
+            .score
+            .board
+            .players_team(holder)
+            .map(|t| t.name.clone());
+        if view.scores.is_some() {
+            view.scores = Some(self.holder_scores(holder));
+        }
     }
 
     /// `Entity.teleportCrossDimension` retains its ordered passenger list before
@@ -439,9 +457,11 @@ impl Game<'_> {
                 .map_or(0, |s| s.cooldown);
             let from = game.target_position(target);
             let players = game.players_aboard(&[id]);
+            let left = game.leaving_entities(&[id]);
             let Some((mut tag, state)) = game.take_lone_traveller(id) else {
                 return Ok(Some(false));
             };
+            game.left_entities.extend(left);
             game.native_leaves_flush();
             let before = horizon_client::entity_nbt::rotation(&tag);
             let [yaw, pitch] = before;
@@ -491,6 +511,10 @@ impl Game<'_> {
                         to,
                         Vec3::new(own[0], own[1], own[2]),
                     );
+                    let own = match arrived {
+                        Some(_) => own,
+                        None => game.off_removed_vehicle(conn, own, to.y),
+                    };
                     game.level_teleports
                         .push(super::server_travel::LevelTeleport {
                             conn,
@@ -519,6 +543,16 @@ impl Game<'_> {
             Ok(Some(true))
         })
         .unwrap_or(Ok(Some(false)))
+    }
+
+    /// `LivingEntity.dismountVehicle` for the player `conn`, seated at `at`, whose vehicle at height `y`
+    /// was removed as it arrived in this level: an item that merged into a larger stack.
+    fn off_removed_vehicle(&self, conn: u32, at: Vec3, y: f64) -> Vec3 {
+        let Some(guest) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
+            return at;
+        };
+        let size = guest.dimensions();
+        self.removed_vehicle_dismount_point(at, size.width.into(), size.height.into(), y)
     }
 
     /// The players riding one of `vehicles`: their connection, position, rotation and mount.
@@ -579,6 +613,8 @@ impl Game<'_> {
             }
             game.prepare_vehicle_transition(root);
             game.keep_clicked_mob(root);
+            let tree = game.passenger_tree(root);
+            let left = game.leaving_entities(&tree);
             let kept = match motion {
                 TeleportMotion::Keep => game.transition_motion(target),
                 TeleportMotion::KeepAxes(relative) => game
@@ -603,7 +639,13 @@ impl Game<'_> {
             let (tag, state) = game
                 .take_vehicle_tree_transfer(root)
                 .ok_or("missing vehicle object tree")?;
-            let players = game.players_aboard(&tree);
+            let players: Vec<_> = (game.players_aboard(&tree).into_iter())
+                .map(|player| {
+                    let mount = game.level_entity(player.3 as i32);
+                    let height = mount.and_then(|t| game.target_position(t)).map(|at| at[1]);
+                    (player, height)
+                })
+                .collect();
             // The tree changes level, as `Entity.changeDimension` does.
             for id in &tree {
                 game.note_leave(*id, mod_api::LeaveReason::ChangedDimension, None);
@@ -615,6 +657,7 @@ impl Game<'_> {
             // Mobs, boats and carts above, the other riders and every id's
             // container, lead and identity here.
             game.take_passenger_entities(&tree, true);
+            game.left_entities.extend(left);
             game.native_leaves_flush();
             game.enter_level(destination)?;
             // restoreFrom reloads saved state into fresh entities, rather than
@@ -644,7 +687,15 @@ impl Game<'_> {
                     rider.previous_head_pitch = pitch;
                 }
             }
-            for (conn, at, rotation, mount) in players {
+            for ((conn, at, rotation, mount), height) in players {
+                let vehicle = restored_objects.by_source.get(&mount).copied();
+                let at = match (vehicle, height) {
+                    (None, Some(y)) => {
+                        let off = game.off_removed_vehicle(conn, Vec3::new(at[0], at[1], at[2]), y);
+                        [off.x, off.y, off.z]
+                    }
+                    _ => at,
+                };
                 game.level_teleports
                     .push(super::server_travel::LevelTeleport {
                         conn,
@@ -652,7 +703,7 @@ impl Game<'_> {
                         from: None,
                         at,
                         rotation: Some(rotation),
-                        vehicle: restored_objects.by_source.get(&mount).copied(),
+                        vehicle,
                         hurt: None,
                     });
             }
@@ -891,6 +942,10 @@ impl Game<'_> {
     }
     fn set_rotation_in_level(&mut self, t: Target, [yaw, pitch]: [f32; 2]) {
         let pitch = absolute_pitch(pitch);
+        if let Some(left) = self.left_entity_mut(t) {
+            left.turn(yaw, pitch);
+            return;
+        }
         match t {
             Target::Guest(_) => {
                 self.for_player(t, |g| {

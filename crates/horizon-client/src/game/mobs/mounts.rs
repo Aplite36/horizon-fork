@@ -290,22 +290,31 @@ impl Game<'_> {
         };
         let Some(stack) = stack else { return };
         self.damage_held_tool();
-        if slot == horizon_items::equipment::SADDLE {
-            self.mobs[index].set_saddle(None);
-        } else {
-            self.mobs[index].extra.set_body_stack(None);
+        let index = self.clicked_mob_index(id);
+        if let Some(index) = index {
+            if slot == horizon_items::equipment::SADDLE {
+                self.mobs[index].set_saddle(None);
+            } else {
+                self.mobs[index].extra.set_body_stack(None);
+            }
         }
         let context = self.who_context(Some(Who::Player), None);
         self.post_game_event("minecraft:shear", [at.x, at.y, at.z], context);
-        self.mob_equip_event(id, [at.x, at.y, at.z], false);
-        // Entity.spawnAtLocation(level, stack, offset): with the default pickup delay.
-        self.spawn_item_own(
-            stack.clone(),
-            [at.x + offset[0], at.y + offset[1], at.z + offset[2]],
-            10,
-        );
-        let target = self.mob_entity(&self.mobs[index]);
-        self.trigger_item_entity("minecraft:player_sheared_equipment", &stack, &target);
+        // A reward function of `item_durability_changed` that takes the mob to another level
+        // empties the stack (`Mob.removeAfterChangingDimensions`), so nothing drops here.
+        if index.is_some() {
+            self.mob_equip_event(id, [at.x, at.y, at.z], false);
+            // Entity.spawnAtLocation(level, stack, offset): with the default pickup delay.
+            self.spawn_item_own(
+                stack.clone(),
+                [at.x + offset[0], at.y + offset[1], at.z + offset[2]],
+                10,
+            );
+            // A mod that hears these events may have taken the mob away too.
+            if let Some(target) = self.clicked_mob_entity(id) {
+                self.trigger_item_entity("minecraft:player_sheared_equipment", &stack, &target);
+            }
+        }
         // Entity.playSound: on the mob's own source, nothing from a silent mob.
         if !silent {
             self.audio
@@ -319,7 +328,6 @@ impl Game<'_> {
         if m.is_baby() || !m.alive() {
             return false;
         }
-        let at = m.center();
         if item == "minecraft:saddle" && !m.extra.saddled() {
             m.set_saddle(held.map(|s| ItemStack { count: 1, ..s }));
             horizon_client::mobs::finalize::guarantee_equipped_drop(
@@ -331,14 +339,22 @@ impl Game<'_> {
             } else {
                 "minecraft:entity.pig.saddle"
             };
-            self.audio.play(sound, Some(at), 1.0, 1.0);
+            let id = m.id;
+            let feet = [m.position.x, m.position.y, m.position.z];
+            // LivingEntity.onEquipItem: nothing before the first tick, and a silent mob draws no seed.
+            let equips = !m.first_tick;
+            if equips && !m.silent {
+                let (seed, source) = (m.random.next_long(), m.sound_source().index());
+                self.audio
+                    .play_seeded(sound, Some(feet), 1.0, 1.0, seed, Some(source));
+            }
             self.consume_held_for_transfer();
-            let id = self.mobs[index].id;
-            let pos = self.mobs[index].position;
-            self.mob_equip_event(id, [pos.x, pos.y, pos.z], true);
+            if equips {
+                self.mob_equip_event(id, feet, true);
+            }
             self.world
                 .modified
-                .insert((at[0].floor() as i32 >> 4, at[2].floor() as i32 >> 4));
+                .insert((feet[0].floor() as i32 >> 4, feet[2].floor() as i32 >> 4));
             return true;
         }
         // Pig.mobInteract: held food goes to Animal.mobInteract, not a ride.
@@ -1173,9 +1189,10 @@ impl Game<'_> {
         if let Some(index) = index {
             let (tamer, tamer_entity_id) = (self.native_acting_id(), self.own_entity_id());
             if self.animal_tame_cancelled(index, tamer, tamer_entity_id) {
-                let m = &mut self.mobs[index];
                 let mut events = Vec::new();
-                horizon_client::mobs::equine::refuse_rider(m, &mut events);
+                if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) {
+                    horizon_client::mobs::equine::refuse_rider(m, &mut events);
+                }
                 if let Err(e) = self.handle_mob_events(events) {
                     log::warn!("failed horse taming: {e}");
                 }
@@ -1864,8 +1881,8 @@ fn strider_dismount_location(
 /// vehicle `m` after the caller found the player controls it: a scale above zero and
 /// then the vehicle's own `handleStartJump`. Returns the sound the server has
 /// to play, with its volume — `AbstractHorse.playJumpSound` at 0.4, `Camel`'s
-/// dash at 1.0 — or None when the mount takes no such jump or plays its own
-/// dash sound (the nautilus does).
+/// dash at its sound volume, 0.8 — or None when the mount takes no such jump
+/// or plays its own dash sound (the nautilus does).
 ///
 /// Nothing here moves the mount on its own: what a horse, camel or nautilus
 /// does with the jump is its `handleStartJump`, and the travel that follows
@@ -1885,7 +1902,8 @@ pub(super) fn start_riding_jump(
         }
         // Camel.handleStartJump: the dash sound, the entity action and DASH.
         crate::mobs::camel::set_dashing(m, true);
-        Some((crate::mobs::camel::voice(m, 3), 1.0))
+        let volume = horizon_client::mobs::ai::sound_volume(m);
+        Some((crate::mobs::camel::voice(m, 3), volume))
     } else if crate::mobs::nautilus::is_nautilus(m.species()) {
         // AbstractNautilus.handleStartJump: DASH, and the dash sound it makes
         // itself when the dash runs. The momentum is `onPlayerJump`'s pending
@@ -2105,7 +2123,7 @@ mod tests {
         )));
         assert_eq!(
             start_riding_jump(&mut camel, 100),
-            Some(("entity.camel.dash", 1.0))
+            Some(("entity.camel.dash", 0.8))
         );
         assert!(camel.extra.flag2, "Camel.setDashing(true)");
         assert_eq!(

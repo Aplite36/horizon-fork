@@ -22,12 +22,15 @@ impl Title {
         wrapped(atlas, &message, w - 50.0)
     }
 
-    fn optimize_lines(&self, atlas: &HudAtlas, w: f32) -> Vec<String> {
-        let description = lang::get_or(
+    pub(super) fn optimize_text() -> String {
+        lang::get_or(
             "optimizeWorld.confirm.description",
             "This will attempt to optimize your world by making sure all data is stored in the most recent game format. This can take a very long time, depending on your world. Once done, your world may play faster but will no longer be compatible with older versions of the game. Are you sure you wish to proceed?",
-        );
-        wrapped(atlas, &description, w - 50.0)
+        )
+    }
+
+    fn optimize_lines(&self, atlas: &HudAtlas, w: f32) -> Vec<String> {
+        wrapped(atlas, &Self::optimize_text(), w - 50.0)
     }
 
     fn low_disk_lines(&self, atlas: &HudAtlas, w: f32) -> Vec<String> {
@@ -64,7 +67,17 @@ impl Title {
         downgrade: &Option<String>,
         stem: &Option<StemIssue>,
     ) -> (String, Vec<String>, u32) {
-        let (question, warning, color) = match (downgrade, stem) {
+        let (question, warning, color) = Self::backup_text(downgrade, stem);
+        let lines = wrapped(atlas, &warning, w - 50.0);
+        (question, lines, color)
+    }
+
+    /// The `BackupConfirmScreen`'s title, description and title colour.
+    pub(super) fn backup_text(
+        downgrade: &Option<String>,
+        stem: &Option<StemIssue>,
+    ) -> (String, String, u32) {
+        match (downgrade, stem) {
             (None, Some(StemIssue::Customized)) => (
                 lang::get_or(
                     "selectWorld.backupQuestion.customized",
@@ -110,9 +123,7 @@ impl Title {
                 ),
                 u32::MAX,
             ),
-        };
-        let lines = wrapped(atlas, &warning, w - 50.0);
-        (question, lines, color)
+        }
     }
 
     fn recovery_lines(
@@ -876,11 +887,17 @@ impl Title {
                 }
             }
             Mode::Error { message, alert, .. } => {
-                crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+                let saves_folder = matches!(alert, Some(Alert::SavesFolder));
+                if saves_folder {
+                    let (top, bottom) = (rgba(64, 32, 32, 255), rgba(80, 16, 16, 255));
+                    batch.fill_gradient(atlas, (0.0, 0.0, w, h), top, bottom);
+                } else {
+                    crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+                }
                 phases(crate::screen_draw::RenderPhase::Background, batch);
                 let lines = self.error_lines(atlas, w, message);
                 self.message_lines.set(lines.len());
-                // AlertScreen: the title at 70, the text at 90.
+                // AlertScreen: the title at 70, the text at 90; ErrorScreen: at 90 and 110.
                 let (top, text_top, key, fallback, color) = if let Some(alert) = alert {
                     let (key, fallback, color) = match alert {
                         Alert::Incompatible => (
@@ -898,8 +915,14 @@ impl Title {
                             "The world folder contains links",
                             u32::MAX,
                         ),
+                        Alert::SavesFolder => (
+                            "selectWorld.unable_to_load",
+                            "Unable to load worlds",
+                            u32::MAX,
+                        ),
                     };
-                    (70.0, 90.0, key, fallback, color)
+                    let top = if saves_folder { 90.0 } else { 70.0 };
+                    (top, top + 20.0, key, fallback, color)
                 } else {
                     let top = confirm_top(h, lines.len());
                     (

@@ -808,7 +808,7 @@ impl Game<'_> {
             }
             _ => {
                 if self.player_vehicle_seat(vehicle_id).is_none()
-                    || (!force && self.seat_counts(vehicle_id).0 != 0)
+                    || (!force && !self.nobody_aboard(vehicle_id))
                 {
                     return None;
                 }
