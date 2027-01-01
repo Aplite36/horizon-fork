@@ -861,13 +861,12 @@ impl Game<'_> {
     /// stack as it was, empty or not, and the mob as the click left it. `handleInteract` still
     /// holds a mob that a reward function took to another level.
     pub(super) fn mob_took_click(&mut self, id: u32, used: Option<&ItemStack>) {
-        let clicked = self.clicked_mob.take();
-        let target = match self.mobs.iter().find(|m| m.id == id) {
-            Some(mob) if mob.removed => self.removed_mob_entity(mob),
-            Some(mob) => self.mob_entity(mob),
-            None => match clicked {
-                Some((clicked, Some(left))) if clicked == id => *left,
-                _ => return,
+        let target = match self.clicked_mob.take() {
+            Some((clicked, Some(left))) if clicked == id => self.left_mob_entity(*left),
+            _ => match self.mobs.iter().find(|m| m.id == id) {
+                Some(mob) if mob.removed => self.removed_mob_entity(mob),
+                Some(mob) => self.mob_entity(mob),
+                None => return,
             },
         };
         self.trigger_taken_click(used, &target);

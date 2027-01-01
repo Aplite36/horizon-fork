@@ -7,6 +7,7 @@
 use super::Game;
 use super::commands::Target;
 use super::entity::{Entity as _, with_entity, with_entity_mut};
+use horizon_client::advancements::EntityView;
 use horizon_core::geometry::Vec3;
 use horizon_core::nbt::Tag;
 use horizon_protocol::packets::play::{self, Clientbound as C};
@@ -109,6 +110,14 @@ fn vehicle_id(t: Target) -> Option<u32> {
 #[path = "vehicle_teleport/teleport_cross_tests.rs"]
 mod teleport_cross_tests;
 
+/// What the clicked mob left behind when a reward function took it to another level.
+pub(super) struct LeftMob {
+    view: EntityView,
+    uuid: Option<[i32; 4]>,
+    /// The block under it if `/tp` took the mob itself and now lands it, until that happens.
+    landing: Option<Option<[i32; 3]>>,
+}
+
 impl Game<'_> {
     pub(super) fn cart_dismount_mob(
         &self,
@@ -143,11 +152,12 @@ impl Game<'_> {
         Some((position, standing.then_some(crate::pose::Pose::Standing)))
     }
 
-    /// The mob that the click in progress is on, when it leaves this level with `root`: where it
-    /// stood, off its vehicle and without riders, lead or items (`Mob.removeAfterChangingDimensions`).
-    /// A lead whose holder is not found yet stays (`Leashable.dropLeash`).
+    /// The mob that the click in progress is on, when it first leaves this level with `root`: where
+    /// it stood, off its vehicle and without riders, lead or items
+    /// (`Mob.removeAfterChangingDimensions`). A lead whose holder is not found yet stays
+    /// (`Leashable.dropLeash`).
     fn keep_clicked_mob(&mut self, root: u32) {
-        let Some((id, _)) = self.clicked_mob else {
+        let Some((id, None)) = self.clicked_mob else {
             return;
         };
         if !self.passenger_tree(root).contains(&id) {
@@ -160,19 +170,45 @@ impl Game<'_> {
         mob.extra.passenger = false;
         mob.extra.leash = None;
         mob.extra.equipment = Default::default();
-        self.clicked_mob = Some((id, Some(Box::new(self.removed_mob_entity(&mob)))));
+        let view = self.removed_mob_entity(&mob);
+        mob.on_ground = true;
+        let landing = (id == root).then(|| {
+            let found = mob.supporting_query().and_then(|(area, from)| {
+                self.mob_world_base_without_teams(&[])
+                    .supporting_block(area, from)
+            });
+            if found.is_some() || mob.on_ground_no_blocks {
+                found
+            } else {
+                mob.supporting
+            }
+        });
+        let left = LeftMob {
+            view,
+            uuid: self.persist.uuid_of(id),
+            landing,
+        };
+        self.clicked_mob = Some((id, Some(Box::new(left))));
     }
 
     /// The end of `TeleportCommand.performTeleport` for a clicked mob it sent to another level: it
     /// works on the entity that stayed behind (`tp_lands` in the same level).
     pub(super) fn clicked_mob_lands(&mut self, t: Target) {
-        let Some((id, Some(view))) = &mut self.clicked_mob else {
+        let Some((id, Some(left))) = &mut self.clicked_mob else {
             return;
         };
-        if t != Target::Mob(*id) || view.fall_flying {
+        if t != Target::Mob(*id) {
+            return;
+        }
+        let Some(support) = left.landing.take() else {
+            return;
+        };
+        let view = &mut left.view;
+        if view.fall_flying {
             return;
         }
         view.on_ground = true;
+        view.supporting_block = support;
         if let Some(movement) = &mut view.movement {
             movement.per_tick[1] = 0.0;
         }
@@ -184,6 +220,23 @@ impl Game<'_> {
                 *y = Tag::Double(0f64.to_bits());
             }
         }
+    }
+
+    /// The clicked mob that left, with the scores and the team that the scoreboard has for it now.
+    pub(super) fn left_mob_entity(&self, left: LeftMob) -> EntityView {
+        let mut view = left.view;
+        if let Some(uuid) = left.uuid {
+            let holder = horizon_client::save::uuid_text(uuid);
+            view.team = self
+                .score
+                .board
+                .players_team(&holder)
+                .map(|t| t.name.clone());
+            if view.scores.is_some() {
+                view.scores = Some(self.holder_scores(&holder));
+            }
+        }
+        view
     }
 
     /// `Entity.teleportCrossDimension` retains its ordered passenger list before
