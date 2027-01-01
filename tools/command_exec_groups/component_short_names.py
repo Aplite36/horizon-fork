@@ -56,6 +56,7 @@ def cases(cmd, setup):
     for component in COMPONENTS:
         short, empty, full = (component.replace('~', namespace) for namespace in ('', ':', 'minecraft:'))
         ops += [*setup('/clear @s', *(f'/give @s stone[{spelling}] 2' for spelling in (short, empty, full))),
-                cmd('/data get entity @s Inventory', expect_result=1),
+                cmd('/data get entity @s Inventory[0].count', expect_result=6),
+                cmd('/execute if data entity @s Inventory[{components:{"minecraft:%s":%s}}]' % tuple(full.split('=', 1))),
                 cmd(f'/clear @s stone[{short}] 0', expect_result=6), cmd(f'/clear @s stone[{full}] 0', expect_result=6)]
     return ops + setup('/clear @s')
