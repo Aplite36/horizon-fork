@@ -1757,6 +1757,8 @@ struct Game<'a> {
     /// A reset of the vanilla levels cleared the world spawn: the Overworld's tick finds it again, in the new terrain.
     world_spawn_pending: bool,
     spawn_spiral: horizon_client::world_spawn::ChunkSpiral,
+    /// The first place that search found whose ground could not be shown, taken when none is better.
+    spawn_beside_failure: Option<[i32; 3]>,
     /// A new player's spawn search, while its candidates' chunks load.
     player_spawn: Option<horizon_client::world_spawn::PlayerSpawnFinder>,
     /// Joins waiting on a new player's spawn search
@@ -1989,6 +1991,9 @@ struct Game<'a> {
     server_trips: Vec<server_travel::Trip>,
     /// Players a command sends to another level, once it has run.
     level_teleports: Vec<server_travel::LevelTeleport>,
+    /// The mob that the click in progress is on, and what it left behind when a reward function
+    /// took it to another level (`mob_took_click`).
+    clicked_mob: Option<(u32, Option<Box<vehicle_teleport::LeftMob>>)>,
     /// Teleports a command made inside a level, for `native_player_teleported`
     /// once the player's move has reached their client (`leave_guest`).
     teleport_notes: Vec<server_travel::TeleportNote>,

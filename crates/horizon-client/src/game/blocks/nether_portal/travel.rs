@@ -67,6 +67,7 @@ impl Game<'_> {
         // The crystals handle theirs in their own tick (`tick_crystals`).
         let mut present: std::collections::HashSet<u32> =
             self.crystals.iter().map(|crystal| crystal.id).collect();
+        let waiting = self.vehicles_of_guests_on_trips();
         for_each_entity!(entity_lists_of!(self), entity => {
             let can_sweep = entity.sweeps_portals();
             let state = tracked.get(&entity.id());
@@ -99,7 +100,9 @@ impl Game<'_> {
                 if has_portal_state {
                     ids.push((
                         entity.id(),
-                        can_sweep && entity.can_use_portal(self),
+                        can_sweep
+                            && entity.can_use_portal(self)
+                            && !waiting.contains(&entity.id()),
                         self.dimension_changing_delay(entity.id()),
                     ));
                 }

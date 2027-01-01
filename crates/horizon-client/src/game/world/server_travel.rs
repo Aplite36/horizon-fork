@@ -8,6 +8,7 @@
 //! exit once the destination has loaded around them.
 
 use super::end::{GatewayJob, end_arrival_transition};
+use super::initial_spawn::{SpawnChunkFailed, SpawnWait};
 use super::nether_portal::{Exit, ExitSearch, PLAYER_DELAY, Plan};
 use super::persist::OffLevel;
 use super::respawn_anchor::RespawnConfig;
@@ -108,6 +109,8 @@ pub(super) struct Trip {
     /// A gateway trip's exit resolve failed once already: logged, so a trip
     /// waiting on a failing resolve does not warn every tick.
     gateway_warned: bool,
+    /// It goes on past a chunk that failed to generate: to another exit or the world spawn.
+    past_failure: bool,
 }
 
 /// A vehicle a player rides: an animal, a boat or a minecart. It travels
@@ -344,6 +347,7 @@ impl Game<'_> {
             cause: None,
             with: None,
             gateway_warned: false,
+            past_failure: false,
         });
     }
     /// A command hold follows the player where a mod sent them (`native_player_teleport` may
@@ -414,6 +418,26 @@ impl Game<'_> {
     /// alone until it arrives.
     pub(super) fn on_server_trip(&self, conn: u32) -> bool {
         self.server_trips.iter().any(|t| t.conn == conn)
+    }
+
+    /// The root vehicles of the players still on a trip. Vanilla's teleports end at once, so its vehicles always
+    /// take every passenger through a portal: here they wait for the trip to end.
+    pub(super) fn vehicles_of_guests_on_trips(&self) -> Vec<u32> {
+        if self.server_trips.is_empty() {
+            return Vec::new();
+        }
+        let guests = self.lan.iter().flat_map(|host| host.hub.guests.iter());
+        guests
+            .filter(|g| self.on_server_trip(g.conn))
+            .filter_map(|g| g.vehicle)
+            .filter(|&mount| {
+                self.mob_object(mount).is_some_and(|mob| !mob.removed)
+                    || self.entity(mount).is_some()
+            })
+            .filter_map(|mount| {
+                self.native_root_vehicle_id(mount, super::commands::Target::Mob(mount))
+            })
+            .collect()
     }
 
     /// Whether `conn` has an active trip that requires the server thread's level table.
@@ -1000,6 +1024,117 @@ mod tests {
             assert_eq!(game.mob_object(held).unwrap().extra.mount, Some(root));
             assert_eq!(game.lan.as_ref().unwrap().hub.guests[0].vehicle, Some(held));
         });
+    }
+
+    /// `Entity.teleportCrossDimension` takes every passenger along. A rider whose own teleport still waits for its
+    /// chunks cannot go yet: the vehicle stands in the portal until they can, then goes at once with all its riders.
+    #[test]
+    #[ignore = "daily"]
+    fn a_vehicle_in_a_portal_leaves_with_every_rider_once_their_teleport_ends() {
+        use super::super::{
+            native_entity_refs::tests as fixture, native_player_death::tests as players,
+        };
+        for (kind, portal, dim, riders) in [
+            ("minecraft:minecart", "minecraft:end_portal", Dim::End, 1),
+            (
+                "minecraft:oak_boat",
+                "minecraft:nether_portal",
+                Dim::Nether,
+                2,
+            ),
+            ("minecraft:pig", "minecraft:nether_portal", Dim::Nether, 1),
+        ] {
+            fixture::with_game(|game| {
+                game.options.dedicated = Some(Vec::new());
+                players::add_guest(game);
+                if riders == 2 {
+                    let mut second = players::new_guest(2, 124);
+                    second.entity_id = 21;
+                    game.lan.as_mut().unwrap().hub.guests.push(second);
+                }
+                fixture::prepare_entity_ticking_neighborhood(
+                    game,
+                    horizon_core::position::ChunkPos::new(0, 0),
+                );
+                let light = |game: &mut Game<'_>, x, z| {
+                    let chunk = horizon_client::chunk::Chunk::empty(x, z);
+                    game.streaming.insert_remote(&mut game.world, chunk);
+                };
+                for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+                    if (x, z) != (2, 2) {
+                        light(game, x, z);
+                    }
+                }
+                let state = game.pack.assets.registry.default_state(portal).unwrap();
+                game.world.set(1, 80, 2, state).unwrap();
+                game.tickets.add_portal((0, 0));
+                game.update_chunk_tickets();
+                let uuid = [741, 0, 0, 1];
+                let tag = horizon_core::nbt::parse_snbt(&format!(
+                    r#"{{id:"{kind}",UUID:[I;741,0,0,1],Pos:[1.5d,80.0d,2.5d],NoAI:1b}}"#
+                ))
+                .unwrap()
+                .0;
+                let vehicle = match kind {
+                    "minecraft:minecart" => game.load_cart_transferred(tag, Some(uuid), kind, None),
+                    "minecraft:oak_boat" => game.load_boat_transferred(tag, Some(uuid), kind, None),
+                    _ => game.load_mob(tag, None),
+                }
+                .unwrap();
+                for i in 0..riders {
+                    game.lan.as_mut().unwrap().hub.guests.update(i, |guest| {
+                        guest.position = [1.5, 80.0, 2.5];
+                        guest.vehicle = Some(vehicle);
+                    });
+                }
+                game.hold_for_chunks(1, Vec3::new(1.5, 80.0, 2.5));
+                let tick = |game: &mut Game<'_>| {
+                    game.handle_vehicle_portals();
+                    game.handle_entity_portals();
+                    game.find_entity_portals();
+                    game.find_ridden_vehicle_portals(&[vehicle]);
+                    game.tick_server_travel();
+                };
+                let trips = |game: &Game<'_>| -> Vec<_> {
+                    (game.server_trips.iter())
+                        .map(|t| (t.conn, t.dim, t.vehicle))
+                        .collect()
+                };
+                for _ in 0..20 {
+                    tick(game);
+                }
+                assert_eq!(trips(game), [(1, Dim::Overworld, None)], "{kind} waits");
+                light(game, 2, 2);
+                for _ in 0..3 {
+                    tick(game);
+                }
+                let all: Vec<_> = (1..=riders as u32)
+                    .map(|conn| (conn, dim, Some(vehicle)))
+                    .collect();
+                assert_eq!(trips(game), all, "{kind} leaves with its riders");
+                // They log out on the way: vanilla's teleport has ended by then, so the last one takes it along
+                // (`PlayerList.remove`), and none is left behind in the portal.
+                let source = game.dim;
+                for left in (0..riders).rev() {
+                    let mut guest = game.lan.as_mut().unwrap().hub.guests.remove(left);
+                    game.take_parent_vehicle(&mut guest);
+                    assert_eq!(game.dim, source);
+                    let here = game.entity(vehicle).is_some();
+                    let saved = guest
+                        .saved
+                        .as_ref()
+                        .and_then(|saved| saved.get("RootVehicle"));
+                    assert_eq!((here, saved.is_some()), (left > 0, left == 0), "{kind}");
+                    if let Some(saved) = saved {
+                        let at = horizon_client::entity_nbt::position(saved.get("Entity").unwrap());
+                        let [x, y, z] = guest.position;
+                        assert_eq!(at, Some(Vec3::new(x, y, z)), "{kind}");
+                    }
+                }
+                game.enter_level(dim).unwrap();
+                assert!(game.entity(vehicle).is_none(), "{kind}");
+            });
+        }
     }
 
     /// One `Entity.canTeleport` vehicle case through a real End portal: a
