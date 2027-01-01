@@ -432,6 +432,7 @@ fn an_invulnerable_orb_keeps_its_health_on_fire() {
                 Some(&mut |_, _| {}),
                 &[],
                 None,
+                None,
                 &mut |_, damage| {
                     asked.push(damage.to_string());
                     refuses
@@ -466,6 +467,7 @@ fn an_invulnerable_orb_keeps_its_health_and_makes_no_lava_sound() {
                 crate::test_resources::server_loop_context(),
                 Some(&mut |_, _| sounds += 1),
                 &[],
+                None,
                 None,
                 &mut |_, damage| {
                     assert_eq!(damage, "minecraft:lava");

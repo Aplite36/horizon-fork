@@ -1,5 +1,7 @@
 //! `ExperienceOrb` physics/merging, orb lava contact scans, and player `Experience` / `LevelUpSound`.
 use super::*;
+use crate::block_contact::{Flame, flame_at};
+use horizon_world::registry::BlockRegistry;
 
 /// `ExperienceOrbRenderer.submit`'s billboard before its 0.3 scale, in the
 /// order of its four `vertex` calls (bottom left, bottom right, top right, top
@@ -244,12 +246,14 @@ impl ExperienceOrb {
             Some(on_sound),
             entities,
             None,
+            None,
             &mut |_, _| false,
         )
     }
 
     /// `ExperienceOrb.tick` as in `tick_among`, consulting the hook at
-    /// each actual hurt. A silent orb has no sound callback or pitch draw.
+    /// each actual hurt. A silent orb has no sound callback or pitch draw. `put_out` gets the
+    /// powder snow and cauldrons that put the orb's fire out, for the caller to melt or lower.
     pub fn tick_among_with_hook(
         &mut self,
         mut world: &mut World,
@@ -264,6 +268,7 @@ impl ExperienceOrb {
         on_sound: Option<&mut dyn FnMut([f64; 3], f32)>,
         entities: &[Aabb],
         blocks: Option<&BoundMovementProperties>,
+        put_out: Option<(&BlockRegistry, &mut Vec<BlockPos>)>,
         invulnerable: &mut dyn FnMut(&mut World, &str) -> bool,
     ) -> (bool, OrbMove) {
         self.tick_among_inner(
@@ -279,6 +284,7 @@ impl ExperienceOrb {
             on_sound,
             entities,
             blocks,
+            put_out,
             &mut |world, damage| invulnerable(world, damage),
         )
     }
@@ -294,9 +300,10 @@ impl ExperienceOrb {
         border: Option<&BorderGeometry>,
         fluids: &crate::motion::FluidResources,
         context: &horizon_world::native_load_context::LoopContext,
-        on_sound: Option<&mut dyn FnMut([f64; 3], f32)>,
+        mut on_sound: Option<&mut dyn FnMut([f64; 3], f32)>,
         entities: &[Aabb],
         blocks: Option<&BoundMovementProperties>,
+        put_out: Option<(&BlockRegistry, &mut Vec<BlockPos>)>,
         invulnerable: &mut dyn FnMut(&mut W, &str) -> bool,
     ) -> (bool, OrbMove) {
         // `ExperienceOrb.tick`'s client prologue: on a client the orb's first
@@ -496,36 +503,29 @@ impl ExperienceOrb {
         let mut reset_fall = false;
         let mut velocity = self.velocity;
         let mut stuck = None;
-        let mut fires = Vec::new();
+        let mut flames: Vec<(i32, BlockPos, Flame)> = Vec::new();
         let mut cactuses = 0;
-        let fall_distance = self.fall_distance;
+        let mut fall_distance = self.fall_distance;
         let dims = crate::pose::Dimensions::from_array(self.dims());
         orb_inside_blocks(
             dims,
             self.previous,
             self.position,
             wanted,
-            |p, start, end, precise| {
-                use horizon_items::blocks::contact::{CACTUS, FIRE, SOUL_FIRE};
+            |p, start, end, precise, step| {
                 let contact = facts.contact(world.block(p.x, p.y, p.z));
+                let (from, delta) = (dims.bounds(start), end.subtract(start));
+                let (registry, fall) = (put_out.as_ref().map(|(r, _)| *r), fall_distance);
+                let flame = flame_at(world, facts, fluids, registry, fall, p, from, delta);
+                flames.extend(flame.map(|flame| (step, p, flame)));
                 if let Some(by) = stuck_by(contact, dims, fall_distance, p, start, end) {
                     stuck = Some(by);
+                    fall_distance = 0.0;
                     return true;
                 }
-                match contact {
-                    CACTUS => {
-                        cactuses += 1;
-                        return true;
-                    }
-                    FIRE => {
-                        fires.push(1.0);
-                        return true;
-                    }
-                    SOUL_FIRE => {
-                        fires.push(2.0);
-                        return true;
-                    }
-                    _ => {}
+                if contact == horizon_items::blocks::contact::CACTUS {
+                    cactuses += 1;
+                    return true;
                 }
                 // A bubble column's inside shape is the whole block: reaching it is inside it
                 // (and counts it), but `BubbleColumnBlock.entityInside` pushes only on a precise
@@ -533,7 +533,7 @@ impl ExperienceOrb {
                 let Some(column) =
                     crate::motion::bubble_column_at_fluids(world, fluids, facts, collision, p)
                 else {
-                    return false;
+                    return flame.is_some();
                 };
                 if precise {
                     reset_fall |= column.push(&mut velocity);
@@ -547,24 +547,43 @@ impl ExperienceOrb {
             reset_fall = true;
         }
         let was_on_fire = self.fire_ticks > 0;
-        let (discarded, clear_freeze) = if !server || burnt_out {
-            (false, false)
-        } else if self.burn_in_fires(world, &fires, invulnerable) {
-            (true, true)
-        } else {
-            let (discarded, cauldron) = self.apply_lava_contact_damage_inner(
-                world,
-                fluids,
-                wanted,
-                next_float,
-                on_sound,
-                invulnerable,
-            );
-            (discarded, cauldron || !fires.is_empty())
-        };
+        if !server || burnt_out {
+            flames.clear();
+        }
+        let fires = flames.iter().any(|(.., f)| matches!(f, Flame::Fire(_)));
+        let clear_freeze = fires || flames.iter().any(|(.., f)| *f == Flame::Lava);
+        // `StepBasedCollector`: the blocks met in one step light and hurt, then put out.
+        let mut discarded = false;
+        let mut melts = Vec::new();
+        for step in flames.chunk_by(|a, b| a.0 == b.0) {
+            let damages = step.iter().filter_map(|(.., flame)| match flame {
+                Flame::Fire(damage) => Some(*damage),
+                _ => None,
+            });
+            let lavas = step.iter().filter(|(.., f)| *f == Flame::Lava).count();
+            discarded = self.burn_in_fires(world, damages, invulnerable) || {
+                if lavas > 0 {
+                    self.fire_ticks = self.fire_ticks.max(300);
+                }
+                self.lava_hurts(world, lavas, next_float, &mut on_sound, invulnerable)
+            };
+            if discarded {
+                break;
+            }
+            let melted = step.iter().filter(|(.., f)| *f == Flame::Melts);
+            if self.fire_ticks > 0 {
+                melts.extend(melted.clone().map(|&(_, p, _)| p));
+            }
+            if melted.count() > 0 || step.iter().any(|(.., f)| *f == Flame::Water) {
+                self.fire_ticks = self.fire_ticks.min(0);
+            }
+        }
+        if let Some((_, out)) = put_out {
+            *out = melts;
+        }
         // `Entity.move` ends in `applyEffectsFromBlocks`, which puts an orb that is not on fire,
         // nor in one, at `-getFireImmuneTicks()`, 0.
-        if server && fires.is_empty() {
+        if server && !fires {
             self.fire_ticks = self.fire_ticks.max(0);
         }
         // `float friction = getAirDrag()` (0.98F), the ground's block
@@ -624,7 +643,7 @@ impl ExperienceOrb {
         let dims = crate::pose::Dimensions::from_array(self.dims());
         let (to, fall) = (self.position, self.fall_distance);
         let mut stuck = None;
-        orb_inside_blocks(dims, from, to, to.subtract(from), |p, start, end, _| {
+        orb_inside_blocks(dims, from, to, to.subtract(from), |p, start, end, _, _| {
             let contact = facts.contact(world.block(p.x, p.y, p.z));
             let by = stuck_by(contact, dims, fall, p, start, end);
             stuck = by.or(stuck);
@@ -635,17 +654,18 @@ impl ExperienceOrb {
             self.fall_distance = 0.0;
         }
     }
-    /// `BaseFireBlock.entityInside` for the fire blocks the move met: FIRE_IGNITE lights the
+    /// `BaseFireBlock.entityInside` for the fire blocks a step of the move met: FIRE_IGNITE lights the
     /// orb for 8 seconds, or counts a negative `Fire` up by one, even one that refuses the
     /// hurt, then each block hurts it with `inFire` by its own damage (`damages`). True when
     /// that discarded the orb.
     fn burn_in_fires<W>(
         &mut self,
         world: &mut W,
-        damages: &[f32],
+        damages: impl Iterator<Item = f32>,
         invulnerable: &mut dyn FnMut(&mut W, &str) -> bool,
     ) -> bool {
-        if damages.is_empty() {
+        let mut damages = damages.peekable();
+        if damages.peek().is_none() {
             return false;
         }
         if self.fire_ticks < 0 {
@@ -654,9 +674,7 @@ impl ExperienceOrb {
         if self.fire_ticks >= 0 {
             self.fire_ticks = self.fire_ticks.max(160);
         }
-        damages
-            .iter()
-            .any(|&damage| !invulnerable(world, "minecraft:in_fire") && self.hurt(damage))
+        damages.any(|damage| !invulnerable(world, "minecraft:in_fire") && self.hurt(damage))
     }
     /// `LavaCauldronBlock.entityInside` and `LavaFluid.entityInside` ->
     /// `Entity.lavaHurt`: four damage on the
@@ -671,28 +689,6 @@ impl ExperienceOrb {
         next_float: &mut dyn FnMut() -> f32,
         on_sound: &mut dyn FnMut([f64; 3], f32),
     ) -> bool {
-        let mut world = world;
-        self.apply_lava_contact_damage_inner(
-            &mut world,
-            fluids,
-            wanted,
-            next_float,
-            Some(on_sound),
-            &mut |_, _| false,
-        )
-        .0
-    }
-
-    /// Returns whether the orb was discarded and whether to clear freeze.
-    fn apply_lava_contact_damage_inner<W: std::ops::Deref<Target = World>>(
-        &mut self,
-        world: &mut W,
-        fluids: &crate::motion::FluidResources,
-        wanted: Vec3,
-        next_float: &mut dyn FnMut() -> f32,
-        mut on_sound: Option<&mut dyn FnMut([f64; 3], f32)>,
-        invulnerable: &mut dyn FnMut(&mut W, &str) -> bool,
-    ) -> (bool, bool) {
         let dims = crate::pose::Dimensions::from_array(self.dims());
         let (contacts, cauldron) =
             orb_lava_contacts(dims, self.previous, self.position, wanted, |p| {
@@ -719,6 +715,26 @@ impl ExperienceOrb {
         if cauldron {
             self.fire_ticks = self.fire_ticks.max(300);
         }
+        let mut world = world;
+        let mut on_sound: Option<&mut dyn FnMut([f64; 3], f32)> = Some(on_sound);
+        self.lava_hurts(
+            &mut world,
+            contacts,
+            next_float,
+            &mut on_sound,
+            &mut |_, _| false,
+        )
+    }
+
+    /// `Entity.lavaHurt` for each of `contacts`. True when one discarded the orb.
+    fn lava_hurts<W>(
+        &mut self,
+        world: &mut W,
+        contacts: usize,
+        next_float: &mut dyn FnMut() -> f32,
+        on_sound: &mut Option<&mut dyn FnMut([f64; 3], f32)>,
+        invulnerable: &mut dyn FnMut(&mut W, &str) -> bool,
+    ) -> bool {
         for _ in 0..contacts {
             // Entity.lavaHurt: the burn sound (and its pitch draw) only for a
             // hurt `hurtServer` took; an Invulnerable orb's refusal makes none.
@@ -726,15 +742,15 @@ impl ExperienceOrb {
                 continue;
             }
             let dead = self.hurt(4.0);
-            if let Some(play) = &mut on_sound {
+            if let Some(play) = on_sound {
                 let pitch = 2.0 + next_float() * 0.4;
                 play([self.position.x, self.position.y, self.position.z], pitch);
             }
             if dead {
-                return (true, cauldron);
+                return true;
             }
         }
-        (false, cauldron)
+        false
     }
     /// `Entity.moveTowardsClosestSpace` from the middle of the orb's box:
     /// towards the nearest side of its block (north, south, west, east or
@@ -860,7 +876,7 @@ pub(super) fn orb_lava_contacts(
     mut lava: impl FnMut(BlockPos) -> Option<OrbLava>,
 ) -> (usize, bool) {
     let mut cauldron = false;
-    let hits = orb_inside_blocks(dims, from, to, wanted, |p, start, end, _| {
+    let hits = orb_inside_blocks(dims, from, to, wanted, |p, start, end, _, _| {
         let height = match lava(p) {
             None => return false,
             Some(OrbLava::Cauldron) => {
@@ -891,7 +907,7 @@ pub(super) fn orb_inside_blocks(
     from: Vec3,
     to: Vec3,
     wanted: Vec3,
-    mut inside: impl FnMut(BlockPos, Vec3, Vec3, bool) -> bool,
+    mut inside: impl FnMut(BlockPos, Vec3, Vec3, bool, i32) -> bool,
 ) -> usize {
     let delta = to.subtract(from);
     let mut visited = std::collections::HashSet::new();
@@ -920,7 +936,7 @@ pub(super) fn orb_inside_blocks(
                     return true;
                 }
                 let precise = moved_far || target.intersects(Aabb::block(p));
-                if inside(p, start, end, precise) {
+                if inside(p, start, end, precise, step) {
                     visited.insert(p);
                     contacts += 1;
                 }
