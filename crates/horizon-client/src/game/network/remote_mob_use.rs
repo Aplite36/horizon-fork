@@ -251,7 +251,7 @@ impl Game<'_> {
         }
     }
     /// `Entity.interact`'s part of the answer, for `m`'s own lead and the leads that hang on it.
-    fn remote_mob_leash_answer(&self, m: &Mob, hand: Hand) -> ClickAnswer {
+    pub(in crate::game) fn remote_mob_leash_answer(&self, m: &Mob, hand: Hand) -> ClickAnswer {
         self.remote_leash_click(Holder::Mob(m.id), m.extra.leash, hand)
             .client_answer()
     }

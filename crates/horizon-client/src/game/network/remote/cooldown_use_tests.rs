@@ -314,6 +314,17 @@ fn untying_a_mob_does_not_use_the_held_item() {
             assert_eq!(clicks(&sent(&mut reader)), expected, "{case}");
             assert_eq!(game.swings_asked - asked, u32::from(swings), "{case}");
         }
+        // Shears also cut the lead of another mob that hangs on the clicked one.
+        let mut other = cow(game, 44, Vec3::new(4.5, 64.0, 5.0));
+        other.extra.leash = Some(Holder::Mob(42));
+        game.mobs[0].extra.leash = None;
+        game.mobs.push(other);
+        game.crosshair.mob = crate::game::client_targeting::Pick::Live;
+        game.forced_hit = None;
+        game.crosshair.invalidate_block();
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:shears", 1));
+        game.remote_use(mod_api::InteractionAttempt::Press);
+        assert_eq!(clicks(&sent(&mut reader)), [main]);
     });
 }
 
