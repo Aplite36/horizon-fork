@@ -19,8 +19,7 @@ impl Mob {
                 | super::super::Species::MagmaCube
                 | super::super::Species::SulfurCube
         );
-        if self.age == 0 || self.no_physics() || cube || !small || !(new_w > old_w || new_h > old_h)
-        {
+        if self.age == 0 || self.no_physics || cube || !small || !(new_w > old_w || new_h > old_h) {
             return;
         }
         self.fudge_position_after_size_change(w, old_w, old_h);
@@ -40,15 +39,29 @@ impl Mob {
         };
         self.scale_attribute(catalog) != built
     }
-    /// `LivingEntity.onAttributeUpdated(SCALE)`, from the tick's `refreshDirtyAttributes`:
-    /// a changed `minecraft:scale` rebuilds the box (`refreshDimensions`).
-    pub fn refresh_scale(&mut self, w: &MobWorld) {
-        if self.client_copy || !self.scale_changed(w.attributes) {
-            return;
+    /// Takes over a changed `minecraft:scale`, and gives the width and height to grow from. A vex
+    /// has `noPhysics` all through its tick (`Vex.tick`), so nothing counts as growth for it.
+    pub fn adopt_scale(&mut self, catalog: &Arc<Catalog>) -> Option<(f64, f64)> {
+        if self.client_copy || !self.scale_changed(catalog) {
+            return None;
         }
         let (old_w, old_h, _) = self.dims();
-        self.extra.model_scale = self.scale_attribute(w.attributes);
-        self.refresh_dimensions_after(w, old_w, old_h);
+        self.extra.model_scale = self.scale_attribute(catalog);
+        if self.species() == super::super::Species::Vex {
+            return Some((f64::INFINITY, f64::INFINITY));
+        }
+        Some((old_w, old_h))
+    }
+    /// `LivingEntity.onAttributeUpdated(SCALE)`, from the tick's `refreshDirtyAttributes`:
+    /// a changed `minecraft:scale` rebuilds the box (`refreshDimensions`). A mob with gear waits
+    /// for the equipment pass, which puts the worn modifiers into its map.
+    pub fn refresh_scale(&mut self, w: &MobWorld) {
+        if !self.extra.equipment.is_empty() || self.extra.live.has_worn() {
+            return;
+        }
+        if let Some((old_w, old_h)) = self.adopt_scale(w.attributes) {
+            self.refresh_dimensions_after(w, old_w, old_h);
+        }
     }
     /// `Entity.fudgePositionAfterSizeChange` from an `old_w` by `old_h` box:
     /// moves the mob to the free spot nearest its old centre where its box
@@ -95,10 +108,6 @@ impl Mob {
             self.needs_sync = true;
         }
         teleports::set_pos_with(self, at, w.section_writer.clone());
-    }
-    /// `Entity.noPhysics`, which `Vex.tick` sets for the whole of its tick.
-    pub(super) fn no_physics(&self) -> bool {
-        self.no_physics || self.species() == super::super::Species::Vex
     }
     pub fn eye_y(&self) -> f64 {
         self.position.y + self.eye_height()

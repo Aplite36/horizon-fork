@@ -664,7 +664,6 @@ pub fn finish_tick(
 ) -> bool {
     count_fall_fly_ticks(m);
     super::finalize::refresh_dirty_attributes(m); // LivingEntity.tick: refreshDirtyAttributes
-    m.refresh_scale(w);
     extinguish_if_wet(m, w, was_on_fire, events);
     m.reset_unlit_fire();
     if m.species() == Species::SulfurCube && m.alive() {
@@ -672,6 +671,8 @@ pub fn finish_tick(
         // Player contact keeps its existing player_push route.
         super::sulfur_cube::mob_contacts(m, w, events);
     }
+    // Also refreshDirtyAttributes, after the cube's contacts, which belong to its aiStep.
+    m.refresh_scale(w);
     if m.species() == Species::Rabbit {
         super::rabbit::post_tick(m);
     }

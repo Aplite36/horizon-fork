@@ -115,6 +115,28 @@ def cases(cmd, setup):
         pos(uuid)
         clear()
 
+    # A worn scale stays when another attribute is written: a ravager writes its speed each tick.
+    for kind in ('ravager', 'zombie'):
+        uuid = summon(kind, f'{still},NoGravity:1b,{SCALE_HAT.replace("1.0d", "0.5d")}', (0.5, 2.0, 0.5))
+        tick(3)
+        pos(uuid)
+        box(kind)
+        ops.append(cmd(f'/data merge entity {uuid} {{Glowing:1b}}'))
+        tick(2)
+        pos(uuid)
+        box(kind)
+        clear()
+
+    # A cube's contact damage comes before its box grows.
+    cube = summon('sulfur_cube', f'{still},Size:1,equipment:{{body:{{id:"minecraft:magma_block",count:1}}}}')
+    cow = summon('cow', still, (3.5, 0.0, 0.5))
+    tick(2)
+    ops.append(cmd(f'/attribute {cube} minecraft:scale base set 8'))
+    for _ in range(2):
+        tick()
+        ops.append(cmd(f'/data get entity {cow} Health'))
+    clear()
+
     # A mob in a chunk that does not tick entities keeps its box.
     uuid = summon('cow', f'{still},NoGravity:1b', (-36.0, 0.0, 0.5))
     tick(2)
