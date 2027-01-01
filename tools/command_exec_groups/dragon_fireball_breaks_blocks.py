@@ -15,9 +15,11 @@ def cases(cmd, setup):
     here = f'x={x0},y={y - 4},z={z - 4},dx=12,dy=8,dz=8'
 
     def shoot(block, breaks, owner=''):
+        # A projectile cracks the pot first, so it drops its sherds.
+        data = '{sherds:{left:"minecraft:angler_pottery_sherd"}}' if block == 'decorated_pot' else ''
         pos = f'{x0 + 4} {y} {z}'
         still = 'unless' if breaks else 'if'
-        return [*setup(f'/setblock {pos} {block}'),
+        return [*setup(f'/setblock {pos} {block}{data}'),
                 cmd(f'/summon dragon_fireball {x0 + 2.5} {y + 0.2} {z + 0.5} '
                     f'{{NoGravity:1b,Motion:[0.5d,0.0d,0.0d]{owner}}}', expect_result=1),
                 {'op': 'tick', 'n': 6},
