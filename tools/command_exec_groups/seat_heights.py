@@ -36,11 +36,11 @@ def cases(cmd, setup):
         ops += setup(f'/data merge entity {vehicle} {{height:{height}f}}') + wait + [pos]
     ops += off + rides('eye_of_ender') + off
     for scale in (0.3, 2):
-        ops += rides('armor_stand', f',attributes:[{{id:"scale",base:{scale}d}}]') + off
+        ops += rides('armor_stand', f',attributes:[{{id:"minecraft:scale",base:{scale}d}}]') + off
     # A mob gets off on top of the box, and out of a portal as if the vehicle was gone.
     portal = setup('/setblock 8 220 20 minecraft:nether_portal strict')
     for kind, nbt in (('interaction', ''), ('interaction', ',height:2f'), ('armor_stand', ''),
-                      ('armor_stand', ',attributes:[{id:"scale",base:2d}]'), ('eye_of_ender', ''),
+                      ('armor_stand', ',attributes:[{id:"minecraft:scale",base:2d}]'), ('eye_of_ender', ''),
                       ('item_display', '')):
         for block in ([], portal) if kind == 'interaction' else ([],):
             ops += clear + setup(f'/summon {kind} 8.5 220 20.5 {{NoGravity:1b,Tags:["sh_v"]{nbt}}}',

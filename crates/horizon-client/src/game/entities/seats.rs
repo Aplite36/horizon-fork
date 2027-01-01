@@ -173,11 +173,8 @@ impl Game<'_> {
     /// so that is not its passenger point.
     pub(super) fn plain_vehicle_dismount(&self, id: u32) -> Option<Vec3> {
         if let Some(a) = self.armor_stands.iter().find(|a| a.id == id) {
-            return Some(Vec3::new(
-                a.position.x,
-                a.bounds().max_position().y,
-                a.position.z,
-            ));
+            let up = Vec3::new(0.0, f64::from(a.dims()[1]), 0.0);
+            return Some(a.position.add_vector(up));
         }
         if let Some(o) = self.others.iter().find(|o| o.id == id)
             && let Some(state) = o.interaction
