@@ -62,13 +62,20 @@ fn silent_sniffer_mutes_the_state_and_seed_sounds() {
                     .any(|e| matches!(e, MobEvent::GiftLoot { .. })),
                 "silent={silent}: {events:?}"
             );
-            let drop_sound = events.iter().any(|e| {
-                matches!(e, MobEvent::Sound("entity.sniffer.drop_seed", at, 1.0, 1.0)
-                    if *at == [8.5, 100.0, 8.5])
-            });
+            let drops: Vec<_> = events
+                .iter()
+                .filter_map(|e| match e {
+                    MobEvent::Sound("entity.sniffer.drop_seed", at, volume, pitch) => {
+                        Some((*at, *volume, *pitch))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let expected = [([8.5, 100.0, 8.5], 1.0, 1.0)];
             assert_eq!(
-                drop_sound, !silent,
-                "seed drop at the feet, silent={silent}: {events:?}"
+                drops,
+                expected[usize::from(silent)..],
+                "seed drop at the feet, silent={silent}"
             );
         }
     });
