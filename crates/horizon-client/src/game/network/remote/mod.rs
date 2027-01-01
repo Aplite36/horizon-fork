@@ -189,6 +189,8 @@ pub(super) enum ChatTrust {
     Secure,
     Modified(String),
     NotSecure,
+    /// `GuiMessageTag.system`: the line of `ChatListener.handleDisguisedChatMessage`.
+    System,
     /// `GuiMessageTag.chatError`: the line `ChatListener.handleChatMessageError` adds.
     Error,
 }
@@ -199,6 +201,7 @@ impl ChatTrust {
             Self::Secure => None,
             Self::Modified(original) => Some(horizon_client::chat::Tag::modified(original)),
             Self::NotSecure => Some(horizon_client::chat::Tag::not_secure()),
+            Self::System => Some(horizon_client::chat::Tag::system()),
             Self::Error => Some(horizon_client::chat::Tag::chat_error()),
         }
     }
@@ -2202,19 +2205,6 @@ fn remote_object_swings(response: Option<bool>, is_boarding: bool) -> bool {
 /// A fixed frame or an empty frame when clicking with an empty hand passes.
 fn item_frame_interact_passes(fixed: bool, frame_has_item: bool, hand_has_item: bool) -> bool {
     fixed || (!frame_has_item && !hand_has_item)
-}
-
-/// Whether right-clicking a boat passes (`InteractionResult.PASS`) on a client.
-/// `AbstractBoat.interact` passes when sneaking or out of control (60 ticks), and
-/// answers SUCCESS otherwise without checking for room (only the server's
-/// `startRiding` does). `AbstractChestBoat.interact` opens the chest instead of
-/// passing, unless it is out of control, not sneaked at and has room.
-fn boat_interact_passes(chest: bool, sneaking: bool, out_of_control: bool, has_room: bool) -> bool {
-    if chest {
-        !sneaking && out_of_control && has_room
-    } else {
-        sneaking || out_of_control
-    }
 }
 
 /// Whether `Item.use` usually acts on this item (eats, drinks, equips, raises,

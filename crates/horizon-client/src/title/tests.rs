@@ -570,6 +570,22 @@ fn delete_requires_confirmation_and_both_cancel_paths_preserve_world() {
 }
 
 #[test]
+fn a_world_that_cannot_be_deleted_shows_the_toast_over_the_list() {
+    let mut f = Fixture::new();
+    f.world("World", "World");
+    f.select();
+    f.click("Delete");
+    let open = crate::save::SessionLock::acquire(&f.title.saves.join("World")).unwrap();
+    f.click("Delete");
+    drop(open);
+    assert!(
+        matches!(&f.title.pending_toast, Some(WorldToast::DeleteFailure(folder)) if folder == "World")
+    );
+    assert!(matches!(&f.title.mode, Mode::Select { worlds, .. } if worlds.len() == 1));
+    assert!(f.title.saves.join("World/level.dat").is_file());
+}
+
+#[test]
 fn deleting_one_of_two_worlds_keeps_the_list() {
     let mut f = Fixture::new();
     f.world("One", "One");
@@ -753,9 +769,12 @@ fn failed_operations_show_error_and_leave_world_intact() {
     let mut f = Fixture::new();
     f.world("World", "World");
     f.select();
+    let icon = f.title.saves.join("World/icon.png");
+    fs::write(icon, b"icon").unwrap();
     f.click("Edit");
-    fs::remove_file(f.title.saves.join("World/level.dat")).unwrap();
-    f.click("Save");
+    let open = crate::save::SessionLock::acquire(&f.title.saves.join("World")).unwrap();
+    f.click("Reset Icon");
+    drop(open);
     assert!(matches!(f.title.mode, Mode::Error { .. }));
     f.click("Back");
     assert!(matches!(f.title.mode, Mode::Edit { .. }));
@@ -1075,11 +1094,11 @@ fn offer_data_packs_with_a_feature_asks_and_the_confirm_screen_decides() {
     // Back (`onAbort`): the Data Packs screen reopens with the selection
     // it had, the confirm screen is gone.
     let atlas = atlas();
-    // confirm_experiments::footer_pair's Back, for a 480-wide screen
-    // (COLUMN_SPACING is 10).
+    // Back in the grid's last row, for a 480-wide screen (columnSpacing 10). The message is 3 to 5
+    // lines in any font, so this height is on the row.
+    let row = 190.0;
     let back_x = ((480.0_f32 - (150.0 * 2.0 + 10.0)) / 2.0).trunc() + 150.0 + 10.0 + 1.0;
-    f.title
-        .press_rules(&atlas, (back_x, 262.0 - 45.0 + 1.0), (480.0, 262.0));
+    f.title.press_rules(&atlas, (back_x, row), (480.0, 262.0));
     assert!(f.title.confirm_experiments.borrow().is_none());
     assert!(f.title.take_reopen_data_packs());
     assert_eq!(
@@ -1090,10 +1109,26 @@ fn offer_data_packs_with_a_feature_asks_and_the_confirm_screen_decides() {
     // asks for the read.
     f.title
         .offer_data_packs(&f.root, vec!["vanilla".into(), "test_feature".into()]);
+    // Escape on the packs' details goes back to the question.
+    let details = |f: &Fixture| {
+        f.title
+            .confirm_experiments
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .details
+    };
+    assert!(
+        f.title
+            .press_rules(&atlas, (240.0, row - 40.0), (480.0, 262.0))
+    );
+    assert!(details(&f));
+    f.title.escape();
+    assert!(!details(&f));
     // The Proceed button, left of the pair.
     let proceed_x = ((480.0_f32 - (150.0 * 2.0 + 10.0)) / 2.0).trunc() + 1.0;
     f.title
-        .press_rules(&atlas, (proceed_x, 262.0 - 45.0 + 1.0), (480.0, 262.0));
+        .press_rules(&atlas, (proceed_x, row), (480.0, 262.0));
     assert!(f.title.confirm_experiments.borrow().is_none());
     assert!(f.title.preparing());
     assert_eq!(
@@ -1279,9 +1314,12 @@ fn failed_world_operation_back_button_plays_the_click_sound() {
     let mut f = Fixture::new();
     f.world("World", "World");
     f.select();
+    let icon = f.title.saves.join("World/icon.png");
+    fs::write(icon, b"icon").unwrap();
     f.click("Edit");
-    fs::remove_file(f.title.saves.join("World/level.dat")).unwrap();
-    assert_eq!(f.click_with_sound("Save"), (Action::None, true));
+    let open = crate::save::SessionLock::acquire(&f.title.saves.join("World")).unwrap();
+    assert_eq!(f.click_with_sound("Reset Icon"), (Action::None, true));
+    drop(open);
     assert!(matches!(f.title.mode, Mode::Error { .. }));
     assert_eq!(f.click_with_sound("Back"), (Action::None, true));
     assert!(matches!(f.title.mode, Mode::Edit { .. }));
@@ -2208,6 +2246,10 @@ fn world_with_nothing_to_recover_from_is_listed_but_never_opened() {
         .find(|b| b.label == "Attempt to Restore")
         .unwrap();
     assert!(!restore.enabled);
+    assert_eq!(
+        f.title.button_tooltip(restore.id),
+        Some("recover_world.no_fallback")
+    );
     // Pressed anyway, attemptRestore fails without touching the files.
     f.title.attempt_restore(worlds[0].clone());
     assert!(matches!(
@@ -2436,6 +2478,10 @@ fn a_customized_world_asks_for_a_backup_before_it_opens() {
             ..
         }
     ));
+    // The narrator reads the question on the screen, then its warning.
+    let narrated = f.title.narration().unwrap().title;
+    assert!(narrated.starts_with("Customized worlds are no longer supported"));
+    assert!(narrated.ends_with("We're sorry for the inconvenience!"));
     // BackupConfirmScreen: Create Backup and Load, I Know What I'm Doing!, Cancel.
     assert_eq!(
         f.click("I Know What I'm Doing!"),
@@ -4281,4 +4327,20 @@ fn init_children_measures_the_notice_before_its_first_draw() {
     for (child, (x, y)) in children.iter().zip(f.title.ban_buttons.get()) {
         assert_eq!(child.bounds, [x, y, 100.0, 20.0]);
     }
+}
+
+/// `WorldSelectionList.loadLevels`: a saves folder that does not read is an error, not "no
+/// worlds" and its Create New World; Escape stays and Cancel goes to the title.
+#[test]
+fn an_unreadable_saves_folder_opens_the_error_screen() {
+    let mut f = Fixture::new();
+    fs::remove_dir(&f.title.saves).unwrap();
+    fs::write(&f.title.saves, "a file").unwrap();
+    f.title.enter_singleplayer();
+    f.title.escape();
+    assert_eq!(f.title.mode.id(), "error");
+    let cancel = f.title.buttons(640.0, 480.0).remove(0);
+    f.title
+        .click(cancel.x + 1.0, cancel.y + 1.0, (640.0, 480.0));
+    assert!(matches!(f.title.mode, Mode::Main));
 }

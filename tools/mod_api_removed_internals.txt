@@ -102,6 +102,8 @@ horizon_client::game::commands::item_predicate::unsigned_byte_of  #27686
 horizon_client_core::potions::Category  #27686
 horizon_client_core::potions::EffectDef  #27686
 horizon_client_core::potions::EffectModifierDef  #27686
+# A dropped item's name comes from stations::item_name_text now.
+horizon_client::game::commands::Game<'_>::item_description_key  #32659
 horizon_client::game::dispenser::section_order  #19368
 horizon_client::game::dispenser::place_rotation  #22714
 horizon_client::game::native_replay::DEVICE_NAMES  #19310
@@ -3653,5 +3655,5 @@ horizon_client_render::mesher::merges_faces  #32531
 horizon_client_render::mesher::set_distant_merging  #32531
 # A vehicle waits for the riders of every open trip at once: vehicles_of_guests_on_trips.
 horizon_client::game::server_travel::Game<'_>::carries_guest_on_trip  #32608
-# A dropped item's name comes from stations::item_name_text now.
-horizon_client::game::commands::Game<'_>::item_description_key  #32659
+# What a client's boat answers a click now also depends on the held item and the lead: leash::BoatClick::client_answer.
+horizon_client::game::remote::boat_interact_passes  #32641
