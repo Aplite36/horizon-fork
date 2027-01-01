@@ -143,6 +143,30 @@ impl Game<'_> {
         Some((position, standing.then_some(crate::pose::Pose::Standing)))
     }
 
+    /// The mob that the click in progress is on, when it leaves this level with `root`: where it
+    /// stood, off its vehicle and without riders, lead or items (`Mob.removeAfterChangingDimensions`).
+    fn keep_clicked_mob(&mut self, root: u32) {
+        let Some((id, _)) = self.clicked_mob else {
+            return;
+        };
+        if !self.passenger_tree(root).contains(&id) {
+            return;
+        }
+        let Some(mut mob) = self.mobs.iter().find(|m| m.id == id).cloned() else {
+            return;
+        };
+        mob.extra.mount = None;
+        mob.extra.passenger = false;
+        mob.extra.leash = None;
+        mob.extra.equipment = Default::default();
+        let mut view = self.mob_entity(&mob);
+        view.passengers.clear();
+        if let Some(Tag::Compound(tag)) = &mut view.nbt {
+            tag.remove(&"Passengers".into());
+        }
+        self.clicked_mob = Some((id, Some(Box::new(view))));
+    }
+
     /// `Entity.teleportCrossDimension` retains its ordered passenger list before
     /// ejecting riders. Dismounting also seats their own passengers again.
     fn prepare_vehicle_transition(&mut self, root: u32) {
@@ -428,6 +452,7 @@ impl Game<'_> {
                 game.dismount_mob(root);
             }
             game.prepare_vehicle_transition(root);
+            game.keep_clicked_mob(root);
             let kept = match motion {
                 TeleportMotion::Keep => game.transition_motion(target),
                 TeleportMotion::KeepAxes(relative) => game

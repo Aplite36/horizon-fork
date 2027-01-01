@@ -14,6 +14,12 @@ HANDS = [('mainhand', 'survival', 1, False), ('mainhand', 'survival', 2, False),
          ('mainhand', 'creative', 1, False), ('offhand', 'survival', 1, False), ('offhand', 'survival', 2, False)]
 TRIGGERS = {'click': 'player_interacted_with_entity', 'filled': 'filled_bucket'}
 SPACE = 'mob_buckets'
+VIEWS = {
+    'high': {'minecraft:location': {'position': {'y': {'min': 200}}}},
+    'tagged': {'minecraft:nbt': f'{{Tags:["{SPACE}_seen"]}}'},
+    'armed': {'minecraft:equipment': {'mainhand': {'items': 'minecraft:stick'}}},
+    'aboard': {'minecraft:vehicle': {'minecraft:entity_type': 'minecraft:oak_boat'}},
+}
 
 
 def advancements():
@@ -29,6 +35,11 @@ def advancements():
                     'minecraft:equipment': {hand: {'items': f'minecraft:{bucket}'}}}}
                 found[f'{SPACE}:{name}/{hand}_{bucket}'] = on(player=held)
             found[f'{SPACE}:{name}/item_{bucket}'] = on(item={'items': f'minecraft:{bucket}'})
+    # The mob that a taken click hands to its trigger, when a reward function took it to another level.
+    for name, predicate in VIEWS.items():
+        found[f'{SPACE}:click/mob_{name}'] = {'criteria': {'on': {
+            'trigger': 'minecraft:player_interacted_with_entity', 'conditions': {'entity': {
+                'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': predicate}}}}}
     found[f'{SPACE}:whisk/count'] = {
         'criteria': {'on': {'trigger': 'minecraft:filled_bucket'}}, 'rewards': {'function': f'{SPACE}:whisk'}}
     return found
@@ -48,11 +59,14 @@ def cases(cmd, setup):
            cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
     ops += setup(*(f'/scoreboard objectives add {SPACE}_{name} dummy' for name in TRIGGERS))
     n = 0
-    # The last scenes have a reward function that takes the mob to another level before the click ends. They check
-    # `filled_bucket` only.
-    whisked = [(mob, f'{nbt}{"," if nbt else ""}Tags:["{SPACE}_whisked"]', *buckets)
-               for mob, nbt, *buckets in (MOBS[0], MOBS[3])]
-    for mob, nbt, bucket, filled in MOBS + whisked:
+    # The last scenes have a reward function that takes the mob, or the boat it sits in, to another level before the
+    # click ends. The trigger still gets the mob that was clicked: it stays where it was, without its items.
+    whisked = []
+    for boat in (False, True):
+        tags = f'"{SPACE}_seen"' if boat else f'"{SPACE}_seen","{SPACE}_whisked"'
+        whisked += [(mob, ','.join(filter(None, (nbt, 'equipment:{mainhand:{id:"stick"}}', f'Tags:[{tags}]'))), *kinds,
+                     boat) for mob, nbt, *kinds in (MOBS[0], MOBS[3])]
+    for mob, nbt, bucket, filled, *boat in MOBS + whisked:
         for hand, mode, count, full in HANDS:
             n += 1
             uuid = f'{0x0c11e:08x}-0000-0000-0000-{n:012x}'
@@ -60,16 +74,19 @@ def cases(cmd, setup):
             ops += setup(f'/gamemode {mode} @s', f'/tp @s {x0 + 8}.5 {y0} {z0 + 11}.0', '/clear @s')
             if full:
                 ops += setup(*(f'/item replace entity @s container.{slot} with stone 64' for slot in range(36)))
-            ops.append(cmd(f'/summon {mob} {x0 + 8}.5 {y0} {z0 + 8}.5 {{UUID:[I;{0x0c11e},0,0,{n}],NoAI:1b,Silent:1b,'
-                           f'PersistenceRequired:1b{"," + nbt if nbt else ""}}}', expect_result=1))
+            tag = f'UUID:[I;{0x0c11e},0,0,{n}],NoAI:1b,Silent:1b,PersistenceRequired:1b{"," + nbt if nbt else ""}'
+            kind = mob
+            if any(boat):
+                kind, tag = 'oak_boat', f'Tags:["{SPACE}_whisked"],Passengers:[{{id:"{mob}",{tag}}}]'
+            ops.append(cmd(f'/summon {kind} {x0 + 8}.5 {y0} {z0 + 8}.5 {{{tag}}}', expect_result=1))
             ops += setup(f'/item replace entity @s weapon.{hand} with {stack}')
             ops += [{'op': 'tick', 'n': 2}, *setup('/advancement revoke @s everything'),
                     *setup(*(f'/scoreboard players set @s {SPACE}_{name} 0' for name in TRIGGERS)),
                     {'op': 'mob_interact', 'uuid': uuid, 'hand': int(hand == 'offhand')}]
-            checked = ['filled'] if '_whisked' in nbt else list(TRIGGERS)
-            ops += [cmd(f'/scoreboard players get @s {SPACE}_{name}', expect_result=1) for name in checked]
+            ops += [cmd(f'/scoreboard players get @s {SPACE}_{name}', expect_result=1) for name in TRIGGERS]
+            seen = (bucket, filled, *VIEWS) if boat else (bucket, filled)
             for name in sorted(advancements()):
-                if name.startswith(tuple(f'{SPACE}:{trigger}/' for trigger in checked)) and name.endswith((bucket, filled)) and not name.endswith('/count'):
+                if name.endswith(seen):
                     ops.append(cmd(f'/execute if entity @s[advancements={{{name}=true}}]'))
             ops += setup('/kill @e[type=!player]')
             ops.append({'op': 'tick', 'n': 2})
