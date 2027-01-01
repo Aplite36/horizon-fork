@@ -157,12 +157,12 @@ def cases(cmd, setup):
         ({(1, 0): 'powder_snow', (2, 0): 'lava_cauldron'}, 0.5, '2.0d,0d,0d', ''),
         ({(1, 0): 'lava', (2, 0): 'powder_snow'}, 0.3, '2.2d,0d,0d', ''),
         ({(1, 0): 'lava'}, 0.3, '1.0d,0d,0d', 'Invulnerable:1b'),
-        # Grass is a block too, so it ends the step that the fire on the next leg would share.
-        ({(1, 0): 'powder_snow', (2, 0): 'short_grass', (2, 1): 'fire'}, 0.3, '2.0d,0d,1.0d', ''),
+        # A torch is a block too, so it ends the step that the fire on the next leg would share.
+        ({(1, 0): 'powder_snow', (2, 0): 'torch', (2, 1): 'fire'}, 0.3, '2.0d,0d,1.0d', ''),
         ({(1, 0): 'powder_snow', (2, 1): 'fire'}, 0.3, '2.0d,0d,1.0d', ''),
         # A cactus hurts before the effects of the blocks around it.
         ({(1, 0): 'powder_snow', (2, 0): 'fire', (3, 0): 'cactus'}, 0.3, '4.0d,0d,0d', 'Health:1s,Fire:301s'),
-        ({(1, 0): 'water', (1, 1): 'short_grass'}, 0.95, '1.0d,0d,1.0d', 'Fire:300s'),
+        ({(1, 0): 'water', (1, 1): 'torch'}, 0.95, '1.0d,0d,1.0d', 'Fire:300s'),
         # A move has 16 steps for all of its legs, so it never gets to this snow.
         ({(9, 7): 'powder_snow'}, 0.3, '9.0d,0d,8.0d', 'Fire:300s'),
         ({(9, 2): 'powder_snow'}, 0.3, '9.0d,0d,8.0d', 'Fire:300s'),

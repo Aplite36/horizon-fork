@@ -327,7 +327,7 @@ impl OrderedTickHost for Game<'_> {
             raw.remove(&"TicksFrozen".into());
         }
         if self.remote.is_none() {
-            self.orb_put_out(i, melts, step.was_on_fire && !silent);
+            self.put_out_orb(i, melts, step.was_on_fire && !silent);
         }
         // A melted block's hooks may have removed orbs.
         let Some(i) = self.orbs.locate_hinted(join, i) else {
@@ -574,7 +574,7 @@ impl Game<'_> {
 
     /// The end of `Entity.applyEffectsFromBlocks` for an orb: the blocks that put it out melt or
     /// lose a level, rain puts it out, and an orb that came in burning (`hisses`) is heard.
-    fn orb_put_out(
+    fn put_out_orb(
         &mut self,
         i: usize,
         melts: Vec<horizon_core::position::BlockPos>,

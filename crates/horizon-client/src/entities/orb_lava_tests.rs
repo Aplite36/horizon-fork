@@ -640,7 +640,8 @@ fn negative_case_non_contact_or_client_orb_does_not_play_burn_sound() {
         );
 
         // Once lava contacts a zero-health orb, hurt() discards it and plays the burn sound.
-        let mut zero_health_lava = sample_orb(Vec3::new(20.5, 4.1, 20.5), 0);
+        let mut zero_health_lava = sample_orb(Vec3::new(19.5, 4.1, 20.5), 0);
+        zero_health_lava.velocity.x = 1.0;
         sounds.clear();
         let mut lava_draws = 0;
         let discarded_in_lava = !zero_health_lava.tick(

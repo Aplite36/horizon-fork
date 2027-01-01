@@ -1,8 +1,8 @@
 //! What a cactus does to the entities that are not living, and the
 //! `entity_damage` game event of their hits: `CactusBlock.entityInside` hurts
 //! every entity inside it, so a boat (`AbstractBoat.tick`'s two
-//! `applyEffectsFromBlocks`) and a minecart (its behaviour's) wear down in one, and `VehicleEntity.hurtServer`
-//! and `ItemEntity.hurtServer` post `entity_damage` for every hit they take.
+//! `applyEffectsFromBlocks`) and a minecart (its behaviour's) wear down in one, and
+//! `VehicleEntity.hurtServer` and `ItemEntity.hurtServer` post `entity_damage` for every hit they take.
 use super::commands::Target;
 use super::*;
 use horizon_client::mobs::Who;
@@ -84,3 +84,7 @@ impl Game<'_> {
         false
     }
 }
+
+#[cfg(test)]
+#[path = "tests/nonliving_hurt_tests.rs"]
+mod tests;
