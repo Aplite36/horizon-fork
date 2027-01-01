@@ -279,19 +279,3 @@ fn a_lead_outlives_the_summoned_knot_that_unloads_before_its_mob() {
         assert_eq!(game.natural_knot(game.knot_ids[&fence]), Some(fence));
     });
 }
-/// A mod that moves a mob and then its summoned knot by the same offset moves the lead once.
-#[test]
-#[ignore = "daily"]
-fn a_summoned_knot_moves_once_with_its_mob() {
-    use horizon_client::mobs::leash::Holder;
-    with_game(|game| {
-        let knot = tie_pig(game, [6, 200, 6]);
-        let pig = game.mobs.iter().find(|m| m.extra.leash.is_some());
-        let pig = game.entity(pig.unwrap().id).unwrap();
-        assert!(game.entity_move_by(pig, [4, 0, 0]));
-        assert!(!game.entity_move_by(game.entity(knot).unwrap(), [4, 0, 0]));
-        assert_eq!(leash(game), Some(Holder::Knot([10, 200, 6])));
-        let moved = game.others.iter().find(|o| o.id == knot).unwrap();
-        assert_eq!([moved.position.x, moved.position.z], [10.5, 6.5]);
-    });
-}

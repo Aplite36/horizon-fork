@@ -86,6 +86,10 @@ def cases(cmd, setup):
         lambda c: [summon('pig', c, PIG, 2, on_block), [tick],
                    [cmd(f'/data merge entity {text(c, PIG)} {{Health:5f}}'), tick],
                    [cmd(f'/data remove entity {text(c, PIG)} leash'), tick]],
+        # Data with another holder does not tell the old one, so the empty knot stays.
+        lambda c: [summon('pig', c, PIG, 2, on_block), [tick],
+                   [*setup(f'/setblock {x + 1} {y0} {z + 1} oak_fence'),
+                    cmd(f'/data modify entity {text(c, PIG)} leash set value [I;{x + 1},{y0},{z + 1}]'), tick]],
         # Its mob goes to another dimension.
         lambda c: [summon('pig', c, PIG, 2, on_block), [tick],
                    cmd(f'/execute as {text(c, PIG)} in the_nether run tp @s {x} {y0} {z}'), tick,

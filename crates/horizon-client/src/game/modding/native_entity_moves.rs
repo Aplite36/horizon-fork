@@ -1575,6 +1575,40 @@ mod tests {
         });
     }
 
+    /// Moving a mob and then its summoned knot by the same offset moves the lead once.
+    #[test]
+    #[ignore = "daily"]
+    fn a_summoned_knot_moves_once_with_its_mob() {
+        use horizon_client::mobs::leash::{Holder, knot_state};
+
+        with_game(|game| {
+            let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            let mut pig = Mob::new(20, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+            pig.extra.leash = Some(Holder::Knot([3, 64, 3]));
+            game.mobs.push(pig);
+            game.others.push(super::super::commands::OtherEntity {
+                attachment_lifetime: Default::default(),
+                knot_check: Some(0),
+                eye: None,
+                join: Default::default(),
+                item_transformation: None,
+                interaction: None,
+                id: 21,
+                kind: "minecraft:leash_knot".into(),
+                position: knot_state([3, 64, 3]).position,
+                yaw: 0.0,
+                pitch: 0.0,
+            });
+            game.tie_knot([3, 64, 3]);
+            assert!(game.entity_move_by(game.entity(20).unwrap(), [16, 0, 0]));
+            assert!(!game.entity_move_by(game.entity(21).unwrap(), [16, 0, 0]));
+            let pig = game.mobs.iter().find(|m| m.id == 20).unwrap();
+            assert_eq!(pig.extra.leash, Some(Holder::Knot([19, 64, 3])));
+            let knot = game.others.iter().find(|o| o.id == 21).unwrap();
+            assert_eq!([knot.position.x, knot.position.z], [19.5, 3.5]);
+        });
+    }
+
     #[test]
     fn a_yaw_faces_vanillas_direction() {
         assert_eq!(super::facing(0.0), "south");
