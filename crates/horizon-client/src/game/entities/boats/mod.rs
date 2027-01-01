@@ -56,7 +56,7 @@ fn paddle_push(yaw: f32, acceleration: f32) -> (f64, f64) {
 }
 /// What `PowderSnowBlock.entityInside` passes to `makeStuckInBlock`.
 fn powder_snow_stuck() -> Vec3 {
-    Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32))
+    falling_block::powder_snow_multiplier()
 }
 /// The inclusive cell ranges touched by `Entity.checkInsideBlocks`.
 fn cell_ranges(bounds: Aabb) -> [std::ops::RangeInclusive<i32>; 3] {
