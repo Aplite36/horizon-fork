@@ -10,6 +10,9 @@ impl Game<'_> {
     /// `Nameable.getPlainTextName`: `getName().getString()`, the name without
     /// the team's prefix and suffix that `getDisplayName` adds.
     pub(in crate::game) fn target_plain_name(&self, t: Target) -> String {
+        if let Some(left) = self.left_entity(t) {
+            return left.plain_name.clone();
+        }
         match t {
             Target::Player => self.acting_player_name().to_owned(),
             Target::Guest(conn) => self

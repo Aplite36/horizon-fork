@@ -7,7 +7,7 @@
 use super::Game;
 use super::commands::Target;
 use super::entity::{Entity as _, with_entity, with_entity_mut};
-use horizon_client::advancements::EntityView;
+use horizon_client::{advancements::EntityView, mobs::Mob};
 use horizon_core::geometry::Vec3;
 use horizon_core::nbt::Tag;
 use horizon_protocol::packets::play::{self, Clientbound as C};
@@ -152,6 +152,19 @@ impl Game<'_> {
         Some((position, standing.then_some(crate::pose::Pose::Standing)))
     }
 
+    /// Mob `id` as `Mob.removeAfterChangingDimensions` leaves it, off its vehicle too.
+    fn left_mob(&self, id: u32) -> Option<Mob> {
+        let mut mob = self.mobs.iter().find(|m| m.id == id).cloned()?;
+        mob.extra.mount = None;
+        mob.extra.passenger = false;
+        mob.extra.leash = None;
+        mob.extra.equipment = Default::default();
+        Some(mob)
+    }
+    pub(super) fn left_mob_view(&self, id: u32) -> Option<EntityView> {
+        Some(self.removed_mob_entity(&self.left_mob(id)?))
+    }
+
     /// The mob that the click in progress is on, when it first leaves this level with `root`: where
     /// it stood, off its vehicle and without riders, lead or items
     /// (`Mob.removeAfterChangingDimensions`). A lead whose holder is not found yet stays
@@ -163,13 +176,9 @@ impl Game<'_> {
         if !self.passenger_tree(root).contains(&id) {
             return;
         }
-        let Some(mut mob) = self.mobs.iter().find(|m| m.id == id).cloned() else {
+        let Some(mut mob) = self.left_mob(id) else {
             return;
         };
-        mob.extra.mount = None;
-        mob.extra.passenger = false;
-        mob.extra.leash = None;
-        mob.extra.equipment = Default::default();
         let view = self.removed_mob_entity(&mob);
         mob.on_ground = true;
         let landing = (id == root).then(|| {
@@ -226,17 +235,20 @@ impl Game<'_> {
     pub(super) fn left_mob_entity(&self, left: LeftMob) -> EntityView {
         let mut view = left.view;
         if let Some(uuid) = left.uuid {
-            let holder = horizon_client::save::uuid_text(uuid);
-            view.team = self
-                .score
-                .board
-                .players_team(&holder)
-                .map(|t| t.name.clone());
-            if view.scores.is_some() {
-                view.scores = Some(self.holder_scores(&holder));
-            }
+            self.refresh_board_view(&mut view, &horizon_client::save::uuid_text(uuid));
         }
         view
+    }
+    /// Gives `view` the scores and the team that the scoreboard has for `holder` now.
+    pub(super) fn refresh_board_view(&self, view: &mut EntityView, holder: &str) {
+        view.team = self
+            .score
+            .board
+            .players_team(holder)
+            .map(|t| t.name.clone());
+        if view.scores.is_some() {
+            view.scores = Some(self.holder_scores(holder));
+        }
     }
 
     /// `Entity.teleportCrossDimension` retains its ordered passenger list before
@@ -433,7 +445,10 @@ impl Game<'_> {
                 .entities
                 .get(&id)
                 .map_or(0, |s| s.cooldown);
+            let kept = game.left_entities.len();
+            game.keep_left_entities(&[id]);
             let Some((mut tag, state)) = game.take_lone_traveller(id) else {
+                game.left_entities.truncate(kept);
                 return Ok(Some(false));
             };
             game.native_leaves_flush();
@@ -525,6 +540,8 @@ impl Game<'_> {
             }
             game.prepare_vehicle_transition(root);
             game.keep_clicked_mob(root);
+            let tree = game.passenger_tree(root);
+            game.keep_left_entities(&tree);
             let kept = match motion {
                 TeleportMotion::Keep => game.transition_motion(target),
                 TeleportMotion::KeepAxes(relative) => game
@@ -862,6 +879,10 @@ impl Game<'_> {
     }
     fn set_rotation_in_level(&mut self, t: Target, [yaw, pitch]: [f32; 2]) {
         let pitch = absolute_pitch(pitch);
+        if let Some(left) = self.left_entity_mut(t) {
+            left.turn(yaw, pitch);
+            return;
+        }
         match t {
             Target::Guest(_) => {
                 self.for_player(t, |g| {

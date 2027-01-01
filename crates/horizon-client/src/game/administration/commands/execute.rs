@@ -212,6 +212,9 @@ impl Game<'_> {
         }
     }
     pub(in crate::game) fn target_rotation(&self, t: Target) -> [f32; 2] {
+        if let Some(left) = self.left_entity(t) {
+            return left.rotation;
+        }
         match t {
             Target::Player => [self.yaw, self.pitch],
             Target::Guest(conn) => self
@@ -395,6 +398,9 @@ impl Game<'_> {
         }
     }
     pub(in crate::game) fn target_eye_height(&self, t: Target) -> f64 {
+        if let Some(left) = self.left_entity(t) {
+            return left.eye_height;
+        }
         match t {
             Target::Player => self
                 .player
@@ -531,6 +537,7 @@ impl Game<'_> {
         }
         self.command_source = previous;
         self.command_source_eyes = previous_eyes;
+        self.forget_left_entities();
         out.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
     /// `CommandSourceStack.getLevel`: the source's own level (`execute in`,
@@ -1242,8 +1249,27 @@ impl Game<'_> {
         let Some(entity) = s.entity else {
             return Vec::new();
         };
-        let found: Vec<Target> = match c.literals.last().map(String::as_str) {
-            Some("owner") => match entity {
+        let Some(relation) = c.literals.last() else {
+            return Vec::new();
+        };
+        let found = match self.left_entity(entity) {
+            Some(left) => left.related(relation),
+            None => self.related(relation, entity),
+        };
+        found
+            .into_iter()
+            // Not Entity.isRemoved: a dead player's body leaves its level.
+            .filter(|t| self.target_position(*t).is_some() && !self.player_body_removed(*t))
+            .map(|t| Source {
+                entity: Some(t),
+                ..s
+            })
+            .collect()
+    }
+    /// The entities `on <relation>` reaches from `entity`, in the level in place.
+    pub(in crate::game) fn related(&mut self, relation: &str, entity: Target) -> Vec<Target> {
+        match relation {
+            "owner" => match entity {
                 // OwnableEntity.getOwner → EntityReference.getLivingEntity:
                 // a marker or a display with that UUID is not an owner.
                 Target::Mob(id) => self
@@ -1262,7 +1288,7 @@ impl Game<'_> {
             },
             // Leashable.getLeashHolder: the server's resolved holder, not a
             // saved UUID that is still waiting for tickLeash to restore it.
-            Some("leasher") => {
+            "leasher" => {
                 let leash =
                     match entity {
                         Target::Mob(id) => self.mobs.iter().find(|m| m.id == id).and_then(|m| {
@@ -1291,7 +1317,7 @@ impl Game<'_> {
             }
             // TraceableEntity.getOwner: who shot a projectile, who threw an
             // item, who summoned a vex, who lit a TNT.
-            Some("origin") => match entity {
+            "origin" => match entity {
                 Target::Projectile(id) => self
                     .creatures
                     .projectiles
@@ -1357,8 +1383,8 @@ impl Game<'_> {
                     .collect(),
                 _ => Vec::new(),
             },
-            Some("vehicle") => self.passenger_vehicle_target(entity).into_iter().collect(),
-            Some("passengers") => {
+            "vehicle" => self.passenger_vehicle_target(entity).into_iter().collect(),
+            "passengers" => {
                 let mut passengers = self.player_passengers(entity);
                 if let Some(id) = super::super::native_entities::target_id(entity) {
                     passengers.extend(
@@ -1369,14 +1395,14 @@ impl Game<'_> {
                 }
                 passengers
             }
-            Some("controller") => match entity {
+            "controller" => match entity {
                 Target::Mob(id) if self.mobs.iter().any(|m| m.id == id && m.rider.is_some()) => {
                     vec![Target::Player]
                 }
                 _ => Vec::new(),
             },
-            Some("target") | Some("attacker") => {
-                let attacker = c.literals.last().is_some_and(|l| l == "attacker");
+            "target" | "attacker" => {
+                let attacker = relation == "attacker";
                 match entity {
                     Target::Mob(id) => self
                         .mobs
@@ -1430,16 +1456,7 @@ impl Game<'_> {
                 }
             }
             _ => Vec::new(),
-        };
-        found
-            .into_iter()
-            // Not Entity.isRemoved: a dead player's body leaves its level.
-            .filter(|t| self.target_position(*t).is_some() && !self.player_body_removed(*t))
-            .map(|t| Source {
-                entity: Some(t),
-                ..s
-            })
-            .collect()
+        }
     }
     /// `TraceableEntity.getOwner` for the entities that keep their owner as a
     /// UUID (`EntityReference`), looked up now: an owner who left is nobody.

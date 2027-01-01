@@ -198,6 +198,7 @@ impl Game<'_> {
         self.exec.held_stores = held;
         self.exec.stores_elsewhere = elsewhere;
         self.exec.functions.pop();
+        self.forget_left_entities();
         Ok(match returned {
             None => Outcome::NoReturn,
             Some(Some(v)) => Outcome::Value(v),

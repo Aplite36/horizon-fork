@@ -338,6 +338,9 @@ impl Game<'_> {
 
     /// `ScoreHolder.getScoreboardName`: the player's name, an entity's UUID.
     pub(in crate::game) fn holder_name(&mut self, t: Target) -> Option<String> {
+        if let Some(left) = self.left_entity(t) {
+            return left.holder.clone();
+        }
         match t {
             Target::Player => Some(self.acting_player_name().to_owned()),
             Target::Guest(conn) => self.command_guest(conn).map(|g| g.name.clone()),
@@ -400,6 +403,9 @@ impl Game<'_> {
     /// The saved compound an entity's components and command tags are read
     /// from (`Entity.saveWithoutId`); `None` without one.
     pub(super) fn saved_entity(&self, t: Target) -> Option<&Tag> {
+        if let Some(left) = self.left_entity(t) {
+            return Some(&left.nbt);
+        }
         match t {
             Target::Mob(id)
             | Target::Item(id)
@@ -488,7 +494,9 @@ impl Game<'_> {
                 // TamableAnimal.getTeam: a tamed pet with no team of its own
                 // answers with its root owner's.
                 let team = match t {
-                    Target::Mob(id) => self.mob_team(id).map(|t| t.name.clone()),
+                    Target::Mob(id) if self.left_entity(t).is_none() => {
+                        self.mob_team(id).map(|t| t.name.clone())
+                    }
                     _ => holder
                         .as_deref()
                         .and_then(|h| self.score.board.players_team(h))
@@ -1434,7 +1442,7 @@ impl Env for GameEnv<'_, '_> {
         }?;
         let name = match entity {
             Target::Player => self.g.acting_player_name().to_owned(),
-            Target::Mob(id) | Target::Item(id) => uuid_text(self.g.uuid_for(id)),
+            Target::Mob(_) | Target::Item(_) => self.g.holder_name(entity)?,
             _ => return None,
         };
         let text = feedback_name(self.g.target_name(entity), &name);

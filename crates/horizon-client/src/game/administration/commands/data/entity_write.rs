@@ -71,6 +71,10 @@ impl Game<'_> {
                 c.remove(&"CustomName".into());
             }
         }
+        if let Some(left) = self.left_entity_mut(t) {
+            left.load(tag);
+            return Ok(());
+        }
         match t {
             // EntityDataAccessor.setData: players can't be modified, guests neither.
             Target::Player | Target::Guest(_) => {
@@ -899,8 +903,12 @@ impl Game<'_> {
             });
             return true;
         }
-        let Some(raw) = self.raw_mut(t) else {
-            return false;
+        let raw = match self.left_entities.iter().position(|left| left.is(t)) {
+            Some(i) => &mut self.left_entities[i].nbt,
+            None => match self.raw_mut(t) {
+                Some(raw) => raw,
+                None => return false,
+            },
         };
         // `Entity.saveWithoutId` writes `Tags` only for a nonempty live set:
         // removing the last tag leaves no key.

@@ -18,6 +18,7 @@ pub(super) mod extra;
 mod give;
 mod item_predicate;
 pub(in crate::game) mod items;
+pub(in crate::game) mod left_entities;
 pub(in crate::game) mod message;
 mod misc;
 mod modprofile;
@@ -574,6 +575,9 @@ impl Game<'_> {
     }
     /// Entity.getDisplayName.
     pub(super) fn target_name(&self, t: Target) -> Text {
+        if let Some(left) = self.left_entity(t) {
+            return left.name.clone();
+        }
         match t {
             Target::Player => {
                 let name = self.acting_player_name();

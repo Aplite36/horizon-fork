@@ -3292,6 +3292,12 @@ def function_return_fixtures(group_names):
         except ImportError:
             from command_exec_groups import liquid_bucket_advancements
         functions.update(liquid_bucket_advancements.functions())
+    if 'source changes dimension' in group_names:
+        try:
+            from .command_exec_groups import source_changes_dimension
+        except ImportError:
+            from command_exec_groups import source_changes_dimension
+        functions.update(source_changes_dimension.functions())
     if 'macro source type error' in group_names:
         functions.update({'command_macro:apply': '$scoreboard players add #hits macro_error $(amount)\n',
                           'command_macro:admit': 'scoreboard players add #admit macro_error 1\n',
