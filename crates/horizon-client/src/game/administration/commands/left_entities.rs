@@ -1,4 +1,4 @@
-//! What a function's command sources still hold once it sent their entity to another level.
+//! What command sources still hold once a command sent their entity to another level.
 //! `Entity.teleportCrossDimension` makes a new entity there, and a `CommandSourceStack` keeps the
 //! old, removed one: `@s` names it, with its UUID as the score holder, and a command that changes
 //! the entity itself changes only that one.
@@ -83,7 +83,7 @@ impl LeftEntity {
 }
 
 impl Game<'_> {
-    /// The entity `t` named before the running function sent it to another level.
+    /// The entity `t` named before a running command sent it to another level.
     pub(in crate::game) fn left_entity(&self, t: Target) -> Option<&LeftEntity> {
         self.left_entities.iter().find(|left| left.is(t))
     }
@@ -91,9 +91,9 @@ impl Game<'_> {
         self.left_entities.iter_mut().find(|left| left.is(t))
     }
     /// Keeps the entities `ids` of the level in place, which are about to leave it, for the
-    /// functions that run.
+    /// command sources that name them.
     pub(in crate::game) fn keep_left_entities(&mut self, ids: &[u32]) {
-        if self.exec.functions.is_empty() {
+        if self.exec.source_frames == 0 {
             return;
         }
         for &id in ids {
@@ -124,10 +124,7 @@ impl Game<'_> {
             // `Leashable.dropLeash` keeps a holder that is not found yet.
             let tied = match t {
                 Target::Mob(id) => self.mob_by_id(id).is_some_and(|m| m.extra.leash.is_some()),
-                Target::Boat(id) => self
-                    .boats
-                    .iter()
-                    .any(|b| b.id == id && b.leash.is_some()),
+                Target::Boat(id) => self.boats.iter().any(|b| b.id == id && b.leash.is_some()),
                 _ => false,
             };
             if tied {
@@ -180,10 +177,17 @@ impl Game<'_> {
         let motion = [x, 0.0, z].map(|v| Tag::Double(v.to_bits()));
         left.set("Motion", Tag::List(motion.to_vec()));
     }
-    /// Drops them once no command source can name one any more.
-    pub(in crate::game) fn forget_left_entities(&mut self) {
-        if self.exec.functions.is_empty() && self.command_source.is_none() {
-            self.left_entities.clear();
+    /// Starts an `execute` chain or a function, whose sources can name an entity that leaves while
+    /// it runs. What it returns goes to [`Self::release_sources`].
+    pub(in crate::game) fn hold_sources(&mut self) -> usize {
+        self.exec.source_frames += 1;
+        self.left_entities.len()
+    }
+    /// Ends it: after the outermost one, no source names an entity that left since.
+    pub(in crate::game) fn release_sources(&mut self, held: usize) {
+        self.exec.source_frames -= 1;
+        if self.exec.source_frames == 0 {
+            self.left_entities.truncate(held);
         }
     }
 }

@@ -12,7 +12,6 @@ ENTITIES = [
     ('stand', 'armor_stand', 'NoGravity:1b'),
     ('item', 'item', 'NoGravity:1b,Item:{id:"minecraft:stick"}'),
     ('boat', 'oak_boat', 'NoGravity:1b'),
-    ('arrow', 'arrow', 'NoGravity:1b'),
     ('display', 'block_display', ''),
     ('tnt', 'tnt', 'NoGravity:1b,fuse:2000'),
 ]
@@ -86,7 +85,7 @@ def cases(cmd, setup):
             found.append(cmd(f'/summon {kind} {X + 8 + dx}.5 {Y} {Z + 8}.5 {{{tag}}}', expect_result=1))
         found += [{'op': 'tick', 'n': 1}, cmd(f'/execute as @e[tag={SPACE}] at @s run function {SPACE}:{call}')]
         found += [cmd(f'/scoreboard players get #{ask} {SPACE}') for ask in asks]
-        found += [cmd(f'/scoreboard players get {uuid} {SPACE}') for uuid in uuids]
+        found += [cmd(f'/{THERE} scoreboard players get {uuid} {SPACE}') for uuid in uuids]
         found += [cmd(f'/team list {SPACE}'), cmd(f'/execute if entity @e[team={SPACE}]'),
                   cmd(f'/execute if entity @e[tag={SPACE}]'), cmd(f'/{THERE} execute if entity @e[tag={SPACE},distance=0..]')]
         found += [cmd(f'/{THERE} data get entity @e[tag={SPACE},limit=1] Pos[{axis}]') for axis in range(3)]

@@ -129,6 +129,9 @@ pub(in crate::game) struct ExecState {
     pub callback: Option<Option<(bool, i32)>>,
     /// The innermost function frame's `return`.
     pub returned: Option<Option<i32>>,
+    /// The `execute` chains and functions running, each of which holds command sources
+    /// (left_entities.rs).
+    pub source_frames: u32,
     /// Function IDs in execution order, with the active frame last.
     pub functions: Vec<String>,
     pub prepared_function: Option<super::super::functions::PreparedFunctionCall>,
@@ -537,7 +540,6 @@ impl Game<'_> {
         }
         self.command_source = previous;
         self.command_source_eyes = previous_eyes;
-        self.forget_left_entities();
         out.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
     /// `CommandSourceStack.getLevel`: the source's own level (`execute in`,
@@ -813,8 +815,14 @@ impl Game<'_> {
     }
 
     /// ExecuteCommand: `ctx` is the context holding the `execute` literal.
-    #[inline(never)]
     pub(in crate::game) fn run_execute(&mut self, ctx: &Context) -> R<i32> {
+        let frame = self.hold_sources();
+        let result = self.run_execute_sources(ctx);
+        self.release_sources(frame);
+        result
+    }
+    #[inline(never)]
+    fn run_execute_sources(&mut self, ctx: &Context) -> R<i32> {
         // BuildContexts: a modifier may not bring the sources to this many.
         let fork_limit =
             self.ui
