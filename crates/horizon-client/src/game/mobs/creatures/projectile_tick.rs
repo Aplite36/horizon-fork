@@ -283,6 +283,7 @@ impl Game<'_> {
             }
             let current_id = projectiles[i].id;
             if round.canceled(current_id) {
+                projectiles.update(i, |p| p.previous = at);
                 i += 1;
                 continue;
             }

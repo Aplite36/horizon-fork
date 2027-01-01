@@ -248,3 +248,27 @@ fn a_falling_block_tilts_the_leaf_it_drops_on() {
     assert!(game.falling.is_empty(), "it dropped as an item");
     assert_eq!(property(&game, [8, 64, 8], "tilt"), "unstable");
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_world_tick_presses_for_what_moved_in_it() {
+    let mut resources = None;
+    let mut game = floor_game(&mut resources);
+    game.build_registries();
+    game.set_allow_commands(true);
+    let registry = &game.pack.assets.registry;
+    let wire = registry.default_state("minecraft:tripwire").unwrap();
+    for z in [4, 8] {
+        game.world.set(6, 64, z, wire).unwrap();
+    }
+    // Primed TNT first ticks after the other entities.
+    for (kind, z) in [("item", 4), ("tnt", 8)] {
+        let item = "Item:{id:\"minecraft:stone\",count:1}";
+        assert!(game.run_command(&format!(
+            "summon {kind} 5.1 64.1 {z}.5 {{{item},Motion:[2.5d,0d,0d]}}"
+        )));
+    }
+    game.tick_world(true).unwrap();
+    assert_eq!(property(&game, [6, 64, 4], "powered"), "true", "the item");
+    assert_eq!(property(&game, [6, 64, 8], "powered"), "true", "the TNT");
+}

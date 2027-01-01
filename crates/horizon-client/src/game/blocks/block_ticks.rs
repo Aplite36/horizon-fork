@@ -169,7 +169,14 @@ impl Game<'_> {
             .player
             .as_ref()
             .filter(|_| players && !self.spectator() && !self.current_staff_vanished());
+        let (ticked_through, id_end, last_id) = (
+            self.ticked_entities_through,
+            self.regions.entity_id_end,
+            self.next_entity,
+        );
+        let joined = |id: u32| joined_this_pass(id, ticked_through, id_end, last_id);
         let carts = if players { &[][..] } else { &self.carts[..] };
+        let carts = carts.iter().filter(|c| !joined(c.id));
         let boxes = triggering_player
             .into_iter()
             .map(|p| {
@@ -180,7 +187,7 @@ impl Game<'_> {
                     [p.position.x + w, p.position.y + h, p.position.z + w],
                 )
             })
-            .chain(carts.iter().map(|c| {
+            .chain(carts.clone().map(|c| {
                 let p = c.position;
                 (
                     [p.x - 0.49, p.y, p.z - 0.49],
@@ -202,12 +209,6 @@ impl Game<'_> {
         // simulation distance presses, burns and slows on nothing, and neither
         // does one that joined during this pass.
         let entity_ticking = self.entity_ticking_area();
-        let (ticked_through, id_end, last_id) = (
-            self.ticked_entities_through,
-            self.regions.entity_id_end,
-            self.next_entity,
-        );
-        let joined = |id: u32| joined_this_pass(id, ticked_through, id_end, last_id);
         // Primed TNT and falling blocks that no spawn packet has named yet
         // tick later in this tick (`tick_late_contacts`).
         let announced = self.ordered.announced;
@@ -215,7 +216,8 @@ impl Game<'_> {
         // BigDripleafBlock.entityInside also asks whether the entity stands on
         // the ground and how high its feet are: the leaves its box's feet
         // layer is inside. The host, LAN guests, mobs, dropped items, boats,
-        // minecarts and other entities feed it; fishing hooks are still separate.
+        // minecarts and other entities feed it; fishing bobbers come later
+        // (`tick_late_contacts`).
         scratch.standing.clear();
         // Only a big dripleaf under an entity's feet and an entity-sensing
         // block under an entity's box act below, so with none in any loaded
@@ -276,6 +278,7 @@ impl Game<'_> {
                     let at = t.position;
                     if !t.is_removed()
                         && t.is_alive()
+                        && !joined(t.id)
                         && entity_ticking(at.x.floor_i32(), at.z.floor_i32())
                     {
                         let b = t.bounds();
@@ -314,11 +317,12 @@ impl Game<'_> {
         self.with_level(|b, level, ticks| {
             // LilyPadBlock.entityInside: a boat inside a lily pad breaks it.
             scratch.boat_cells.clear();
-            for (at, bounds) in level
-                .boat_trigger_boxes_with_positions()
-                .filter(|_| !players)
-            {
-                if !entity_ticking(at.x.floor() as i32, at.z.floor() as i32) {
+            let boxes = level.boat_trigger_boxes_with_positions();
+            for (boat, (at, bounds)) in level.entities().boats.iter().zip(boxes) {
+                if players
+                    || joined(boat.id)
+                    || !entity_ticking(at.x.floor() as i32, at.z.floor() as i32)
+                {
                     continue;
                 }
                 let (lo, hi) = (bounds.min_position(), bounds.max_position());
@@ -390,12 +394,6 @@ impl Game<'_> {
                 });
                 for crystal in level.crystals {
                     touch(crystal.bounds());
-                }
-                for &(bounds, applies) in &level.trigger_hooks {
-                    let at = bounds.center();
-                    if applies && entity_ticking(at.x.floor_i32(), at.z.floor_i32()) {
-                        touch(bounds);
-                    }
                 }
                 for &bounds in &level.trigger_extras {
                     touch(bounds);
@@ -526,8 +524,9 @@ impl Game<'_> {
         self.tick_scratch = scratch;
         result
     }
-    /// [`Self::tick_entity_contacts`] for the primed TNT and the falling
-    /// blocks whose first tick ran in the late ordered pass.
+    /// [`Self::tick_entity_contacts`] for what moves after it: the primed TNT
+    /// and the falling blocks whose first tick ran in the late ordered pass,
+    /// and the fishing bobbers, which tick with their guests.
     pub(super) fn tick_late_contacts(&mut self) {
         use entity::{Entity as _, entity_lists_of, for_each_entity};
         let announced = self.ordered.announced;
@@ -543,6 +542,22 @@ impl Game<'_> {
                 late.push(BodyContact::of(e));
             }
         });
+        for (hook, _) in self.fishing_hooks_here() {
+            let at = hook.position;
+            if hook.applies_block_effects() && ticking(at.x.floor_i32(), at.z.floor_i32()) {
+                late.push(BodyContact {
+                    movement: MovementRecord {
+                        from: hook.previous,
+                        to: at,
+                        original: Some(at.subtract(hook.previous)),
+                    },
+                    bounds: hook.bounds(),
+                    arrow: false,
+                    on_ground: hook.on_ground,
+                    id: hook.id,
+                });
+            }
+        }
         drop(ticking);
         for body in late {
             self.body_contacts(body, false);
