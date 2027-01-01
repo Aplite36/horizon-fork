@@ -298,3 +298,147 @@ fn a_body_that_ends_on_a_plate_still_presses_it() {
     assert_eq!(property(&game, [4, 64, 8], "powered"), "true", "the TNT");
     assert_eq!(property(&game, [8, 64, 8], "powered"), "true", "the item");
 }
+
+/// Each kind's move through x 6 in one tick, as a summon at `z`.
+fn summon_fast(game: &mut crate::game::Game<'_>, kind: &str, x: f64, z: i32) {
+    let data = "Item:{id:\"minecraft:stone\",count:1},BlockState:{Name:\"minecraft:sand\"},Time:1";
+    assert!(
+        game.run_command(&format!(
+            "summon {kind} {x} 64.1 {z}.5 {{{data},Motion:[2.5d,0d,0d]}}"
+        )),
+        "{kind}"
+    );
+}
+
+const FAST_KINDS: [(&str, i32); 6] = [
+    ("item", 1),
+    ("tnt", 3),
+    ("falling_block", 5),
+    ("snowball", 7),
+    ("trident", 9),
+    ("oak_boat", 12),
+];
+
+/// `checkInsideBlocks` starts at the box the body moved from.
+#[test]
+#[ignore = "daily"]
+fn a_short_step_off_a_tripwire_presses_it() {
+    use horizon_client::projectiles::{Projectile, ProjectileKind};
+    let mut resources = None;
+    let mut game = floor_game(&mut resources);
+    let registry = &game.pack.assets.registry;
+    let wire = registry.default_state("minecraft:tripwire").unwrap();
+    game.world.set(6, 64, 8, wire).unwrap();
+    let mut shot = Projectile::new(ProjectileKind::Snowball, Vec3::new(7.1, 64.2, 8.5), None);
+    shot.velocity = Vec3::new(0.2, 0.0, 0.0);
+    game.creatures.projectiles.push(shot);
+    game.tick_creature_entities().unwrap();
+    assert!(game.creatures.projectiles[0].position.x > 7.2);
+    game.tick_entity_contacts().unwrap();
+    assert_eq!(property(&game, [6, 64, 8], "powered"), "true");
+}
+
+/// `ExperienceOrb.tick` ages out after `applyEffectsFromBlocks`.
+#[test]
+#[ignore = "daily"]
+fn an_orb_that_ages_out_on_a_plate_presses_it() {
+    let mut resources = None;
+    let mut game = floor_game(&mut resources);
+    game.build_registries();
+    game.set_allow_commands(true);
+    let registry = &game.pack.assets.registry;
+    let plate = registry
+        .default_state("minecraft:oak_pressure_plate")
+        .unwrap();
+    game.world.set(8, 64, 8, plate).unwrap();
+    assert!(game.run_command("summon experience_orb 8.5 64.1 8.5 {Age:5999,Value:1}"));
+    game.tick_world(true).unwrap();
+    assert!(game.orbs.is_empty());
+    assert_eq!(property(&game, [8, 64, 8], "powered"), "true");
+}
+
+/// A body ticks where it starts, so it presses what it passes on its way out
+/// of the ticking chunks, once.
+#[test]
+#[ignore = "daily"]
+fn a_body_that_leaves_the_ticking_chunks_presses_once() {
+    let mut resources = None;
+    let mut game = floor_game(&mut resources);
+    game.build_registries();
+    game.set_allow_commands(true);
+    game.load_ticking_neighbourhood(4, 0);
+    game.update_chunk_tickets();
+    let edge = (1..6)
+        .map(|chunk| chunk * 16)
+        .find(|&x| !game.entity_ticking_area()(x, 8))
+        .unwrap();
+    assert!(game.world.loaded(edge, 8));
+    let x = edge - 1;
+    let registry = &game.pack.assets.registry;
+    let wire = registry.default_state("minecraft:tripwire").unwrap();
+    for (kind, z) in FAST_KINDS {
+        game.world.set(x, 64, z, wire).unwrap();
+        summon_fast(&mut game, kind, f64::from(x) - 0.8, z);
+    }
+    game.tick_world(true).unwrap();
+    for (kind, z) in FAST_KINDS {
+        assert_eq!(property(&game, [x, 64, z], "powered"), "true", "{kind}");
+        game.world.set(x, 64, z, wire).unwrap();
+    }
+    game.tick_world(true).unwrap();
+    for (kind, z) in FAST_KINDS {
+        assert_eq!(property(&game, [x, 64, z], "powered"), "false", "{kind}");
+    }
+}
+
+/// A body whose tick a mod cancels does not move, so it passes nothing.
+#[test]
+#[ignore = "daily"]
+fn a_canceled_tick_does_not_repeat_the_last_move() {
+    use mod_api::{EntityTickListenedEvent, EntityTickPreEvent, Flow, Hooks, ModEntry, ServerHost};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Cancel(Arc<AtomicBool>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Cancel {
+        fn entity_tick_listened(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut EntityTickListenedEvent,
+        ) {
+            event.listened = true;
+        }
+        fn entity_tick_pre(&self, _: &mut dyn ServerHost, _: &mut EntityTickPreEvent<'_>) -> Flow {
+            if self.0.load(Ordering::Relaxed) {
+                Flow::Cancel
+            } else {
+                Flow::Continue
+            }
+        }
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let hook = Box::new(Cancel(cancel.clone()));
+    let mods: mod_api::Mods = vec![ModEntry::new("cancel", hook)].into();
+    mod_platform::testing::with_mods(mods, || {
+        let mut resources = None;
+        let mut game = floor_game(&mut resources);
+        game.options.dedicated = Some(Vec::new());
+        game.build_registries();
+        game.set_allow_commands(true);
+        let registry = &game.pack.assets.registry;
+        let wire = registry.default_state("minecraft:tripwire").unwrap();
+        for (kind, z) in FAST_KINDS {
+            summon_fast(&mut game, kind, 5.0, z);
+        }
+        game.tick_world(true).unwrap();
+        for (_, z) in FAST_KINDS {
+            game.world.set(6, 64, z, wire).unwrap();
+        }
+        cancel.store(true, Ordering::Relaxed);
+        game.tick_world(true).unwrap();
+        for (kind, z) in FAST_KINDS {
+            assert_eq!(property(&game, [6, 64, z], "powered"), "false", "{kind}");
+        }
+    });
+}

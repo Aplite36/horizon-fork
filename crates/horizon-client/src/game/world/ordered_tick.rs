@@ -111,6 +111,7 @@ impl OrderedTickHost for Game<'_> {
         };
         let at = self.tnts[i].position;
         if !self.entity_ticking_area()(at.x.floor() as i32, at.z.floor() as i32) {
+            self.tnts[i].previous = at;
             self.went_idle(join);
             return Ok(());
         }
@@ -126,6 +127,9 @@ impl OrderedTickHost for Game<'_> {
             }
             None => true,
         };
+        if !ticks && let Some(i) = self.tnts.locate(join) {
+            self.tnts[i].previous = self.tnts[i].position;
+        }
         if !ticks || self.target_removed(&super::commands::Target::Tnt(id)) {
             return Ok(());
         }
@@ -167,6 +171,7 @@ impl OrderedTickHost for Game<'_> {
         *next_falling = i + 1;
         let at = self.falling[i].position;
         if !self.entity_ticking_area()(at.x.floor() as i32, at.z.floor() as i32) {
+            self.falling.update(i, |f| f.previous = at);
             self.went_idle(join);
             return (false, Ok(()));
         }
@@ -182,6 +187,9 @@ impl OrderedTickHost for Game<'_> {
             }
             None => true,
         };
+        if !ticks && let Some(i) = self.falling.locate_hinted(join, i) {
+            self.falling.update(i, |f| f.previous = f.position);
+        }
         if !ticks || self.target_removed(&super::commands::Target::Falling(id)) {
             return (false, Ok(()));
         }
@@ -217,6 +225,7 @@ impl OrderedTickHost for Game<'_> {
         };
         let at = self.orbs[i].position;
         if !self.entity_ticking_area()(at.x.floor() as i32, at.z.floor() as i32) {
+            self.orbs[i].previous = at;
             self.went_idle(join);
             return;
         }
@@ -324,8 +333,13 @@ impl OrderedTickHost for Game<'_> {
         let (from, to) = (snow.0, snow.1);
         self.entity_section_step(orb_id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
         self.orb_moved(i, step);
+        // `ExperienceOrb.tick` ages out after `applyEffectsFromBlocks`.
+        let expired = !stays && self.remote.is_none() && self.orbs[i].age >= 6000;
         if !stays || self.orb_cactus_hits(i) {
-            self.orbs.remove(i);
+            let gone = self.orbs.remove(i);
+            if expired {
+                self.leaving_body_contacts(super::block_ticks::BodyContact::of(&gone));
+            }
         }
     }
 

@@ -694,6 +694,12 @@ impl Game<'_> {
                     || driven.contains(&id)
                     || !ticking(p.x.floor() as i32, p.z.floor() as i32)
                 {
+                    if !ticking(p.x.floor() as i32, p.z.floor() as i32)
+                        && self.remote.is_none()
+                        && self.boats[i].previous != p
+                    {
+                        self.boats.update(i, |b| b.previous = p);
+                    }
                     // Its rider's client moves it, but the server still wears
                     // off its damage and then burns it.
                     if ticking(p.x.floor() as i32, p.z.floor() as i32) {
@@ -741,6 +747,9 @@ impl Game<'_> {
                     String::new()
                 };
                 if !self.native_tick_pre_one(&mut round, id, &kind) {
+                    if let Some(i) = self.boats.iter().position(|b| b.id == id) {
+                        self.boats.update(i, |b| b.previous = b.position);
+                    }
                     self.boat_server_passes(id, &driven, &ticking, &round);
                     break 'boat;
                 }

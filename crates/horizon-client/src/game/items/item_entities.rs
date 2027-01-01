@@ -511,11 +511,13 @@ impl Game<'_> {
                 horizon_core::jmath::floor_i32(items[i].position.z),
             );
             if !ticking(bx, bz) {
+                items[i].previous = items[i].position;
                 self.went_idle(turn.join);
                 round.not_ticked(turn.id);
                 continue;
             }
             if round.canceled(turn.id) {
+                items[i].previous = items[i].position;
                 continue;
             }
             horizon_threads::work::set_chunk(bx >> 4, bz >> 4);
@@ -556,6 +558,11 @@ impl Game<'_> {
                 items = self.dropped.lift();
                 if items.len() > removed.len() {
                     removed.resize(items.len(), false);
+                }
+                if (canceled || halted)
+                    && let Some(item) = items.iter_mut().find(|it| it.id == tick_item_id)
+                {
+                    item.previous = item.position;
                 }
                 if canceled
                     || halted
@@ -1241,17 +1248,17 @@ impl Game<'_> {
             let age = self.orbs[j].age;
             self.orbs[i].count = count;
             self.orbs[i].age = self.orbs[i].age.min(age);
+            // An orb with a later turn has not moved in this pass.
+            let moved = self.orbs[j].join < self.orbs[i].join;
             let gone = self.orbs.remove(j);
-            self.merged_orb_contacts(&gone);
+            if moved {
+                self.merged_orb_contacts(&gone);
+            }
         }
     }
-    /// The `applyEffectsFromBlocks` an orb had before it merged away. One that
-    /// joined in this pass has not ticked; what an older one reached last tick
-    /// is pressed already.
+    /// The `applyEffectsFromBlocks` an orb had in its tick before it merged away.
     fn merged_orb_contacts(&mut self, gone: &ExperienceOrb) {
-        if !self.entity_joined_this_pass(gone.id) {
-            self.leaving_body_contacts(super::block_ticks::BodyContact::of(gone));
-        }
+        self.leaving_body_contacts(super::block_ticks::BodyContact::of(gone));
     }
     /// `ExperienceOrb.unstuckIfPossible`, which the orb's constructor runs on an
     /// orb whose box is in a block: the free spot nearest its box's centre. An
