@@ -417,14 +417,16 @@ impl Game<'_> {
     }
 
     /// `LivingEntity.onAttributeUpdated(SCALE)` for a mob whose worn modifiers the equipment
-    /// pass has just collected.
-    pub(in crate::game) fn refresh_mob_scale(&mut self, i: usize) {
+    /// pass has just collected. Returns whether its box changed.
+    pub(in crate::game) fn refresh_mob_scale(&mut self, i: usize) -> bool {
         // Looked at without a `&mut`, which the list counts as a touch.
         if self.mobs[i].scale_changed(&self.motion.attributes)
             && let Some((old_w, old_h)) = self.mobs[i].adopt_scale(&self.motion.attributes)
         {
             self.mob_size_changed(i, old_w, old_h);
+            return true;
         }
+        false
     }
 
     /// `refreshDimensions` for the host's own player or a guest: the body's new answer sizes

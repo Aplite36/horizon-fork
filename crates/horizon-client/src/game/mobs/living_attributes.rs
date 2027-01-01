@@ -265,13 +265,19 @@ impl Game<'_> {
             );
             warn_failed(d.id, "minecraft:ender_dragon", changed);
         }
+        let mut resized = false;
         for i in 0..self.mobs.len() {
             // `refreshDirtyAttributes` is part of the mob's own tick.
             let m = &self.mobs[i];
             if !m.removed && m.extra.live.built().is_some() && self.creatures.ticked.contains(&m.id)
             {
-                self.refresh_mob_scale(i);
+                resized |= self.refresh_mob_scale(i);
             }
+        }
+        // Vanilla seats a mob's passengers after its tick, so on the new box.
+        if resized {
+            self.position_riders();
+            self.position_saved_passengers();
         }
     }
 

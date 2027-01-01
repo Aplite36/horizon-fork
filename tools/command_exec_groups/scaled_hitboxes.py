@@ -104,6 +104,18 @@ def cases(cmd, setup):
             pos(rider)
             clear()
 
+    # A mount with gear seats its riders on the new box in the same tick.
+    for kind in ('zombie', 'armor_stand'):
+        horse = summon('horse', f'{still},equipment:{{body:{{id:"minecraft:iron_horse_armor",count:1}}}}')
+        rider = summon(kind, still if kind == 'zombie' else 'Silent:1b', (4.5, 0.0, 4.5))
+        tick(2)
+        ops.append(cmd(f'/ride {rider} mount {horse}'))
+        tick(2)
+        ops.append(cmd(f'/attribute {horse} minecraft:scale base set 2'))
+        tick()
+        pos(rider)
+        clear()
+
     # A merge keeps the box, so the next tick does not see it grow and move the mob.
     for kind, nbt in (('cow', still), ('armor_stand', 'Silent:1b')):
         uuid = summon(kind, f'{nbt},{scale(2)}')
