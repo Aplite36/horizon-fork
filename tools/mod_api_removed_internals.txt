@@ -3653,3 +3653,5 @@ horizon_client_render::mesher::merges_faces  #32531
 horizon_client_render::mesher::set_distant_merging  #32531
 # A vehicle waits for the riders of every open trip at once: vehicles_of_guests_on_trips.
 horizon_client::game::server_travel::Game<'_>::carries_guest_on_trip  #32608
+# A dropped item's name comes from stations::item_name_text now.
+horizon_client::game::administration::commands::Game<'_>::item_description_key  #32659
