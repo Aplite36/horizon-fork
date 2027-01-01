@@ -158,13 +158,9 @@ impl Game<'_> {
         mob.extra.mount = None;
         mob.extra.passenger = false;
         mob.extra.leash = None;
+        mob.extra.leash_pending = None;
         mob.extra.equipment = Default::default();
-        let mut view = self.mob_entity(&mob);
-        view.passengers.clear();
-        if let Some(Tag::Compound(tag)) = &mut view.nbt {
-            tag.remove(&"Passengers".into());
-        }
-        self.clicked_mob = Some((id, Some(Box::new(view))));
+        self.clicked_mob = Some((id, Some(Box::new(self.removed_mob_entity(&mob)))));
     }
 
     /// `Entity.teleportCrossDimension` retains its ordered passenger list before
