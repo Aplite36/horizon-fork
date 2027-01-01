@@ -619,6 +619,10 @@ pub struct Guest {
     /// `Entity.isNoGravity` across a trip to another level: the flag follows
     /// the same living body, as `carried_ticks` does.
     pub carried_no_gravity: bool,
+    /// The food exhaustion and timer that body had (`FoodData`).
+    pub carried_hunger: Option<(f32, i32)>,
+    /// The `hurtTime` that body had.
+    pub carried_hurt_time: i32,
     /// The vehicle the player's file names (`saveParentVehicle`'s "RootVehicle"), for the next login.
     pub saved_vehicle: Option<[i32; 4]>,
     /// Server ticks `saved_vehicle` has waited, the guest ready to ride, for its vehicle to be in the world.

@@ -675,7 +675,7 @@ fn record_with_a_body() -> serde_json::Value {
             velocity: [0.25, 0.0, -0.125],
             food_exhaustion: 1.5,
             food_tick_timer: 33,
-            hurt_time: 0,
+            hurt_time: 4,
             ticks_frozen: 60,
             tick_count: 0,
             invulnerable: false,
@@ -768,6 +768,7 @@ fn the_body_values_follow_their_parts() {
         (40, 100, 60)
     );
     assert_eq!((body.food_exhaustion, body.food_tick_timer), (1.5, 33));
+    assert_eq!(body.hurt_time, 4);
     assert_eq!(
         (body.fall_distance, body.velocity),
         (0.0, [0.0; 3]),

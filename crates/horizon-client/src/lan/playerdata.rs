@@ -446,6 +446,9 @@ pub fn apply(guest: &mut Guest, level: &Level, prototypes: &crate::item_data::It
             .and_then(|t| crate::save::number(t.get(key)))
             .unwrap_or(default) as i32
     };
+    guest.sleep_timer = short("SleepTimer", 0).max(0) as u32;
+    // `tickDeath` removes a body saved at 20 or more on its next tick, as at 20.
+    guest.death_time = short("DeathTime", 0).clamp(0, 19) as u32;
     // Entity.load: a component of Motion over 10 blocks a tick reads as 0.
     let motion = level.motion.map(|v| if v.abs() > 10.0 { 0.0 } else { v });
     guest.loaded_body = Some(SavedBody {
@@ -983,8 +986,8 @@ pub fn store(guest: &Guest, level: &mut Level, vehicle: Option<Tag>) {
             map.insert("Fire".into(), short(body.fire_ticks));
             map.insert("Air".into(), short(body.air));
             map.insert("HurtTime".into(), short(body.hurt_time));
-            map.insert("DeathTime".into(), short(guest.death_time as i32));
-            map.insert("SleepTimer".into(), short(guest.sleep_timer as i32));
+            map.insert("DeathTime".into(), Tag::Short(guest.death_time as i16));
+            map.insert("SleepTimer".into(), Tag::Short(guest.sleep_timer as i16));
             // Entity.saveWithoutId writes TicksFrozen only above 0, so a
             // count from the file the player thawed since does not come back.
             if body.ticks_frozen > 0 {

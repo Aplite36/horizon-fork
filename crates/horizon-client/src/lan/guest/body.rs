@@ -269,6 +269,8 @@ impl Guest {
             self.carried_hit = None;
             self.carried_ticks = None;
             self.carried_no_gravity = false;
+            self.carried_hunger = None;
+            self.carried_hurt_time = 0;
             self.death_canceled = false;
             self.death_time = 0;
         }
@@ -279,6 +281,8 @@ impl Guest {
             self.carried_hit = m.health.accepted_hit.take();
             self.carried_ticks = Some(m.health.tick_count);
             self.carried_no_gravity = m.no_gravity;
+            self.carried_hunger = Some((m.health.food.exhaustion, m.health.food.timer));
+            self.carried_hurt_time = m.health.hurt.hurt_time;
         }
         Some(m)
     }
