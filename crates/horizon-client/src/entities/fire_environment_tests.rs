@@ -62,15 +62,14 @@ fn ordinary_items_burn_but_native_netherite_resists_lava() {
         &mut world,
         facts,
         &can_hurt,
-        false,
-        None,
+        ItemSurroundings::default(),
         |_, damage| {
             heard.push(damage.to_owned());
             damage == "minecraft:lava"
         },
     );
     assert_eq!(heard, ["minecraft:lava"]);
-    assert!(result.alive && !result.lava_hurt);
+    assert!(result.alive && result.lava_hits == 0);
     assert_eq!(protected.health, 5);
     assert!(
         protected.fire_ticks > 0,
@@ -79,23 +78,23 @@ fn ordinary_items_burn_but_native_netherite_resists_lava() {
     let mut wood = make("minecraft:oak_planks");
     let mut metal = make("minecraft:netherite_ingot");
     let first = wood.environment_tick(&world, facts, &can_hurt, false);
-    assert!(first.alive && first.lava_hurt);
+    assert!(first.alive && first.lava_hits == 1);
     assert!(
-        !first.should_play_lava_hurt_sound(1),
+        first.lava_hurt_sounds(1) == 0,
         "ordinary entry damage must not repeat the burn sound"
     );
-    assert!(first.should_play_lava_hurt_sound(10));
+    assert_eq!(first.lava_hurt_sounds(10), 1);
     assert!(
         wood.fire_ticks > 0,
         "lava contact must ignite dropped items"
     );
     let last = wood.environment_tick(&world, facts, &can_hurt, false);
     assert!(
-        !last.alive && last.lava_hurt,
+        !last.alive && last.lava_hits == 1,
         "lethal lava damage still emits burn sound"
     );
     assert!(
-        last.should_play_lava_hurt_sound(2),
+        last.lava_hurt_sounds(2) == 1,
         "the lethal hit must always play the sound"
     );
     for _ in 0..40 {
@@ -106,8 +105,8 @@ fn ordinary_items_burn_but_native_netherite_resists_lava() {
             allocations.calls, 0,
             "immune environmental tick: {allocations:?}"
         );
-        assert!(result.alive && !result.lava_hurt);
-        assert!(!result.should_play_lava_hurt_sound(10));
+        assert!(result.alive && result.lava_hits == 0);
+        assert_eq!(result.lava_hurt_sounds(10), 0);
     }
     assert_eq!(metal.health, 5);
     assert_eq!(metal.fire_ticks, 0, "fire-resistant items must not ignite");
@@ -121,7 +120,7 @@ fn ordinary_items_burn_but_native_netherite_resists_lava() {
         .unwrap();
     let mut burning = make("minecraft:oak_planks");
     let result = burning.environment_tick(&world, facts, &can_hurt, false);
-    assert!(result.alive && !result.lava_hurt);
+    assert!(result.alive && result.lava_hits == 0);
     assert!(burning.fire_ticks > 0);
     world
         .set(
@@ -231,20 +230,38 @@ fn an_item_is_reached_by_the_blocks_it_passed() {
         );
         item.previous = Vec3::new(from[0], from[1], 20.5);
         item.fire_ticks = fire;
-        item.environment_tick(&world, facts, &can_hurt, false);
-        (item.health, item.fire_ticks)
+        let around = ItemSurroundings {
+            registry: Some(&assets.registry),
+            ..ItemSurroundings::default()
+        };
+        let tick =
+            item.environment_tick_with_hook(&mut world, facts, &can_hurt, around, |_, _| false);
+        (item.health, item.fire_ticks, tick.put_out_by.len())
     };
     const AIR: &str = "minecraft:air";
     const FIRE: &str = "minecraft:fire";
     const LAVA: &str = "minecraft:lava";
     const WATER: &str = "minecraft:water";
+    const SNOW: &str = "minecraft:powder_snow";
     // Out of the lava within the tick, 4 damage; over its surface (8/9 of a block), none.
-    assert_eq!(after([LAVA, AIR], 0, [20.5, 4.8], [20.5, 5.1]), (1, 300));
-    assert_eq!(after([LAVA, AIR], 0, [20.5, 4.95], [20.5, 5.1]), (5, 0));
+    assert_eq!(after([LAVA, AIR], 0, [20.5, 4.8], [20.5, 5.1]), (1, 300, 0));
+    assert_eq!(after([LAVA, AIR], 0, [20.5, 4.95], [20.5, 5.1]), (5, 0, 0));
     // Through fire and out again, one point for each block.
-    assert_eq!(after([FIRE, AIR], 0, [19.5, 4.3], [21.5, 4.3]), (4, 160));
-    assert_eq!(after([FIRE, FIRE], 0, [19.5, 4.3], [22.5, 4.3]), (3, 160));
+    assert_eq!(after([FIRE, AIR], 0, [19.5, 4.3], [21.5, 4.3]), (4, 160, 0));
+    assert_eq!(
+        after([FIRE, FIRE], 0, [19.5, 4.3], [22.5, 4.3]),
+        (3, 160, 0)
+    );
     // Water puts out what burned before it, not what burns after it.
-    assert_eq!(after([FIRE, WATER], 0, [19.5, 4.3], [22.5, 4.3]), (4, 0));
-    assert_eq!(after([WATER, FIRE], 90, [19.5, 4.3], [22.5, 4.3]), (4, 160));
+    assert_eq!(after([FIRE, WATER], 0, [19.5, 4.3], [22.5, 4.3]), (4, 0, 0));
+    assert_eq!(
+        after([WATER, FIRE], 90, [19.5, 4.3], [22.5, 4.3]),
+        (4, 160, 0)
+    );
+    // So does powder snow, which melts only for an item that burns by then.
+    assert_eq!(after([LAVA, SNOW], 0, [19.5, 4.3], [22.5, 4.3]), (1, 0, 1));
+    assert_eq!(
+        after([SNOW, FIRE], 0, [19.5, 4.3], [22.5, 4.3]),
+        (4, 160, 0)
+    );
 }

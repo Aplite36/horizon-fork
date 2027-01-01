@@ -152,6 +152,7 @@ mod fluids;
 mod item_damage;
 pub use item_damage::ItemHits;
 mod item_environment;
+pub use item_environment::ItemSurroundings;
 mod item_fall;
 mod item_fire;
 mod item_merge;
@@ -321,11 +322,16 @@ pub fn water_splash_effect(
 #[derive(Debug)]
 pub struct ItemEnvironmentTick {
     pub alive: bool,
-    pub lava_hurt: bool,
+    /// The `Entity.lavaHurt` hits the item took, and whether the last of them destroyed it.
+    pub lava_hits: u32,
+    pub lava_killed: bool,
+    /// The powder snow and the filled cauldrons that put the burning item out, each to melt or
+    /// to lose a level for it (`runBefore(EXTINGUISH)`).
+    pub put_out_by: Vec<BlockPos>,
     /// The `entity_damage` events its block hits post at its own position
     /// (`ItemEntity.hurtServer`).
     pub damage_events: u32,
-    /// `Entity.applyEffectsFromBlocks` put the burning item out: water or rain
+    /// `Entity.applyEffectsFromBlocks` put the burning item out: a block or rain
     /// cleared its fire after it had burned, so the hiss plays.
     pub extinguished: bool,
     /// `ItemStack.onDestroyed` of the damage that emptied the health: the

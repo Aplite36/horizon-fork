@@ -738,31 +738,6 @@ impl Game<'_> {
             }
             // `Entity.isAffectedByBlocks`: nothing reaches an item pushed out of a block.
             if start.y >= void && !no_physics {
-                // Powder snow and cauldrons put a burning item out (`isOnFire`: one fire can
-                // hurt) and melt or lose a level for it.
-                if merging && item.fire_ticks > 0 && in_fire {
-                    let blocks = horizon_client::block_contact::put_out_by(
-                        item.previous,
-                        item.position,
-                        item.bounds(),
-                        item.fall_distance,
-                        |p| (self.pack.assets.registry).state(self.world.block(p.x, p.y, p.z)),
-                    );
-                    if !blocks.is_empty() {
-                        item.fire_ticks = 0;
-                        for pos in blocks {
-                            self.put_out_by_block(pos);
-                        }
-                        let pitch =
-                            1.6 + (item.random.next_float() - item.random.next_float()) * 0.4;
-                        self.audio.play(
-                            "minecraft:entity.generic.extinguish_fire",
-                            Some([item.position.x, item.position.y, item.position.z]),
-                            0.7,
-                            pitch,
-                        );
-                    }
-                }
                 // Entity.applyEffectsFromBlocks asks `isInRain` after the block
                 // contacts, which may have ignited the item this tick, so the
                 // question is asked every tick. Like Level.precipitationAt, skip
@@ -786,14 +761,22 @@ impl Game<'_> {
                         &mut self.world,
                         self.res.facts(),
                         &resolver,
-                        in_rain,
-                        original,
+                        horizon_client::entities::ItemSurroundings {
+                            in_rain,
+                            original,
+                            registry: Some(&self.pack.assets.registry),
+                        },
                         |world, damage| item_refuses!(self, item_id, saved, world, damage),
                     )
                 };
                 let at = item.position;
                 self.post_item_hits(merging, environment.damage_events, at);
-                if environment.should_play_lava_hurt_sound(item.ticks) {
+                if merging {
+                    for &pos in &environment.put_out_by {
+                        self.put_out_by_block(pos);
+                    }
+                }
+                for _ in 0..environment.lava_hurt_sounds(item.ticks) {
                     // `Entity.lavaHurt` pitches the burn from `this.random`, the item's own.
                     let pitch = 2.0 + item.random.next_float() * 0.4;
                     self.audio.play(
@@ -803,7 +786,7 @@ impl Game<'_> {
                         pitch,
                     );
                 }
-                // Entity.playEntityOnFireExtinguishedSound: water or rain put the
+                // Entity.playEntityOnFireExtinguishedSound: a block or rain put the
                 // burning item out; a server plays the hiss at it, with the two
                 // pitch draws of the item's own random.
                 if environment.extinguished && merging {
