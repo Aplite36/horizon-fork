@@ -7,8 +7,9 @@ impl Game<'_> {
     /// The key of stand `i`'s physics and environment phases, or None when they could do anything
     /// a key does not cover: a mod listening to entity moves, a cart or an obstacle entity about, a dynamic
     /// block shape in the world, worn equipment (a compass reads the world), a rider, a box of
-    /// more than eight block sections, a burning stand (what `environment_tick_inner` asks the
-    /// damage hooks and the saved invulnerability state about is not in the key), or a living
+    /// more than eight block sections, a burning stand or one on a lit campfire (what
+    /// `environment_tick_inner` asks the damage hooks and the saved invulnerability state about is
+    /// not in the key), or a living
     /// counter still counting (hurt time, air refilling, gliding).
     pub(super) fn stand_rest_key(
         &self,
@@ -35,6 +36,9 @@ impl Game<'_> {
             || a.air_drag_modifier() != 1.0
             || (0..horizon_items::equipment::SLOT_NAMES.len()).any(|s| a.equipment[s].is_some())
         {
+            return None;
+        }
+        if a.lit_campfires(&self.world, self.res.facts(), &self.pack.assets.registry) > 0 {
             return None;
         }
         // A turtle egg under the stand rolls the level's random every tick.

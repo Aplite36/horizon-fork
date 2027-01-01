@@ -607,6 +607,13 @@ impl Game<'_> {
         let id = self.armor_stands[i].id;
         let saved = ["minecraft:on_fire", "minecraft:in_fire"]
             .map(|damage| self.saved_refuses_damage(id, damage, false));
+        let a = &self.armor_stands[i];
+        let near_campfire =
+            a.lit_campfires(&self.world, self.res.facts(), &self.pack.assets.registry) > 0;
+        // `LivingEntity.isInvulnerableTo`: Frost Walker boots refuse a campfire.
+        let refuses_campfire = near_campfire
+            && (self.saved_refuses_damage(id, "minecraft:campfire", false)
+                || self.stand_immune_to_damage(i, "minecraft:campfire", None));
         let tags = world_items!(self);
         let registry = &self.pack.assets.registry;
         let block_registries = &self.pack.block_registries;
@@ -616,10 +623,10 @@ impl Game<'_> {
             self.res.facts(),
             registry,
             |world, damage| {
-                let vanilla = if damage == "minecraft:on_fire" {
-                    saved[0]
-                } else {
-                    saved[1]
+                let vanilla = match damage {
+                    "minecraft:on_fire" => saved[0],
+                    "minecraft:campfire" => refuses_campfire,
+                    _ => saved[1],
                 };
                 let source = horizon_client::health::HurtSource {
                     damage_type: damage,
