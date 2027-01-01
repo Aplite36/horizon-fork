@@ -156,6 +156,10 @@ impl Game<'_> {
                     .is_some_and(|mount| self.vehicle_tree_contains_mount(id, mount))
             })
         }) {
+            // A mod refused a projectile's travel in its flight (`may_leave_by`).
+            if let Some((_, None)) = self.portals.met.remove(&id) {
+                return;
+            }
             let cooldown = self
                 .portals
                 .level
@@ -170,6 +174,8 @@ impl Game<'_> {
                 self.portals.carried_at.insert(id, b.position);
             } else if let Some(m) = self.mobs.iter().find(|m| m.id == id) {
                 self.portals.carried_at.insert(id, m.position);
+            } else if let Some((position, ..)) = self.lone_traveller_box(id) {
+                self.portals.carried_at.insert(id, position);
             }
             self.portals.carrying.push((self.dim, id, entry));
         } else {
@@ -428,7 +434,7 @@ impl Game<'_> {
         }
         let (position, width, height) = self.lone_traveller_box(id)?;
         let living = self.armor_stands.iter().any(|stand| stand.id == id);
-        Some(self.entity_plan(entry, position, width, height, living))
+        Some(self.entity_plan(entry, at(position), width, height, living))
     }
     /// `NetherPortalBlock.entityInside` and `EndPortalBlock.entityInside`
     /// for the items, mobs, empty boats and minecarts, and arrows that moved

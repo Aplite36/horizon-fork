@@ -240,6 +240,9 @@ impl Game<'_> {
         let Some(seat) = self.player_vehicle_seat(id) else {
             return;
         };
+        if self.dismount_in_portal(seat.position) {
+            return;
+        }
         let at = self
             .plain_vehicle_dismount(id)
             .unwrap_or_else(|| seat.dismount());

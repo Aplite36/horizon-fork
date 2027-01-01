@@ -481,7 +481,7 @@ impl Game<'_> {
             let Some(plan) = self.vehicle_plan(vehicle, entry) else {
                 continue;
             };
-            if !self.may_enter(plan.dim) {
+            if !self.may_enter(plan.dim) || !self.pearl_may_leave_the_end(vehicle, &plan) {
                 continue;
             }
             let Some(host) = self.lan.as_ref() else {

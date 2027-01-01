@@ -66,6 +66,16 @@ def cases(cmd, setup):
         ops += setup(home) + [settle] + board(kind, dict(KINDS)[kind])
         ops += [cmd(nether + f'tp {vehicle} 8.5 100 20.5', expect_result=1), settle, {'op': 'tick', 'n': 1}, level, pos,
                 cmd('/ride @s dismount', expect_result=1)] + clear
+    # So does one with a mob aboard, alone and under the player.
+    stack = '/summon pig 12.5 220 20.5 {NoAI:1b,Silent:1b,Tags:["ra_m"]}'
+    reads = [cmd(f'/execute as {mob} at @s if dimension the_nether'), cmd(f'/data get entity {mob} Pos'),
+             cmd(f'/execute as {vehicle} on passengers if entity @s[type=pig]')]
+    for kind in ('item', 'end_crystal', 'cushion'):
+        ops += setup(home) + [settle] + setup(
+            f'/summon {kind} 8.5 220 20.5 {{NoGravity:1b,Tags:["ra_v"],{dict(KINDS)[kind]}}}'.replace(',}', '}'), stack)
+        ops += [cmd(f'/ride {mob} mount {vehicle}', expect_result=1), cmd(f'/ride @s mount {mob}', expect_result=1),
+                {'op': 'tick', 'n': 2}, pos, cmd(nether + f'tp {vehicle} 8.5 100 20.5', expect_result=1), settle,
+                {'op': 'tick', 'n': 1}, level, pos, *reads] + clear
     ops += setup(nether + 'forceload remove all', home) + [settle]
     ops += setup('/fill 7 219 20 11 224 20 obsidian', '/fill 8 220 20 10 223 20 nether_portal[axis=x]')
     for kind in ('item', 'end_crystal'):
@@ -73,5 +83,11 @@ def cases(cmd, setup):
             f'/summon {kind} 9.5 220 23.5 {{NoGravity:1b,Tags:["ra_v"],{dict(KINDS)[kind]}}}'.replace(',}', '}'))
         ops += [cmd(f'/ride @s mount {vehicle}', expect_result=1), cmd(f'/tp {vehicle} 9.5 220.2 20.5'),
                 {'op': 'tick', 'n': 2}, settle, {'op': 'tick', 'n': 2}, level, pos,
-                cmd('/ride @s dismount', expect_result=1)] + clear
+                cmd('/ride @s dismount', expect_result=1), pos] + clear
+    for kind in ('item', 'end_crystal'):
+        ops += setup(home) + [settle] + setup(
+            f'/summon {kind} 9.5 220 23.5 {{NoGravity:1b,Tags:["ra_v"],{dict(KINDS)[kind]}}}'.replace(',}', '}'), stack)
+        ops += [cmd(f'/ride {mob} mount {vehicle}', expect_result=1), cmd(f'/ride @s mount {mob}', expect_result=1),
+                {'op': 'tick', 'n': 2}, cmd(f'/tp {vehicle} 9.5 220.2 20.5'), {'op': 'tick', 'n': 2}, settle,
+                {'op': 'tick', 'n': 2}, level, pos, *reads] + clear
     return ops + setup(home) + [settle] + setup('/fill 0 219 12 16 224 28 air')

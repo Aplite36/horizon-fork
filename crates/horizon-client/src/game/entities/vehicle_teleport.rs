@@ -378,8 +378,9 @@ impl Game<'_> {
     /// from its level, and recreated at `at` in `destination` under a new id,
     /// its stack, owner, thrower and portal cooldown kept (`restoreFrom`), its
     /// motion as `motion` says, turned to `rotation` when there is one. None
-    /// for a target of another kind; Some(false) for one no level holds, one
-    /// already in `destination`, one with no saved form, or one carrying mobs;
+    /// for a target of another kind, or one that carries more than players;
+    /// Some(false) for one no level holds, one already in `destination`, or one
+    /// with no saved form;
     /// Some(true) when it moved, or a mod canceled the travel
     /// (`entity_travel_to_dimension`) and it stayed.
     fn teleport_lone_across(
@@ -412,13 +413,13 @@ impl Game<'_> {
         };
         self.in_target_level(target, |game| {
             let source = game.dim;
-            // Entity.teleportCrossDimension carries the riders. The players come
-            // along below; with a mob aboard it stays.
-            if source == destination
-                || game.lone_traveller_box(id).is_none()
-                || game.mobs.iter().any(|m| m.extra.mount == Some(id))
-            {
+            if source == destination || game.lone_traveller_box(id).is_none() {
                 return Ok(Some(false));
+            }
+            // Entity.teleportCrossDimension carries the riders. The players come
+            // along below; any other rider makes it a vehicle tree.
+            if !game.ordered_passenger_slots(id).is_empty() {
+                return Ok(None);
             }
             if !game.entity_may_travel(id, destination, super::server_travel::TravelCause::Teleport)
             {

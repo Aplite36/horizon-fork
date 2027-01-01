@@ -60,8 +60,12 @@ impl Game<'_> {
         self.finish_portal_departure(arrivals, id, entry, &travellers);
     }
 
-    /// The same for an entity that [`Self::take_lone_traveller`] takes.
+    /// The same for an entity that [`Self::take_lone_traveller`] takes, or its whole tree when it carries
+    /// something other than players.
     fn queue_lone_arrival(&mut self, id: u32, plan: Plan, cooldown: i32) -> bool {
+        if !self.ordered_passenger_slots(id).is_empty() {
+            return self.queue_vehicle_arrival(id, plan, cooldown);
+        }
         let tnt_used_portal = self.tnts.iter().any(|t| t.id == id);
         let Some((tag, state)) = self.take_lone_traveller(id) else {
             return false;
@@ -71,15 +75,12 @@ impl Game<'_> {
         true
     }
 
-    /// A vehicle (a mob, a boat or a minecart) with its passengers, taken out of the level as one more waiting
+    /// A vehicle with its passengers, taken out of the level as one more waiting
     /// arrival that lands through `plan`'s portal, with the portal cooldown `cooldown`. False when it could not be
     /// taken.
     fn queue_vehicle_arrival(&mut self, id: u32, plan: Plan, cooldown: i32) -> bool {
         let is_mob = self.mobs.iter().any(|m| m.id == id);
         let is_cart = self.carts.iter().any(|c| c.id == id);
-        if !is_mob && !is_cart && !self.boats.iter().any(|b| b.id == id) {
-            return false;
-        }
         if !is_mob {
             self.release_vehicle_container(id);
         }
