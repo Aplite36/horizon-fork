@@ -509,6 +509,7 @@ impl Kept {
                 }
             }
             (Some(mine), None) => g.loaded_body = Some(mine),
+            (None, Some(imported)) if !has("health") => imported.hurt_time = 0,
             (None, _) => {}
         }
         if let Some((saved, icon, death, credits, post, attachments)) = self.other {

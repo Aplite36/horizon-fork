@@ -761,6 +761,10 @@ fn the_body_values_follow_their_parts() {
     import_player(&mut hub, UUID_N, &request).unwrap();
     let g = &hub.guests[1];
     assert_eq!((g.loaded_body.unwrap().hurt_time, g.death_time), (2, 0));
+    hub.guests.update(1, |g| g.loaded_body = None);
+    import_player(&mut hub, UUID_N, &request).unwrap();
+    assert_eq!(hub.guests[1].loaded_body.unwrap().hurt_time, 0);
+    hub.guests.update(1, |g| g.loaded_body = Some(mine));
     let request = serde_json::json!({ "record": record, "parts": ["health"], "place": false });
     import_player(&mut hub, UUID_N, &request).unwrap();
     assert_eq!(

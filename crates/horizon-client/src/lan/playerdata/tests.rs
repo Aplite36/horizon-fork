@@ -1204,6 +1204,16 @@ fn live_hurt_death_and_sleep_times_are_saved() {
     assert_eq!(tag.get("SleepTimer"), Some(&Tag::Short(7)));
     assert_eq!(back.death_time, 15);
     assert_eq!(back.loaded_body, g.loaded_body);
+
+    // Between two bodies, the values the next one takes over.
+    g.loaded_body = None;
+    g.carried_hurt_time = 6;
+    g.carried_hunger = Some((2.5, 30));
+    let (tag, back) = round_trip(&g);
+    assert_eq!(tag.get("HurtTime"), Some(&Tag::Short(6)));
+    assert_eq!(tag.get("DeathTime"), Some(&Tag::Short(15)));
+    let body = back.loaded_body.unwrap();
+    assert_eq!((body.food_exhaustion, body.food_tick_timer), (2.5, 30));
 }
 
 /// arismoko/horizon#916, coderabbit: a guest's `Invulnerable` flag and its window ride

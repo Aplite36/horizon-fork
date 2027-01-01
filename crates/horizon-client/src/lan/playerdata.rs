@@ -984,9 +984,6 @@ pub fn store(guest: &Guest, level: &mut Level, vehicle: Option<Tag>) {
             let short = |v: i32| horizon_core::nbt::Tag::Short(v.clamp(-32768, 32767) as i16);
             map.insert("Fire".into(), short(body.fire_ticks));
             map.insert("Air".into(), short(body.air));
-            map.insert("HurtTime".into(), short(body.hurt_time));
-            map.insert("DeathTime".into(), Tag::Short(guest.death_time as i16));
-            map.insert("SleepTimer".into(), Tag::Short(guest.sleep_timer as i16));
             // Entity.saveWithoutId writes TicksFrozen only above 0, so a
             // count from the file the player thawed since does not come back.
             if body.ticks_frozen > 0 {
@@ -1028,13 +1025,23 @@ pub fn store(guest: &Guest, level: &mut Level, vehicle: Option<Tag>) {
         .as_deref()
         .map(crate::motion::PlayerMotion::saved_attributes)
         .or_else(|| guest.carried_attributes.clone());
-    if let Some(attributes) = attributes {
-        let extra = level
-            .player_extra
-            .get_or_insert_with(|| horizon_core::nbt::Tag::Compound(Default::default()));
-        if let horizon_core::nbt::Tag::Compound(map) = extra {
+    let extra = level
+        .player_extra
+        .get_or_insert_with(|| horizon_core::nbt::Tag::Compound(Default::default()));
+    if let horizon_core::nbt::Tag::Compound(map) = extra {
+        if let Some(attributes) = attributes {
             map.insert("attributes".into(), attributes);
         }
+        let hurt_time = body.map_or(guest.carried_hurt_time, |b| b.hurt_time);
+        map.insert("HurtTime".into(), Tag::Short(hurt_time as i16));
+        map.insert("DeathTime".into(), Tag::Short(guest.death_time as i16));
+        map.insert("SleepTimer".into(), Tag::Short(guest.sleep_timer as i16));
+    }
+    if body.is_none()
+        && let Some((exhaustion, timer)) = guest.carried_hunger
+    {
+        level.food_exhaustion = exhaustion;
+        level.food_tick_timer = timer;
     }
     level.recipe_book = guest.recipe_book.clone();
     level.ender_items = guest.ender_items.clone();
