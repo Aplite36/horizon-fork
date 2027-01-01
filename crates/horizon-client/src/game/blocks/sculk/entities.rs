@@ -122,7 +122,7 @@ impl Game<'_> {
                 self.step_on_redstone_ore(at, carefully, false);
             }
         }
-        self.body_redstone_steps();
+        self.item_redstone_steps();
     }
     /// Prime the trackers for the first tick with a listener, from the
     /// counters the entities keep themselves: a mob's and the player's
@@ -438,42 +438,19 @@ impl Game<'_> {
         self.tick_player_sculk_events();
         self.tick_mob_sculk_events();
         self.tick_vehicle_sculk_events();
-        self.body_redstone_steps();
+        self.item_redstone_steps();
     }
-    /// The redstone ore under the grounded items and armor stands:
-    /// `Entity.applyEffectsFromBlocks` steps on it even on a tick with no
-    /// move. The other bodies can end in the tick they land (orbs, primed
-    /// TNT, falling blocks, rockets, bobbers, vehicles), so they light it in
-    /// their own tick
-    /// ([`Self::body_steps_on_ore`]).
-    fn body_redstone_steps(&mut self) {
-        use crate::game::entity::Entity;
+    /// `ItemEntity.tick` steps on redstone ore even on a tick with no move.
+    fn item_redstone_steps(&mut self) {
         let ticking = self.entity_ticking_area();
-        let items = self
-            .dropped
-            .iter()
-            .map(|i| (i.on_ground, i.position, &i.support));
-        // `Entity.isAffectedByBlocks`: a stand without physics steps on nothing.
-        let stands = self.armor_stands.iter().map(|a| {
-            (
-                a.on_ground && !Entity::no_physics(a, a.no_physics),
-                a.position,
-                &a.support,
-            )
-        });
-        let mut steps = std::mem::take(&mut self.sculk.ore_steps_scratch);
-        steps.extend(
-            items
-                .chain(stands)
-                .filter(|(on_ground, p, _)| {
-                    *on_ground && ticking(p.x.floor() as i32, p.z.floor() as i32)
-                })
-                .map(|(_, p, support)| self.legacy_on_pos(p, support.supporting_block)),
-        );
-        for on in steps.drain(..) {
-            self.redstone_ore_at([on.x, on.y, on.z], false);
+        for i in 0..self.dropped.len() {
+            let item = &self.dropped[i];
+            let p = item.position;
+            if item.on_ground && ticking(p.x.floor() as i32, p.z.floor() as i32) {
+                let on = self.legacy_on_pos(p, item.support.supporting_block);
+                self.redstone_ore_at([on.x, on.y, on.z], false);
+            }
         }
-        self.sculk.ore_steps_scratch = steps;
     }
     /// `RedStoneOreBlock.stepOn` in the tick of a grounded body at `position`.
     pub(in crate::game) fn body_steps_on_ore(&mut self, position: Vec3, support: Option<BlockPos>) {

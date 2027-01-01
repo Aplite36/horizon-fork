@@ -1,2 +1,2 @@
-# Boats, minecarts and armor stands lighting redstone ore boot Game with prepared resources.
-horizon-client game::sculk::tests::redstone_ore_lights_under_armor_stands lib daily resources
+# An armor stand lighting redstone ore boots Game with prepared resources.
+horizon-client game::armor_stands::stand_stuck_tests::a_stand_lights_redstone_ore_only_in_a_tick_that_runs lib daily resources

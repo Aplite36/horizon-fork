@@ -909,42 +909,6 @@ fn idle_sculk_tick_still_lights_redstone_ore_under_a_mob() {
     });
 }
 
-/// `Entity.applyEffectsFromBlocks` steps for a grounded body at
-/// `getOnPosLegacy`: an armor stand that rests on the ore's edge, its middle
-/// over the next block, lights it, with or without a sculk listener near. A
-/// stand in the air does not.
-#[test]
-#[ignore = "daily"]
-fn redstone_ore_lights_under_armor_stands() {
-    use horizon_client::entities::ArmorStand;
-
-    with_game(|game| {
-        step_on_world(game);
-        let registry = &game.pack.assets.registry;
-        let ore = registry.default_state("minecraft:redstone_ore").unwrap();
-        let sensor = registry.default_state("minecraft:sculk_sensor").unwrap();
-        // Its middle is past the ore: the supporting block counts.
-        let mut stand = ArmorStand::new(9_001, Vec3::new(2.3, 65.0, 2.5), 0.0);
-        stand.support.supporting_block = Some(BlockPos::new(1, 64, 2));
-        game.armor_stands.push(stand);
-
-        for (listener, grounded) in [(false, false), (false, true), (true, false), (true, true)] {
-            if listener {
-                game.world.set(12, 64, 12, sensor).unwrap();
-                game.sculk_sync_index();
-            }
-            game.world.set(1, 64, 2, ore).unwrap();
-            game.armor_stands[0].on_ground = grounded;
-            game.tick_sculk_entities();
-            assert_eq!(
-                game.state_property(game.world.block(1, 64, 2), "lit") == Some("true"),
-                grounded,
-                "listener {listener}"
-            );
-        }
-    });
-}
-
 /// `Cat.isSteppingCarefully`: while it crouches a cat neither lights the
 /// redstone ore under it, with or without a sculk listener near, nor is
 /// its step heard.
