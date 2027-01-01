@@ -1241,13 +1241,16 @@ impl Game<'_> {
             let age = self.orbs[j].age;
             self.orbs[i].count = count;
             self.orbs[i].age = self.orbs[i].age.min(age);
-            // An older orb has moved this tick and had its
-            // `applyEffectsFromBlocks`; what it reached last tick is pressed.
-            let body = super::block_ticks::BodyContact::of(&self.orbs[j]);
-            self.orbs.remove(j);
-            if !self.entity_joined_this_pass(from) {
-                self.leaving_body_contacts(body);
-            }
+            let gone = self.orbs.remove(j);
+            self.merged_orb_contacts(&gone);
+        }
+    }
+    /// The `applyEffectsFromBlocks` an orb had before it merged away. One that
+    /// joined in this pass has not ticked; what an older one reached last tick
+    /// is pressed already.
+    fn merged_orb_contacts(&mut self, gone: &ExperienceOrb) {
+        if !self.entity_joined_this_pass(gone.id) {
+            self.leaving_body_contacts(super::block_ticks::BodyContact::of(gone));
         }
     }
     /// `ExperienceOrb.unstuckIfPossible`, which the orb's constructor runs on an
