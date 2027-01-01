@@ -1392,6 +1392,7 @@ mod interaction_meta_tests {
             interaction: Some(crate::game::interactions::InteractionState {
                 width,
                 height,
+                resized: [width, height] != [1.0; 2],
                 response,
                 attack: None,
                 interaction: None,

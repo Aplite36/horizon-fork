@@ -1105,7 +1105,9 @@ impl Game<'_> {
             };
             return Some(at + glam::DVec3::Y * height);
         }
-        if let Some(seat) = self.plain_vehicle_seat(vehicle) {
+        if self.remote.is_none()
+            && let Some(seat) = self.player_vehicle_seat(vehicle)
+        {
             let at = seat.dismount();
             return Some(glam::DVec3::new(at.x, at.y, at.z));
         }
