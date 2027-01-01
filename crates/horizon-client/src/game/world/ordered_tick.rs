@@ -313,10 +313,10 @@ impl OrderedTickHost for Game<'_> {
         let Some(i) = self.orbs.locate_hinted(join, i) else {
             return;
         };
-        if step.clear_freeze {
-            if let Some(horizon_core::nbt::Tag::Compound(raw)) = self.persist.raw.get_mut(&orb_id) {
-                raw.remove(&"TicksFrozen".into());
-            }
+        if step.clear_freeze
+            && let Some(horizon_core::nbt::Tag::Compound(raw)) = self.persist.raw.get_mut(&orb_id)
+        {
+            raw.remove(&"TicksFrozen".into());
         }
         if stays && self.remote.is_none() {
             self.put_out_orb(i, step.was_on_fire);

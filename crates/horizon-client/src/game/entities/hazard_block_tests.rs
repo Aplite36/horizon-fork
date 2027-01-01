@@ -54,7 +54,9 @@ fn tick_orbs(game: &mut Game<'_>, ticks: u32) {
 fn fire_burns_an_orb_away() {
     for (block, health) in [("fire", 4), ("soul_fire", 3)] {
         game(|game| {
-            assert!(game.run_command("setblock 8 63 8 soul_sand"));
+            if block == "soul_fire" {
+                assert!(game.run_command("setblock 8 63 8 soul_sand"));
+            }
             assert!(game.run_command(&format!("setblock 8 64 8 {block}")));
             assert!(game.run_command("summon experience_orb 8.5 64.2 8.5 {Value:3}"));
             tick_orbs(game, 1);
