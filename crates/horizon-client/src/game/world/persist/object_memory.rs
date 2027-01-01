@@ -886,6 +886,12 @@ impl Game<'_> {
                 tnt.used_portal = true;
             }
         }
+        let items: Vec<u32> = (self.dropped.iter().map(|item| item.id))
+            .filter(|&item| by_source.values().any(|&id| id == item))
+            .collect();
+        for item in items {
+            self.merge_teleported_item(item);
+        }
         Some(RestoredVehicleTree { root, by_source })
     }
 

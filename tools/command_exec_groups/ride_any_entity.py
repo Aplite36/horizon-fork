@@ -82,6 +82,15 @@ def cases(cmd, setup):
         ops += [cmd(f'/ride {mob} mount {vehicle}', expect_result=1), cmd(f'/ride @s mount {mob}', expect_result=1),
                 {'op': 'tick', 'n': 2}, pos, cmd(nether + f'tp {vehicle} 8.5 100 20.5', expect_result=1), settle,
                 {'op': 'tick', 'n': 1}, level, pos, *reads] + clear
+    # An item merges with its neighbours as it arrives, under a mob too.
+    stone = 'summon item 8.5 100 20.5 {NoGravity:1b,PickupDelay:9999s,Item:{id:"stone",count:%d},Tags:["%s"]}'
+    for rider in (False, True):
+        ops += setup(home) + [settle] + setup(
+            nether + stone % (40, 'ra_i'), '/' + (stone % (3, 'ra_v')).replace(' 100 ', ' 220 '), stack)
+        ops += [cmd(f'/ride {mob} mount {vehicle}')] * rider
+        ops += [cmd(nether + f'tp {vehicle} 8.5 100 20.5', expect_result=1),
+                cmd('/execute if entity @e[tag=ra_v]'), cmd('/data get entity @e[tag=ra_i,limit=1] Item.count'),
+                {'op': 'tick', 'n': 2}, cmd('/execute if entity @e[type=item]')] + clear
     ops += setup(nether + 'forceload remove all', home) + [settle]
     ops += setup('/fill 7 219 20 11 224 20 obsidian', '/fill 8 220 20 10 223 20 nether_portal[axis=x]')
     for kind in ('item', 'end_crystal'):

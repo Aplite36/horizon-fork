@@ -514,36 +514,41 @@ impl Game<'_> {
                 self.tnts[i].used_portal = true;
             }
         } else {
-            let mut items = self.dropped.lift();
-            let mut arrival = None;
-            let mut removed: Vec<_> = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| {
-                    if item.id == id {
-                        arrival = Some(i);
-                    }
-                    self.persist
-                        .removals
-                        .contains(&super::commands::Target::Item(item.id))
-                })
-                .collect();
-            if let Some(item) = arrival {
-                let mut cells = horizon_client::entities::ItemCells::new(&items);
-                self.merge_dropped(&mut items, &mut removed, &mut cells, item, false);
-            }
-            let mut removed = removed.into_iter();
-            // A logically removed row belongs to the native removal sweep, not
-            // this merge's structural retirement.
-            items.retain(|item| {
-                !removed.next().unwrap()
-                    || self
-                        .persist
-                        .removals
-                        .contains(&super::commands::Target::Item(item.id))
-            });
-            self.put_back_dropped(items);
+            self.merge_teleported_item(id);
         }
+    }
+
+    /// `ItemEntity.teleport`: the item `id`, made again in another level, merges with its neighbours at once.
+    pub(in crate::game) fn merge_teleported_item(&mut self, id: u32) {
+        let mut items = self.dropped.lift();
+        let mut arrival = None;
+        let mut removed: Vec<_> = items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                if item.id == id {
+                    arrival = Some(i);
+                }
+                self.persist
+                    .removals
+                    .contains(&super::commands::Target::Item(item.id))
+            })
+            .collect();
+        if let Some(item) = arrival {
+            let mut cells = horizon_client::entities::ItemCells::new(&items);
+            self.merge_dropped(&mut items, &mut removed, &mut cells, item, false);
+        }
+        let mut removed = removed.into_iter();
+        // A logically removed row belongs to the native removal sweep, not
+        // this merge's structural retirement.
+        items.retain(|item| {
+            !removed.next().unwrap()
+                || self
+                    .persist
+                    .removals
+                    .contains(&super::commands::Target::Item(item.id))
+        });
+        self.put_back_dropped(items);
     }
 
     /// `FallingBlockEntity.tick`: block effects mark its portal, then
