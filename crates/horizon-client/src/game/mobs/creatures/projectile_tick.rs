@@ -283,7 +283,6 @@ impl Game<'_> {
             }
             let current_id = projectiles[i].id;
             if round.canceled(current_id) {
-                projectiles.update(i, |p| p.previous = at);
                 i += 1;
                 continue;
             }
@@ -292,6 +291,7 @@ impl Game<'_> {
             let current_kind = projectiles[i].entity_type();
             let each_here = has_each && round.each(current_kind);
             if each_here && answer.is_none() {
+                projectiles.update(i, |p| p.previous = at);
                 let mut canceled = false;
                 let proj_changed = self.projectile_yield_each(
                     &mut projectiles,
@@ -314,9 +314,6 @@ impl Game<'_> {
                 }
                 if canceled {
                     round.cancel(current_id);
-                    if let Some(still) = projectiles.iter().position(|p| p.id == current_id) {
-                        projectiles.update(still, |p| p.previous = p.position);
-                    }
                     i = if proj_changed {
                         projectiles
                             .iter()

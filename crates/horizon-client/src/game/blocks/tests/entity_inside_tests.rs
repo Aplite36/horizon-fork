@@ -391,7 +391,7 @@ fn a_body_that_leaves_the_ticking_chunks_presses_once() {
     }
 }
 
-/// A body whose tick a mod cancels does not move, so it passes nothing.
+/// A body whose tick a mod cancels passes only what the mod moves it through.
 #[test]
 #[ignore = "daily"]
 fn a_canceled_tick_does_not_repeat_the_last_move() {
@@ -408,12 +408,17 @@ fn a_canceled_tick_does_not_repeat_the_last_move() {
         ) {
             event.listened = true;
         }
-        fn entity_tick_pre(&self, _: &mut dyn ServerHost, _: &mut EntityTickPreEvent<'_>) -> Flow {
-            if self.0.load(Ordering::Relaxed) {
-                Flow::Cancel
-            } else {
-                Flow::Continue
+        fn entity_tick_pre(
+            &self,
+            host: &mut dyn ServerHost,
+            event: &mut EntityTickPreEvent<'_>,
+        ) -> Flow {
+            if !self.0.load(Ordering::Relaxed) {
+                return Flow::Continue;
             }
+            let entity = event.entity_ref(host).unwrap();
+            assert!(entity.move_self(host, [2.5, 0.0, 0.0]));
+            Flow::Cancel
         }
     }
 
@@ -434,11 +439,13 @@ fn a_canceled_tick_does_not_repeat_the_last_move() {
         game.tick_world(true).unwrap();
         for (_, z) in FAST_KINDS {
             game.world.set(6, 64, z, wire).unwrap();
+            game.world.set(9, 64, z, wire).unwrap();
         }
         cancel.store(true, Ordering::Relaxed);
         game.tick_world(true).unwrap();
         for (kind, z) in FAST_KINDS {
             assert_eq!(property(&game, [6, 64, z], "powered"), "false", "{kind}");
+            assert_eq!(property(&game, [9, 64, z], "powered"), "true", "{kind}");
         }
     });
 }

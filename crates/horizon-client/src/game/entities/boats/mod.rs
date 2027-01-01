@@ -739,17 +739,16 @@ impl Game<'_> {
                     self.boat_server_passes(id, &driven, &ticking, &round);
                     break 'boat;
                 }
-                // Before the mods hear of the tick: a velocity they set in it counts.
+                // Before the mods hear of the tick: a velocity they set or a
+                // move they make in it counts.
                 self.rest_riding_boat(i);
                 let kind = if round.listening() {
+                    self.boats.update(i, |b| b.previous = b.position);
                     self.boats[i].entity_type()
                 } else {
                     String::new()
                 };
                 if !self.native_tick_pre_one(&mut round, id, &kind) {
-                    if let Some(i) = self.boats.iter().position(|b| b.id == id) {
-                        self.boats.update(i, |b| b.previous = b.position);
-                    }
                     self.boat_server_passes(id, &driven, &ticking, &round);
                     break 'boat;
                 }
@@ -852,7 +851,10 @@ impl Game<'_> {
             self.boat_stuck_in_blocks(&mut b);
             let ticks = self.ticks;
             self.boats.update(i, |boat| {
-                boat.client_moves = None;
+                // Without a new packet the last one's move is over.
+                if boat.client_moves.take().is_none() {
+                    boat.previous = boat.position;
+                }
                 // The guest supplies movement, but this is still the boat's
                 // server tick for `ServerLevel.tickPassenger`.
                 boat.last_tick = Some(ticks);

@@ -959,14 +959,11 @@ impl Game<'_> {
             };
             hint = i + 1;
             let at = self.tridents[i].position;
+            self.tridents[i].previous = at;
             if !ticking(at.x.floor() as i32, at.z.floor() as i32) {
-                self.tridents[i].previous = at;
                 continue;
             }
             if !self.native_tick_pre_one(&mut round, id, "minecraft:trident") {
-                if let Some(t) = self.tridents.iter_mut().find(|t| t.id == id) {
-                    t.previous = t.position;
-                }
                 continue;
             }
             // The hook had `&mut self`: find the trident again by id.

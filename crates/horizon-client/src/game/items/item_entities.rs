@@ -485,9 +485,6 @@ impl Game<'_> {
             // An item part that ended its own turn already ran, even if it
             // discarded the entity. Keep the batch Post queued for it.
             if round.halted(turn.id) {
-                if let Some(i) = items.locate_hinted(turn.join, hint) {
-                    items[i].previous = items[i].position;
-                }
                 continue;
             }
             // A previous turn may have merged or removed a row. A new
@@ -520,7 +517,6 @@ impl Game<'_> {
                 continue;
             }
             if round.canceled(turn.id) {
-                items[i].previous = items[i].position;
                 continue;
             }
             horizon_threads::work::set_chunk(bx >> 4, bz >> 4);
@@ -540,6 +536,7 @@ impl Game<'_> {
                 };
             }
             if each_item {
+                items[i].previous = items[i].position;
                 self.put_back_dropped(items);
                 let mut canceled = false;
                 self.native_entity_tick_pre(
@@ -561,11 +558,6 @@ impl Game<'_> {
                 items = self.dropped.lift();
                 if items.len() > removed.len() {
                     removed.resize(items.len(), false);
-                }
-                if (canceled || halted)
-                    && let Some(item) = items.iter_mut().find(|it| it.id == tick_item_id)
-                {
-                    item.previous = item.position;
                 }
                 if canceled
                     || halted
