@@ -80,4 +80,19 @@ def cases(cmd, setup):
         ops += [cmd(f'/data merge entity {mob_uuid(seed)} {{equipment:{{}}}}'),
                 cmd(f'/item replace entity {mob_uuid(seed)} {slot} from entity Player weapon.mainhand')]
         ops += heard(f'{seed} {kind} from an empty hand')
+    # An inline sound's fixed range, heard or not by a listener 3 blocks away. A merge keeps the first tick past.
+    for kind, slot, sound, size in [
+            ('zombie', 'armor.head', 'entity.cow.ambient', '2.0f'),
+            ('zombie', 'armor.head', 'entity.cow.ambient', '4.0f'),
+            ('armor_stand', 'armor.head', 'entity.cow.ambient', '2.0f'),
+            ('ender_dragon', 'armor.head', 'entity.cow.ambient', '2.0f'),
+            ('pig', 'saddle', 'entity.horse.saddle', '20.0f')]:
+        seed += 1
+        ops += arena(setup, seed) + [summon(cmd, kind, seed, '7.5 210 8.5', ',NoAI:1b'), tick(1)]
+        item = 'stone[equippable={slot:"%s",equip_sound:{sound_id:"minecraft:%s",range:%s}}]' % (
+            slot.removeprefix('armor.'), sound, size)
+        ops += [{'op': 'second_sounds', 'label': f'{seed} start', 'filter': '(none, only empties the queue)'}]
+        if kind != 'ender_dragon':
+            ops += [cmd(f'/data merge entity {mob_uuid(seed)} {{CustomName:"worn"}}')]
+        ops += [wear(seed, slot, item)] + heard(f'{seed} {kind} {sound} with range {size}')
     return ops + leave_arena(setup)

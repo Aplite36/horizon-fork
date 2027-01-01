@@ -569,7 +569,7 @@ impl Game<'_> {
                 };
                 let m = &self.mobs[index];
                 let old = m.equipment_stacks()[slot].clone();
-                let first_tick = m.first_tick;
+                let (first_tick, at, source) = (m.first_tick, m.position, m.sound_source());
                 let same = match (&old, &stack) {
                     (None, None) => true,
                     (Some(a), Some(b)) => a.same_item_same_components(b),
@@ -577,7 +577,7 @@ impl Game<'_> {
                 };
                 let changed = self.mobs[index].set_equipment_stack(slot, stack.clone());
                 if changed && !first_tick && !same && self.remote.is_none() {
-                    self.mob_on_equip(index, slot, stack.as_ref());
+                    self.living_on_equip(*id, at, source, slot, stack.as_ref());
                 }
                 changed
             }
@@ -629,7 +629,7 @@ impl Game<'_> {
                     return false;
                 }
                 if effects && emit && self.remote.is_none() {
-                    self.entity_on_equip(*id, at, SoundSource::Neutral, *i, stack.as_ref());
+                    self.living_on_equip(*id, at, SoundSource::Neutral, *i, stack.as_ref());
                 }
                 true
             }
@@ -648,7 +648,7 @@ impl Game<'_> {
                     return false;
                 }
                 if effects && emit && self.remote.is_none() {
-                    self.entity_on_equip(*id, at, SoundSource::Hostile, *i, stack.as_ref());
+                    self.living_on_equip(*id, at, SoundSource::Hostile, *i, stack.as_ref());
                 }
                 true
             }
@@ -732,25 +732,9 @@ impl Game<'_> {
         }
     }
 
-    /// `LivingEntity.onEquipItem` of a mob, once the item in `slot` changed after its first tick.
-    fn mob_on_equip(&mut self, index: usize, slot: usize, new: Option<&ItemStack>) {
-        let m = &self.mobs[index];
-        let (id, feet) = (m.id, [m.position.x, m.position.y, m.position.z]);
-        if !m.silent
-            && let Some(sound) = self.worn_equip_sound(Some(index), slot, new)
-        {
-            let m = &mut self.mobs[index];
-            let (seed, source) = (m.random.next_long(), m.sound_source().index());
-            self.audio
-                .play_seeded(&sound, Some(feet), 1.0, 1.0, seed, Some(source));
-        }
-        let equippable = new.and_then(|s| item_sync::equippable(s, self.items()));
-        self.mob_equip_event(id, feet, equippable.is_some());
-    }
-
-    /// `LivingEntity.onEquipItem` of an armor stand or the dragon, as [`Self::mob_on_equip`]:
-    /// neither is in `mobs`, so the caller names its `getSoundSource`.
-    fn entity_on_equip(
+    /// `LivingEntity.onEquipItem` of the mob, armor stand or dragon `id`, once the item in `slot`
+    /// changed after its first tick. `source` is its `getSoundSource`.
+    fn living_on_equip(
         &mut self,
         id: u32,
         at: Vec3,
@@ -759,49 +743,51 @@ impl Game<'_> {
         new: Option<&ItemStack>,
     ) {
         let feet = [at.x, at.y, at.z];
+        let mob = self.mobs.iter().position(|m| m.id == id);
         if !self.entity_silent(id)
-            && let Some(sound) = self.worn_equip_sound(None, slot, new)
+            && let Some((sound, range)) = self.worn_equip_sound(mob, slot, new)
         {
+            // The stand keeps no random of its own.
+            let seed = if let Some(index) = mob {
+                Some(self.mobs[index].random.next_long())
+            } else {
+                self.dragon.get_mut(id).map(|d| d.random.next_long())
+            };
             self.audio
-                .play_on(source.index(), &sound, Some(feet), 1.0, 1.0);
+                .play_with_range(source.index(), &sound, Some(feet), range, seed);
         }
         let equippable = new.and_then(|s| item_sync::equippable(s, self.items()));
-        self.post_game_event(
-            if equippable.is_some() {
-                "minecraft:equip"
-            } else {
-                "minecraft:unequip"
-            },
-            feet,
-            horizon_client::sculk::Context {
-                source: Some(horizon_client::mobs::Who::Mob(id).into()),
-                living: true,
-                ..Default::default()
-            },
-        );
+        self.mob_equip_event(id, feet, equippable.is_some());
     }
 
-    /// `LivingEntity.getEquipSound` of a stack put in the slot its `equippable` names: nothing
-    /// when the component names no sound, and a saddled mob's own sound in place of the default.
+    /// `LivingEntity.getEquipSound` of a stack put in the slot its `equippable` names, and its
+    /// fixed range: nothing when the component names no sound, and a saddled mob's own sound in
+    /// place of the default.
     fn worn_equip_sound(
         &mut self,
         mob: Option<usize>,
         slot: usize,
         new: Option<&ItemStack>,
-    ) -> Option<String> {
+    ) -> Option<(String, Option<f32>)> {
         use crate::game::dispenser;
         let stack = new?;
         let name = horizon_items::equipment::SLOT_NAMES[slot];
         if item_sync::equippable(stack, self.items())?.slot != name {
             return None;
         }
-        let mut sound = item_sync::equip_sound(stack, self.items());
-        if let Some(index) = mob
-            && let Some("minecraft:entity.horse.saddle" | "entity.horse.saddle") = sound.as_deref()
+        let mut own = item_sync::equip_sound(stack, self.items());
+        let range = item_sync::equip_sound_range(stack);
+        if let (Some(index), None) = (mob, range)
+            && let Some("minecraft:entity.horse.saddle" | "entity.horse.saddle") = own.as_deref()
         {
             let slot = dispenser::Slot::from_name(name)?;
-            sound = dispenser::equip_sound(&self.mobs[index], slot, sound);
+            own = dispenser::equip_sound(&self.mobs[index], slot, own);
         }
-        self.mod_equip_sound(stack, name, sound)
+        let sound = self.mod_equip_sound(stack, name, own.clone())?;
+        // The range belongs to the component's sound, not to one a mod put in its place.
+        let kept = own.is_some_and(|own| {
+            own.trim_start_matches("minecraft:") == sound.trim_start_matches("minecraft:")
+        });
+        Some((sound, range.filter(|_| kept)))
     }
 }
