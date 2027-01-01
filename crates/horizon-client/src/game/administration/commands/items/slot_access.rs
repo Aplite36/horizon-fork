@@ -465,7 +465,8 @@ impl Game<'_> {
         self.slot_set_with_effects(s, stack, true)
     }
 
-    /// The shared slot writer, with stand events suppressed for transactional replay.
+    /// The shared slot writer, without `onEquipItem` of a mob, stand or dragon for a
+    /// transactional replay or an edit of the stack it wears already.
     pub(in crate::game) fn slot_set_with_effects(
         &mut self,
         s: &Slot,
@@ -576,7 +577,7 @@ impl Game<'_> {
                     _ => false,
                 };
                 let changed = self.mobs[index].set_equipment_stack(slot, stack.clone());
-                if changed && !first_tick && !same && self.remote.is_none() {
+                if effects && changed && !first_tick && !same && self.remote.is_none() {
                     self.living_on_equip(*id, at, source, slot, stack.as_ref());
                 }
                 changed

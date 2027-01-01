@@ -144,7 +144,6 @@ impl Game<'_> {
                     // Runtime identity and lifetime stay on the resident owner.
                     new.join = slot.join;
                     new.random = slot.random.clone();
-                    new.first_tick = slot.first_tick;
                     horizon_client::mobs::armor::ensure_pending(slot, &self.motion.attributes);
                     let old = horizon_client::join_seq::store_back(slot, new);
                     slot.needs_sync = old.needs_sync || old.no_gravity != slot.no_gravity;

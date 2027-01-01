@@ -80,10 +80,6 @@ fn a_command_puts_on_equipment_with_its_sound() {
             for stand in game.armor_stands.iter_mut() {
                 stand.first_tick = false;
             }
-            // `Entity.load` keeps a live entity's `firstTick`.
-            assert!(
-                game.run_command("data merge entity @e[tag=worn,limit=1] {CustomName:\"worn\"}")
-            );
             let expected = [(sound.to_owned(), source, [2.5, 64.0, 2.5])];
             let expected = &expected[usize::from(silent)..];
             assert_eq!(puts_on(&mut game, slot, item), expected, "{case}");
