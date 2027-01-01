@@ -264,6 +264,12 @@ impl Game<'_> {
         ) {
             return false;
         }
+        // A summoned knot with leads on it moves with what is tied to it, as a lead's own does.
+        if let Target::Other(id) = t
+            && self.knot_ids.values().any(|&knot| knot == id)
+        {
+            return false;
+        }
         if matches!(t, Target::Mob(_) | Target::General(_)) && self.native_vehicle_id(t).is_some() {
             return false;
         }

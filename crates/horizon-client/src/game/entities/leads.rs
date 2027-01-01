@@ -510,7 +510,10 @@ impl Game<'_> {
             .ui
             .rules
             .bool_at(horizon_client::gamerules::vanilla::ENTITY_DROPS);
-        let on_knot = self.mobs.iter().filter(|m| m.extra.leash == holder);
+        let on_knot = self
+            .mobs
+            .iter()
+            .filter(|m| !m.removed && m.extra.leash == holder);
         for mob in on_knot.map(|m| m.id).collect::<Vec<_>>() {
             self.break_leash(mob, drop, false);
         }
