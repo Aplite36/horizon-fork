@@ -153,16 +153,13 @@ impl Game<'_> {
     }
 
     /// Mob `id` as `Mob.removeAfterChangingDimensions` leaves it, off its vehicle too.
-    fn left_mob(&self, id: u32) -> Option<Mob> {
+    pub(super) fn left_mob(&self, id: u32) -> Option<Mob> {
         let mut mob = self.mobs.iter().find(|m| m.id == id).cloned()?;
         mob.extra.mount = None;
         mob.extra.passenger = false;
         mob.extra.leash = None;
         mob.extra.equipment = Default::default();
         Some(mob)
-    }
-    pub(super) fn left_mob_view(&self, id: u32) -> Option<EntityView> {
-        Some(self.removed_mob_entity(&self.left_mob(id)?))
     }
 
     /// The mob that the click in progress is on, when it first leaves this level with `root`: where

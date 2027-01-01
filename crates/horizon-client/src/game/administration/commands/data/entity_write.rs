@@ -49,6 +49,38 @@ fn entity_data_errors(tag: &Tag) -> Vec<String> {
 }
 
 impl Game<'_> {
+    /// `old` after `Entity.load` of `tag`, with its live attribute map.
+    pub(in crate::game) fn reloaded_mob(
+        &self,
+        tag: &Tag,
+        old: &horizon_client::mobs::Mob,
+    ) -> Option<horizon_client::mobs::Mob> {
+        let mut new = entity_nbt::reload_mob_from_nbt(
+            tag,
+            self.res.mob_types(),
+            old,
+            Some(&self.pack.assets.registry),
+        )?;
+        let live = old
+            .extra
+            .live
+            .reloaded(
+                &new.extra.live,
+                &self.motion.attributes,
+                &new.kind.id,
+                || {
+                    entity_nbt::attribute_entries(&new)
+                        .into_iter()
+                        .map(|(_, entry)| entry)
+                        .collect()
+                },
+            )
+            .ok()?;
+        if let Some(live) = live {
+            new.extra.live = live;
+        }
+        Some(new)
+    }
     /// `Entity.load` of new data (`EntityDataAccessor.setData`): the entity is
     /// rebuilt from its compound, keeping its id and UUID. Also what
     /// `TypedEntityData.loadInto` is: a spawn egg's data on the mob it spawned.
@@ -71,8 +103,8 @@ impl Game<'_> {
                 c.remove(&"CustomName".into());
             }
         }
-        if let Some(left) = self.left_entity_mut(t) {
-            left.load(tag);
+        if self.left_entity(t).is_some() {
+            self.load_left_entity(t, tag);
             return Ok(());
         }
         match t {
@@ -89,31 +121,7 @@ impl Game<'_> {
                     "id",
                     Tag::String(resident.kind.id.as_str().into()),
                 );
-                let mut new = entity_nbt::reload_mob_from_nbt(
-                    &tag,
-                    self.res.mob_types(),
-                    resident,
-                    Some(&self.pack.assets.registry),
-                )
-                .ok_or_else(stale)?;
-                if let Some(live) = resident
-                    .extra
-                    .live
-                    .reloaded(
-                        &new.extra.live,
-                        &self.motion.attributes,
-                        &new.kind.id,
-                        || {
-                            entity_nbt::attribute_entries(&new)
-                                .into_iter()
-                                .map(|(_, entry)| entry)
-                                .collect()
-                        },
-                    )
-                    .map_err(|_| stale())?
-                {
-                    new.extra.live = live;
-                }
+                let mut new = self.reloaded_mob(&tag, resident).ok_or_else(stale)?;
                 // AbstractChestedHorse.readAdditionalSaveData creates a new
                 // inventory even when this reload leaves its size unchanged.
                 let species = new.species();

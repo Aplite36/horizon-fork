@@ -15,8 +15,13 @@ ENTITIES = [
     ('display', 'block_display', ''),
     ('tnt', 'tnt', 'NoGravity:1b,fuse:2000'),
     ('falling', 'falling_block', 'NoGravity:1b,Time:1,BlockState:{Name:"minecraft:sand"}'),
+    ('zombie', 'zombie', 'NoAI:1b,Silent:1b,PersistenceRequired:1b,equipment:{head:{id:"minecraft:iron_helmet"}}'),
     ('pet', 'wolf', 'NoAI:1b,Owner:[I;1,2,3,4]'),
 ]
+FLAGS = '{type:"minecraft:entity_properties",entity:"this",predicate:{"minecraft:flags":{%s:true}}}'
+LIVING = ('cow', 'armor_stand', 'zombie', 'wolf')
+# Asked only of these: Horizon answers them differently for any other entity, one that did not leave included.
+LIVING_ASKS = ('baby', 'is_baby', 'hurt', 'health', 'health_lost', 'healed')
 # What runs as the entity after it left. Each result goes to a score of its own.
 AFTER = {
     'set': f'scoreboard players set @s {SPACE} 7',
@@ -52,6 +57,30 @@ AFTER = {
     'cow': 'execute if entity @s[name=Cow]',
     'stick': 'execute if entity @s[name=Stick]',
     'sand': 'execute if entity @s[name="Falling Sand"]',
+    'baby': 'data merge entity @s {Age:-24000}',
+    'is_baby': f'execute if predicate {FLAGS % "is_baby"}',
+    'fire': 'data merge entity @s {Fire:200s}',
+    'on_fire': f'execute if predicate {FLAGS % "is_on_fire"}',
+    'max_health': 'attribute @s max_health get',
+    'armor': 'attribute @s armor get 10',
+    'base_set': 'attribute @s max_health base set 14',
+    'base': 'attribute @s max_health base get',
+    'modify': f'attribute @s max_health modifier add {SPACE}:more 6 add_value',
+    'twice': f'attribute @s max_health modifier add {SPACE}:more 6 add_value',
+    'modified': 'attribute @s max_health get',
+    'modifier': f'attribute @s max_health modifier value get {SPACE}:more',
+    'saved': 'execute if entity @s[nbt={attributes:[{id:"minecraft:max_health",base:14d}]}]',
+    'kept': 'data merge entity @s {Glowing:1b}',
+    'after_load': 'attribute @s max_health get',
+    'unmodify': f'attribute @s max_health modifier remove {SPACE}:more',
+    'base_reset': 'attribute @s max_health base reset',
+    'reset': 'attribute @s max_health get',
+    'toughness_set': 'attribute @s armor_toughness base set 3',
+    'toughness': 'attribute @s armor_toughness get',
+    'hurt': 'data merge entity @s {Health:5f}',
+    'health': 'data get entity @s Health',
+    'health_lost': 'data remove entity @s Health',
+    'healed': 'data get entity @s Health',
     'motion_lost': 'data remove entity @s Motion',
     'motion': 'data get entity @s Motion[0]',
     'air_lost': 'data remove entity @s Air',
@@ -103,7 +132,8 @@ def cases(cmd, setup):
             uuids.append(f'{0x50c1ef:08x}-0000-0000-0000-{n:012x}')
             found.append(cmd(f'/summon {kind} {X + 8 + dx}.5 {Y} {Z + 8}.5 {{{tag}}}', expect_result=1))
         found += [{'op': 'tick', 'n': 1}, cmd(f'/execute as @e[tag={SPACE}] at @s run function {SPACE}:{call}')]
-        found += [cmd(f'/scoreboard players get #{ask} {SPACE}') for ask in asks]
+        found += [cmd(f'/scoreboard players get #{ask} {SPACE}') for ask in asks
+                  if ask not in LIVING_ASKS or kinds[0][1] in LIVING]
         found += [cmd(f'/{THERE} scoreboard players get {uuid} {SPACE}') for uuid in uuids]
         found += [cmd(f'/team list {SPACE}'), cmd(f'/execute if entity @e[team={SPACE}]'),
                   cmd(f'/execute if entity @e[tag={SPACE}]'), cmd(f'/{THERE} execute if entity @e[tag={SPACE},distance=0..]')]

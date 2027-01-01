@@ -3,11 +3,14 @@
 //! old, removed one: `@s` names it, with its UUID as the score holder, and a command that changes
 //! the entity itself changes only that one.
 use super::{Dim, Game, Target};
-use horizon_client::{advancements::EntityView, entity_nbt, scoreboard, text::Text};
+use horizon_client::{
+    advancements::EntityView, entities::ArmorStand, entity_nbt, mobs::Mob, scoreboard, text::Text,
+};
 use horizon_core::{
     geometry::{Aabb, Vec3},
     nbt::Tag,
 };
+use horizon_items::equipment::Equipment;
 use std::borrow::Cow;
 
 /// The `execute on` relations that survive `Entity.setRemoved`.
@@ -15,6 +18,14 @@ const KEPT_RELATIONS: [&str; 4] = ["owner", "origin", "target", "attacker"];
 
 /// The entities that left, by what named them.
 pub(in crate::game) type LeftEntities = Vec<(Target, Box<LeftEntity>)>;
+
+/// The living entity itself, for what its compound does not answer.
+enum Body {
+    /// With what it wore: the gear is gone, its attribute modifiers are not
+    /// (`LivingEntity.detectEquipmentUpdates` takes them off in a tick).
+    Mob(Mob, Equipment),
+    Stand(ArmorStand),
+}
 
 /// An entity as it left `level`.
 pub(in crate::game) struct LeftEntity {
@@ -36,6 +47,7 @@ pub(in crate::game) struct LeftEntity {
     /// `TamableAnimal.getRootOwner`.
     pub root_owner: Option<[i32; 4]>,
     view: EntityView,
+    body: Option<Body>,
     related: [Vec<Target>; KEPT_RELATIONS.len()],
 }
 
@@ -53,7 +65,7 @@ impl LeftEntity {
         }
     }
     /// `Entity.load` of a `/data` write, which keeps the UUID.
-    pub fn load(&mut self, tag: Tag) {
+    fn load(&mut self, tag: Tag) {
         let uuid = self.nbt.get("UUID").cloned();
         self.nbt = tag;
         if let Some(uuid) = uuid {
@@ -137,8 +149,19 @@ impl Game<'_> {
     fn leaving_entity(&mut self, t: Target) -> Option<LeftEntity> {
         let position = self.target_position(t)?;
         let mut nbt = self.command_target_nbt(t)?;
-        let mut view = match t {
-            Target::Mob(id) => self.left_mob_view(id)?,
+        let body = match t {
+            Target::Mob(id) => {
+                let worn = self.mob_by_id(id)?.extra.equipment.clone();
+                Some(Body::Mob(self.left_mob(id)?, worn))
+            }
+            Target::Stand(id) => {
+                let stand = self.armor_stands.iter().find(|a| a.id == id)?;
+                Some(Body::Stand(stand.clone()))
+            }
+            _ => None,
+        };
+        let mut view = match &body {
+            Some(Body::Mob(mob, _)) => self.removed_mob_entity(mob),
             _ => self.entity_view_asking(t, Default::default()),
         };
         // `command_target_nbt` is the whole compound: a reader asks for it when it needs it.
@@ -178,6 +201,7 @@ impl Game<'_> {
                 _ => None,
             },
             view,
+            body,
             nbt,
         })
     }
@@ -190,6 +214,115 @@ impl Game<'_> {
             view.team = self.left_team(left).map(|t| t.name.clone());
         }
         view
+    }
+    /// `/data` on `t`, an entity that left.
+    pub(super) fn load_left_entity(&mut self, t: Target, mut tag: Tag) {
+        let Some(left) = self.left_entity_mut(t) else {
+            return;
+        };
+        if let Tag::Compound(c) = &mut tag {
+            c.insert("id".into(), Tag::String(left.kind.as_ref().into()));
+        }
+        left.load(tag);
+        left.view.on_fire = !matches!(
+            t,
+            Target::Tnt(_) | Target::Crystal(_) | Target::Dragon(_) | Target::Cloud(_)
+        ) && matches!(left.nbt.get("Fire"), Some(Tag::Short(ticks)) if *ticks > 0);
+        let Some(mut body) = left.body.take() else {
+            return;
+        };
+        let nbt = left.nbt.clone();
+        match &mut body {
+            Body::Mob(mob, _) => {
+                if let Some(mut new) = self.reloaded_mob(&nbt, mob) {
+                    new.clean_saved_stacks(&nbt, &self.items().component_defaults);
+                    *mob = new;
+                }
+                let loaded = self.removed_mob_entity(mob);
+                if let Some(left) = self.left_entity_mut(t) {
+                    // What `Entity.load` does not read stays.
+                    let old = std::mem::take(&mut left.view);
+                    left.view = EntityView {
+                        nbt: None,
+                        sneaking: old.sneaking,
+                        supporting_block: old.supporting_block,
+                        in_water: old.in_water,
+                        tick_count: old.tick_count,
+                        targeted_entity: old.targeted_entity,
+                        ..loaded
+                    };
+                }
+            }
+            Body::Stand(stand) => {
+                if let Some(mut new) = entity_nbt::armor_stand_from_nbt(&nbt, stand.id) {
+                    for stack in new.equipment.iter_mut().flatten() {
+                        self.clean_stack(stack);
+                    }
+                    *stand = new;
+                }
+            }
+        }
+        self.keep_left_body(t, body);
+    }
+    /// Gives `t` its body back, with what `Entity.saveWithoutId` writes of it.
+    fn keep_left_body(&mut self, t: Target, body: Body) {
+        let Some(left) = self.left_entity(t) else {
+            return;
+        };
+        let uuid = entity_nbt::uuid(&left.nbt).unwrap_or_default();
+        let saved = match &body {
+            Body::Mob(mob, _) => entity_nbt::mob_to_nbt(
+                mob,
+                uuid,
+                Some(&left.nbt),
+                Some(&self.pack.assets.registry),
+                |other| self.persist.uuid_of(other),
+            ),
+            Body::Stand(stand) => entity_nbt::armor_stand_to_nbt(stand, uuid, Some(&left.nbt)),
+        };
+        let Some(left) = self.left_entity_mut(t) else {
+            return;
+        };
+        left.body = Some(body);
+        if let Tag::Compound(saved) = saved {
+            for (key, value) in saved {
+                let name = key.to_string_lossy();
+                if left.nbt.get(&name).is_none() || matches!(&*name, "attributes" | "Health") {
+                    left.set(&name, value);
+                }
+            }
+        }
+    }
+    /// Runs `f` with the body of `t`, if it left, among the entities of the level in place, where
+    /// a command looks for the entity it works on.
+    pub(super) fn with_left_body<R>(&mut self, t: Target, f: impl FnOnce(&mut Self) -> R) -> R {
+        let Some(body) = self.left_entity_mut(t).and_then(|left| left.body.take()) else {
+            return f(self);
+        };
+        let mut bare = Equipment::default();
+        match body {
+            Body::Mob(mut mob, worn) => {
+                bare = std::mem::replace(&mut mob.extra.equipment, worn);
+                self.mobs.push(mob);
+            }
+            Body::Stand(stand) => self.armor_stands.push(stand),
+        }
+        let result = f(self);
+        let body = match t {
+            Target::Mob(id) => self.mobs.iter().rposition(|m| m.id == id).map(|i| {
+                let mut mob = self.mobs.remove(i);
+                let worn = std::mem::replace(&mut mob.extra.equipment, bare);
+                Body::Mob(mob, worn)
+            }),
+            Target::Stand(id) => (self.armor_stands.iter().rposition(|a| a.id == id))
+                .map(|i| Body::Stand(self.armor_stands.remove(i))),
+            _ => None,
+        };
+        self.cmds.attributes.remove(&t);
+        if let Some(body) = body {
+            self.keep_left_body(t, body);
+        }
+        result
     }
     /// The end of `TeleportCommand.performTeleport`, which works on the entity that stayed behind.
     pub(super) fn left_entity_lands(&mut self, t: Target) {
