@@ -164,8 +164,8 @@ impl Game<'_> {
         })
     }
 
-    /// `Entity.getDismountLocationForPassenger` of an armor stand, an interaction or a
-    /// [`Self::plain_vehicle`]: on top of its box. A hanging entity's position is the middle of its box,
+    /// `Entity.getDismountLocationForPassenger` of a [`Self::seat`] or a [`Self::plain_vehicle`]:
+    /// on top of its box. A hanging entity's position is the middle of its box,
     /// so that is not its passenger point.
     pub(super) fn plain_vehicle_dismount(&self, id: u32) -> Option<Vec3> {
         if let Some(a) = self.armor_stands.iter().find(|a| a.id == id) {
@@ -175,9 +175,14 @@ impl Game<'_> {
                 a.position.z,
             ));
         }
-        if let Some(o) = self.others.iter().find(|o| o.id == id) {
-            let top = o.interaction?.bounds(o.position).max_position().y;
+        if let Some(o) = self.others.iter().find(|o| o.id == id)
+            && let Some(state) = o.interaction
+        {
+            let top = state.bounds(o.position).max_position().y;
             return Some(Vec3::new(o.position.x, top, o.position.z));
+        }
+        if let Some(seat) = self.seat(id) {
+            return Some(seat.dismount());
         }
         let target = self.plain_vehicle(id)?;
         let [x, _, z] = self.target_position(target)?;

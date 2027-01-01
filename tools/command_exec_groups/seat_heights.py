@@ -35,9 +35,17 @@ def cases(cmd, setup):
     ops += off + rides('eye_of_ender') + off
     for scale in (0.3, 2):
         ops += rides('armor_stand', f',attributes:[{{id:"scale",base:{scale}d}}]') + off
-        ops += setup('/summon zombie 12.5 220 20.5 {NoAI:1b,Silent:1b,Rotation:[0f,0f],Tags:["sh_m"]}',
-                     f'/ride {mob} mount {vehicle}') + wait + [cmd(f'/data get entity {mob} Pos')]
-        ops += [cmd(f'/ride {mob} dismount', expect_result=1), cmd(f'/data get entity {mob} Pos')]
+    # A mob gets off on top of the box, and out of a portal as if the vehicle was gone.
+    portal = setup('/setblock 8 220 20 minecraft:nether_portal strict')
+    for kind, nbt in (('interaction', ''), ('interaction', ',height:2f'), ('armor_stand', ''),
+                      ('armor_stand', ',attributes:[{id:"scale",base:2d}]'), ('eye_of_ender', ''),
+                      ('item_display', '')):
+        for block in ([], portal) if kind == 'interaction' else ([],):
+            ops += clear + setup(f'/summon {kind} 8.5 220 20.5 {{NoGravity:1b,Tags:["sh_v"]{nbt}}}',
+                                 '/summon zombie 12.5 220 20.5 {NoAI:1b,Silent:1b,Rotation:[0f,0f],Tags:["sh_m"]}',
+                                 f'/ride {mob} mount {vehicle}') + wait + block
+            ops += [cmd(f'/ride {mob} dismount', expect_result=1), cmd(f'/data get entity {mob} Pos')]
+            ops += setup('/kill @e[type=!player]', '/setblock 8 220 20 minecraft:air')
     for scale in (0.5, 2, 3):
         ops += setup(f'/attribute @s scale base set {scale}')
         for kind in ('pig', 'horse', 'camel', 'happy_ghast', 'oak_boat', 'oak_chest_boat', 'minecart', 'cushion',
