@@ -106,3 +106,27 @@ fn powder_snow_slows_an_orb_and_catches_a_long_fall() {
         });
     }
 }
+
+/// `InsideBlockEffectApplier.StepBasedCollector`: the blocks of a move act in the order it meets
+/// them, so snow before the fire stays and leaves the orb burning.
+#[test]
+#[ignore = "daily"]
+fn snow_puts_an_orb_out_only_after_the_fire() {
+    for (near, far, fire, melts) in [
+        ("powder_snow", "fire", 160, false),
+        ("fire", "powder_snow", 0, true),
+    ] {
+        game(|game| {
+            assert!(game.run_command(&format!("setblock 6 64 8 {near}")));
+            assert!(game.run_command(&format!("setblock 7 64 8 {far}")));
+            assert!(
+                game.run_command("summon experience_orb 5.5 64.3 8.5 {Value:3,Motion:[2d,0d,0d]}")
+            );
+            tick_orbs(game, 1);
+            assert_eq!(game.orbs[0].fire_ticks, fire, "{near} then {far}");
+            let snow = if near == "powder_snow" { 6 } else { 7 };
+            let melted = game.world.block(snow, 64, 8) == horizon_world::registry::BlockStateId(0);
+            assert_eq!(melted, melts, "{near} then {far}");
+        });
+    }
+}

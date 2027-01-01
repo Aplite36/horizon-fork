@@ -320,7 +320,7 @@ impl OrderedTickHost for Game<'_> {
         }
         let dead = !stays || self.orb_cactus_hits(i, step.cactuses);
         if !dead && self.remote.is_none() {
-            self.put_out_orb(i, step.original, step.was_on_fire && !silent);
+            self.put_out_orb(i, step.original, step.was_on_fire, silent);
         }
         // A melted block's hooks may have removed orbs.
         let Some(i) = self.orbs.locate_hinted(join, i) else {
@@ -563,32 +563,36 @@ impl Game<'_> {
     /// What puts a burning orb out as `Entity.applyEffectsFromBlocks` ends: powder snow, which
     /// melts, a cauldron, which loses a level, water and rain. An orb that came into the block
     /// effects burning, and is not silent, hisses.
-    fn put_out_orb(&mut self, i: usize, wanted: Option<Vec3>, hisses: bool) {
+    fn put_out_orb(&mut self, i: usize, wanted: Option<Vec3>, was_on_fire: bool, silent: bool) {
         let o = &self.orbs[i];
         if o.fire_ticks <= 0 {
             return;
         }
         let (at, bounds) = (o.position, o.bounds());
         let registry = &self.pack.assets.registry;
-        let blocks = horizon_client::block_contact::put_out_along(
+        let (world, facts) = (&self.world, self.res.facts());
+        let fluids = &self.res.motion().fluids;
+        let out = horizon_client::block_contact::put_out_along(
             o.previous,
             at,
             wanted.unwrap_or(at.subtract(o.previous)),
             bounds,
             o.fall_distance,
-            |p| registry.state(self.world.block(p.x, p.y, p.z)),
+            was_on_fire,
+            |p, start, delta| {
+                horizon_client::block_contact::ignites(world, facts, fluids, p, start, delta)
+            },
+            |p| registry.state(world.block(p.x, p.y, p.z)),
         );
-        if blocks.is_empty()
-            && !self.bounds_in_water(bounds)
-            && !self.in_rain(at, bounds.max_position().y)
-        {
+        let wet = self.bounds_in_water(bounds) || self.in_rain(at, bounds.max_position().y);
+        let Some(fire) = wet.then_some(0).or(out.fire) else {
             return;
-        }
-        self.orbs[i].fire_ticks = 0;
-        for pos in blocks {
+        };
+        self.orbs[i].fire_ticks = fire;
+        for pos in out.blocks {
             self.put_out_by_block(pos);
         }
-        if hisses {
+        if fire == 0 && was_on_fire && !silent {
             self.extinguish_sound([at.x, at.y, at.z]);
         }
     }

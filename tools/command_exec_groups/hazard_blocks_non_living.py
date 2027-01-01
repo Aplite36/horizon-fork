@@ -128,8 +128,17 @@ def cases(cmd, setup):
                      f'/summon experience_orb {x}.6 {y0 + 0.3} {z}.6 '
                      f'{{UUID:[I;91,8,0,{n}],Value:{n + 5},Fire:300s,Motion:[0.8d,0d,0.9d]}}')
         read.append(cmd(f'/execute if block {x + dx} {y0} {z + dz} powder_snow'))
+    # Snow before the fire leaves the orb burning and stays, snow after it puts the orb out and melts.
+    for n, (near, far) in enumerate([('powder_snow', 'fire'), ('fire', 'powder_snow')], 4):
+        for burning in (0, 1):
+            x, z = spots[n + 12 + 8 * burning]
+            ops += setup(f'/setblock {x + 1} {y0} {z} {near}', f'/setblock {x + 2} {y0} {z} {far}',
+                         f'/summon experience_orb {x}.5 {y0 + 0.3} {z}.5 {{UUID:[I;91,8,0,{n + 2 * burning}],'
+                         f'Value:{n + 9 + 2 * burning},Fire:{300 * burning}s,Motion:[2.0d,0d,0d]}}')
+            read.append(cmd(f'/execute if block {x + 1} {y0} {z} {near}'))
+            read.append(cmd(f'/execute if block {x + 2} {y0} {z} {far}'))
     read += [cmd(f'/data get entity 0000005b-0000-0008-0000-{n:012x} {field}')
-             for n in range(4) for field in ('Pos', 'Motion', 'Fire', 'fall_distance')]
+             for n in range(8) for field in ('Pos', 'Motion', 'Fire', 'fall_distance')]
     for tick in range(12):
         if tick == 2:
             ops += setup(*[f'/setblock {x} {y0 + 2} {z} redstone_block' for x, z in spots[:2]])

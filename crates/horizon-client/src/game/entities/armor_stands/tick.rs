@@ -841,27 +841,32 @@ impl Game<'_> {
                 &*facts.get(self.world.block(p.x, p.y, p.z)).name == "minecraft:powder_snow"
             })
         };
-        let put_out_by = if a.fire_ticks > 0 && !Entity::no_physics(a, a.no_physics) {
+        let out = if a.fire_ticks > 0 && !Entity::no_physics(a, a.no_physics) {
             let registry = &self.pack.assets.registry;
-            let fall = a.enchantment_fall_distance;
+            let (world, fluids) = (&self.world, &self.res.motion().fluids);
             horizon_client::block_contact::put_out_along(
                 a.previous,
                 a.position,
                 a.position.subtract(a.previous),
                 a.bounds(),
-                fall,
-                |p| registry.state(self.world.block(p.x, p.y, p.z)),
+                a.enchantment_fall_distance,
+                // A campfire hurts, and so lights, before any of the move's effects run.
+                was_on_fire || a.campfire_lit,
+                |p, start, delta| {
+                    horizon_client::block_contact::ignites(world, facts, fluids, p, start, delta)
+                },
+                |p| registry.state(world.block(p.x, p.y, p.z)),
             )
         } else {
-            Vec::new()
+            Default::default()
         };
-        if wet || !put_out_by.is_empty() {
+        if let Some(fire) = wet.then_some(0).or(out.fire) {
             let id = a.id;
-            self.armor_stands[i].fire_ticks = 0;
-            for pos in put_out_by {
+            self.armor_stands[i].fire_ticks = fire;
+            for pos in out.blocks {
                 self.put_out_by_block(pos);
             }
-            if was_on_fire && !self.entity_silent(id) {
+            if fire == 0 && was_on_fire && !self.entity_silent(id) {
                 self.extinguish_sound([at.x, at.y, at.z]);
             }
         }
