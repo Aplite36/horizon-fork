@@ -75,11 +75,122 @@ fn canonical_effect_amplifier(effect: &mut Tag) {
     }
 }
 
+/// Where each component's value holds ids: field paths through compounds and lists, "" for the
+/// value itself.
+fn id_paths(component: &str) -> &'static [&'static str] {
+    match component {
+        "minecraft:break_sound"
+        | "minecraft:cat/sound_variant"
+        | "minecraft:cat/variant"
+        | "minecraft:chicken/sound_variant"
+        | "minecraft:chicken/variant"
+        | "minecraft:cow/sound_variant"
+        | "minecraft:cow/variant"
+        | "minecraft:damage_type"
+        | "minecraft:frog/variant"
+        | "minecraft:instrument"
+        | "minecraft:item_model"
+        | "minecraft:jukebox_playable"
+        | "minecraft:note_block_sound"
+        | "minecraft:painting/variant"
+        | "minecraft:pig/sound_variant"
+        | "minecraft:pig/variant"
+        | "minecraft:provides_banner_patterns"
+        | "minecraft:provides_pottery_pattern"
+        | "minecraft:provides_trim_material"
+        | "minecraft:recipes"
+        | "minecraft:tooltip_style"
+        | "minecraft:villager/variant"
+        | "minecraft:wolf/sound_variant"
+        | "minecraft:wolf/variant"
+        | "minecraft:zombie_nautilus/variant" => &[""],
+        "minecraft:attribute_modifiers" => &["type", "id"],
+        "minecraft:bees" => &["entity_data.id"],
+        "minecraft:block_entity_data" | "minecraft:entity_data" | "minecraft:use_remainder" => {
+            &["id"]
+        }
+        "minecraft:blocks_attacks" => &[
+            "block_sound",
+            "bypassed_by",
+            "damage_reductions.type",
+            "disabled_sound",
+        ],
+        "minecraft:can_break" | "minecraft:can_place_on" => &["blocks"],
+        "minecraft:consumable" => &[
+            "on_consume_effects.effects",
+            "on_consume_effects.effects.id",
+            "on_consume_effects.sound",
+            "on_consume_effects.type",
+            "sound",
+        ],
+        "minecraft:container_loot" => &["loot_table"],
+        "minecraft:damage_resistant" => &["types"],
+        "minecraft:death_protection" => &[
+            "death_effects.effects",
+            "death_effects.effects.id",
+            "death_effects.sound",
+            "death_effects.type",
+        ],
+        "minecraft:equippable" => &[
+            "allowed_entities",
+            "asset_id",
+            "camera_overlay",
+            "equip_sound",
+            "shearing_sound",
+        ],
+        "minecraft:kinetic_weapon" | "minecraft:piercing_weapon" => &["hit_sound", "sound"],
+        "minecraft:lock" | "minecraft:repairable" => &["items"],
+        "minecraft:lodestone_tracker" => &["target.dimension"],
+        "minecraft:mob_visibility" => &["targeting_entity_types"],
+        "minecraft:potion_contents" => &["custom_effects.id", "potion"],
+        "minecraft:profile" => &["cape", "elytra", "texture"],
+        "minecraft:tool" => &["rules.blocks"],
+        "minecraft:tooltip_display" => &["hidden_components"],
+        "minecraft:use_cooldown" => &["cooldown_group"],
+        _ => &[],
+    }
+}
+
+/// `Identifier.parse`: an id without a namespace, or with an empty one, is `minecraft`'s. A `#` tag
+/// reference keeps its `#`, and an empty name stays as it is.
+fn name_ids(tag: &mut Tag, path: &str) {
+    match tag {
+        Tag::List(items) => items.iter_mut().for_each(|item| name_ids(item, path)),
+        Tag::String(id) if path.is_empty() => {
+            let text = id.to_string_lossy();
+            let (prefix, rest) = match text.strip_prefix('#') {
+                Some(rest) => ("#", rest),
+                None => ("", text.as_str()),
+            };
+            let named = horizon_world::datafix::dynamic::namespaced(rest);
+            if !rest.is_empty() && named != rest {
+                *id = format!("{prefix}{named}").as_str().into();
+            }
+        }
+        Tag::Compound(_) if !path.is_empty() => {
+            let (field, rest) = path.split_once('.').unwrap_or((path, ""));
+            if let Some(value) = tag.get_mut(field) {
+                name_ids(value, rest);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `value` of `component` with every id in it written in full, as its codec decodes them.
+pub(super) fn with_full_ids(component: &str, value: &Tag) -> Tag {
+    let mut value = value.clone();
+    for path in id_paths(component) {
+        name_ids(&mut value, path);
+    }
+    value
+}
+
 /// `MapDecorations.Entry.CODEC`: the type is an `Identifier`, so a bare or leading-colon ID
 /// uses the default resource namespace. Keep preserved entry keys and numeric tags intact;
 /// this is not registry validation.
 pub(super) fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
-    let mut value = tag.clone();
+    let mut value = with_full_ids(id, tag);
     canonical_nested_number_tags(id, &mut value);
     if id == "minecraft:map_decorations"
         && let Tag::Compound(entries) = &mut value

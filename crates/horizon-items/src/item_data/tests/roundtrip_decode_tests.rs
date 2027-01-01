@@ -57,6 +57,38 @@ fn potion_ids_without_a_namespace_are_minecraft_ones() {
 }
 
 #[test]
+fn component_ids_without_a_namespace_are_minecraft_ones() {
+    for component in [
+        r#"[can_break=[{blocks:["~stone","~dirt"]}]]"#,
+        r#"[consumable={sound:"~a",on_consume_effects:[{type:"~remove_effects",effects:"~speed"}]}]"#,
+        r#"[death_protection={death_effects:[{type:"~play_sound",sound:"~a"}]}]"#,
+        r#"[kinetic_weapon={sound:"~a"}]"#,
+        r#"[lodestone_tracker={target:{dimension:"~overworld",pos:[I;1,2,3]}}]"#,
+        r#"[potion_contents={custom_effects:[{id:"~speed"}]}]"#,
+        r##"[provides_banner_patterns="#~pattern_item/creeper"]"##,
+        r#"[suspicious_stew_effects=[{id:"~speed",duration:100}]]"#,
+        r#"[trim={material:"~iron",pattern:"~sentry"}]"#,
+    ] {
+        let decode = |namespace: &str| {
+            let tag = command_components(&component.replace('~', namespace)).unwrap();
+            decode_components(Some(&tag))
+                .1
+                .expect("the component is kept")
+        };
+        assert_eq!(decode(""), decode("minecraft:"), "{component}");
+        assert_eq!(decode(":"), decode("minecraft:"), "{component}");
+        assert_ne!(decode("somemod:"), decode("minecraft:"), "{component}");
+    }
+    let fox = |variant: &str| {
+        command_components(&format!("[fox/variant={variant}]")).map(|tag| {
+            let data = decode_components(Some(&tag)).1.unwrap();
+            data.other("minecraft:fox/variant").cloned()
+        })
+    };
+    assert_eq!(fox("\"red\""), Ok(Some(Tag::String("red".into()))));
+}
+
+#[test]
 fn invalid_enchantment_levels_leave_the_other_entries_intact() {
     for component in ["minecraft:enchantments", "minecraft:stored_enchantments"] {
         for level in [-1, 0, 256, i32::MAX] {
