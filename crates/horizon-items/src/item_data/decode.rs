@@ -338,7 +338,8 @@ fn decode_component_patch(
             }
             let ominous_part = data.ominous_banner
                 && (matches!(key.as_str(), "minecraft:item_name" | "minecraft:rarity")
-                    || (key == "minecraft:tooltip_display" && v == &ominous_tooltip_display()));
+                    || (key == "minecraft:tooltip_display"
+                        && with_full_ids(&key, v) == ominous_tooltip_display()));
             // An explicitly empty stored_enchantments still counts as present
             // (`ItemStack.has`); the list is modelled, so keep a marker.
             if key == "minecraft:stored_enchantments"

@@ -76,10 +76,11 @@ fn canonical_effect_amplifier(effect: &mut Tag) {
 }
 
 /// Where each component's value holds ids: field paths through compounds and lists, "" for the
-/// value itself and `*` for every field.
+/// value itself, `*` for every field and `@` for the field names.
 fn id_paths(component: &str) -> &'static [&'static str] {
     match component {
-        "minecraft:break_sound"
+        "minecraft:break_sound" => &["", "sound_id"],
+        "minecraft:block_transformer"
         | "minecraft:cat/sound_variant"
         | "minecraft:cat/variant"
         | "minecraft:chicken/sound_variant"
@@ -106,44 +107,46 @@ fn id_paths(component: &str) -> &'static [&'static str] {
         | "minecraft:zombie_nautilus/variant" => &[""],
         "minecraft:attribute_modifiers" => &["type", "id"],
         "minecraft:bees" => &["entity_data.id"],
-        "minecraft:block_entity_data" | "minecraft:entity_data" | "minecraft:use_remainder" => {
-            &["id"]
-        }
+        "minecraft:block_entity_data"
+        | "minecraft:entity_data"
+        | "minecraft:sulfur_cube_content"
+        | "minecraft:use_remainder" => &["id"],
         "minecraft:blocks_attacks" => &[
             "block_sound",
+            "block_sound.sound_id",
             "bypassed_by",
             "damage_reductions.type",
             "disabled_sound",
+            "disabled_sound.sound_id",
         ],
         "minecraft:can_break" | "minecraft:can_place_on" => &["blocks"],
-        "minecraft:consumable" => &[
-            "on_consume_effects.effects",
-            "on_consume_effects.effects.id",
-            "on_consume_effects.sound",
-            "on_consume_effects.type",
-            "sound",
-        ],
+        "minecraft:consumable" => &["on_consume_effects.type", "sound", "sound.sound_id"],
         "minecraft:container_loot" => &["loot_table"],
         "minecraft:damage_resistant" => &["types"],
-        "minecraft:death_protection" => &[
-            "death_effects.effects",
-            "death_effects.effects.id",
-            "death_effects.sound",
-            "death_effects.type",
-        ],
+        "minecraft:death_protection" => &["death_effects.type"],
+        "minecraft:debug_stick_state" => &["@"],
+        "minecraft:dispense_behavior" => &["", "type"],
         "minecraft:equippable" => &[
             "allowed_entities",
             "asset_id",
             "camera_overlay",
             "equip_sound",
+            "equip_sound.sound_id",
             "shearing_sound",
+            "shearing_sound.sound_id",
         ],
-        "minecraft:kinetic_weapon" | "minecraft:piercing_weapon" => &["hit_sound", "sound"],
+        "minecraft:kinetic_weapon" | "minecraft:piercing_weapon" => {
+            &["hit_sound", "hit_sound.sound_id", "sound", "sound.sound_id"]
+        }
         "minecraft:lock" | "minecraft:repairable" => &["items"],
         "minecraft:lodestone_tracker" => &["target.dimension"],
         "minecraft:map_decorations" => &["*.type"],
         "minecraft:mob_visibility" => &["targeting_entity_types"],
-        "minecraft:potion_contents" => &["custom_effects.id", "potion"],
+        "minecraft:potion_contents" => &[
+            "custom_effects.hidden_effect.id",
+            "custom_effects.id",
+            "potion",
+        ],
         "minecraft:profile" => &["cape", "elytra", "texture"],
         "minecraft:tool" => &["rules.blocks"],
         "minecraft:tooltip_display" => &["hidden_components"],
@@ -170,7 +173,16 @@ fn name_ids(tag: &mut Tag, path: &str) {
         }
         Tag::Compound(fields) if !path.is_empty() => {
             let (field, rest) = path.split_once('.').unwrap_or((path, ""));
-            if field == "*" {
+            if field == "@" {
+                *fields = std::mem::take(fields)
+                    .into_iter()
+                    .map(|(name, value)| {
+                        let id =
+                            horizon_world::datafix::dynamic::namespaced(&name.to_string_lossy());
+                        (id.as_str().into(), value)
+                    })
+                    .collect();
+            } else if field == "*" {
                 fields.values_mut().for_each(|value| name_ids(value, rest));
             } else if let Some(value) = fields.get_mut(&JavaString::from(field)) {
                 name_ids(value, rest);
@@ -186,7 +198,33 @@ pub(super) fn with_full_ids(component: &str, value: &Tag) -> Tag {
     for path in id_paths(component) {
         name_ids(&mut value, path);
     }
+    match component {
+        "minecraft:consumable" => name_consume_effect_ids(&mut value, "on_consume_effects"),
+        "minecraft:death_protection" => name_consume_effect_ids(&mut value, "death_effects"),
+        _ => {}
+    }
     value
+}
+
+/// The ids a consume effect holds depend on its type. A mod's own type keeps its data as it is.
+fn name_consume_effect_ids(value: &mut Tag, field: &str) {
+    let Some(Tag::List(effects)) = value.get_mut(field) else {
+        return;
+    };
+    for effect in effects {
+        let Tag::Compound(fields) = &*effect else {
+            continue;
+        };
+        let paths: &[&str] = match consume_effect_kind(fields).as_deref() {
+            Some("minecraft:apply_effects") => &["effects.hidden_effect.id", "effects.id"],
+            Some("minecraft:remove_effects") => &["effects"],
+            Some("minecraft:play_sound") => &["sound", "sound.sound_id"],
+            _ => &[],
+        };
+        for path in paths {
+            name_ids(effect, path);
+        }
+    }
 }
 
 /// A preserved component as its codec decodes it: full ids, typed numbers and no defaults.

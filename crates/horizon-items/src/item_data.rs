@@ -682,7 +682,7 @@ impl StackData {
                 *self = read.map_or_else(Default::default, Arc::unwrap_or_clone);
                 self.set_other("minecraft:damage", damage);
             }
-            _ => self.set_other(id, tag),
+            _ => self.set_other(id, tag.map(|tag| canonical_other_component(id, &tag))),
         }
     }
     /// Set (or with None remove) a preserved component.

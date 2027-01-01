@@ -7,6 +7,7 @@ COMPONENTS = [
     'attribute_modifiers=[{type:"~armor",id:"~x",amount:1.0d,operation:"add_value"}]',
     'block_entity_data={id:"~chest"}',
     'blocks_attacks={block_sound:"~item.shield.block"}',
+    'block_transformer="~axe"',
     'can_break={blocks:"~stone"}',
     'can_place_on={blocks:["~stone","~dirt"]}',
     'cat/variant="~black"',
@@ -17,6 +18,8 @@ COMPONENTS = [
     'damage_resistant={types:"#~is_fire"}',
     'damage_type="~arrow"',
     'death_protection={death_effects:[{type:"~play_sound",sound:"~entity.pig.death"}]}',
+    'debug_stick_state={"~oak_log":"axis"}',
+    'dispense_behavior="~bone_meal"',
     'entity_data={id:"~pig"}',
     'equippable={slot:"head",equip_sound:"~item.armor.equip_iron",asset_id:"~iron"}',
     'instrument="~ponder_goat_horn"',
@@ -36,6 +39,7 @@ COMPONENTS = [
     'provides_trim_material="~iron"',
     'recipes=["~stick"]',
     'repairable={items:"~stick"}',
+    'sulfur_cube_content={id:"~stone"}',
     'suspicious_stew_effects=[{id:"~speed",duration:100}]',
     'tool={rules:[{blocks:"~stone",speed:2.0f}]}',
     'tooltip_display={hidden_components:["~lore"]}',
@@ -59,4 +63,8 @@ def cases(cmd, setup):
                 cmd('/data get entity @s Inventory[0].count', expect_result=6),
                 cmd('/execute if data entity @s Inventory[{components:{"minecraft:%s":%s}}]' % tuple(full.split('=', 1))),
                 cmd(f'/clear @s stone[{short}] 0', expect_result=6), cmd(f'/clear @s stone[{full}] 0', expect_result=6)]
+    table = ('{pools:[{rolls:1,entries:[{type:"item",name:"stone",'
+             'modifier:{type:"set_components",components:{"minecraft:item_model":"stick"}}}]}]}')
+    ops += [*setup('/clear @s', f'/loot give @s loot {table}', '/give @s stone[item_model="minecraft:stick"]'),
+            cmd('/data get entity @s Inventory[0].count', expect_result=2)]
     return ops + setup('/clear @s')

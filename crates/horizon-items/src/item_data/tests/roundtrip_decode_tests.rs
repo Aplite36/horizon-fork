@@ -62,9 +62,12 @@ fn component_ids_without_a_namespace_are_minecraft_ones() {
         r#"[can_break=[{blocks:["~stone","~dirt"]}]]"#,
         r#"[consumable={sound:"~a",on_consume_effects:[{type:"~remove_effects",effects:"~speed"}]}]"#,
         r#"[death_protection={death_effects:[{type:"~play_sound",sound:"~a"}]}]"#,
+        r#"[debug_stick_state={"~oak_log":"axis"}]"#,
+        r#"[equippable={slot:"head",equip_sound:{sound_id:"~a"}}]"#,
         r#"[kinetic_weapon={sound:"~a"}]"#,
         r#"[lodestone_tracker={target:{dimension:"~overworld",pos:[I;1,2,3]}}]"#,
         r#"[potion_contents={custom_effects:[{id:"~speed"}]}]"#,
+        r#"[potion_contents={custom_effects:[{id:"~speed",hidden_effect:{id:"~luck"}}]}]"#,
         r##"[provides_banner_patterns="#~pattern_item/creeper"]"##,
         r#"[suspicious_stew_effects=[{id:"~speed",duration:100}]]"#,
         r#"[trim={material:"~iron",pattern:"~sentry"}]"#,
@@ -86,6 +89,31 @@ fn component_ids_without_a_namespace_are_minecraft_ones() {
         })
     };
     assert_eq!(fox("\"red\""), Ok(Some(Tag::String("red".into()))));
+}
+
+#[test]
+fn a_mods_consume_effect_keeps_its_data_as_typed() {
+    let effect = r#"{type:"mymod:charge",sound:"ding",effects:["fast"]}"#;
+    let tag = command_components(&format!("[death_protection={{death_effects:[{effect}]}}]"));
+    let data = decode_components(Some(&tag.unwrap())).1.unwrap();
+    let kept = data.other("minecraft:death_protection").unwrap();
+    let Some(Tag::List(effects)) = kept.get("death_effects") else {
+        panic!("{kept:?}");
+    };
+    assert_eq!(effects[0].get("sound"), Some(&Tag::String("ding".into())));
+    assert_eq!(
+        effects[0].get("effects"),
+        Some(&Tag::List(vec![Tag::String("fast".into())]))
+    );
+}
+
+#[test]
+fn a_component_from_loot_equals_the_same_one_from_a_command() {
+    let tag = command_components(r#"[item_model="stick"]"#).unwrap();
+    let given = decode_components(Some(&tag)).1.unwrap();
+    let mut looted = StackData::default();
+    looted.set_loot_component("minecraft:item_model", &Some(Tag::String("stick".into())));
+    assert_eq!(looted, *given);
 }
 
 #[test]

@@ -55,6 +55,10 @@ def cases(cmd, setup):
                            f'{{Radius:3f,Duration:100,WaitTime:0,potion_contents:{contents}}}'),
                     {'op': 'tick', 'n': 25}, cmd('/data get entity @e[type=cow,limit=1] active_effects[0].id'),
                     *setup('/kill @e[type=!player]'), {'op': 'tick', 'n': 1}]
+        ops += [*setup(f'/summon cow {x + 8}.5 {y} {z + 8}.5 '
+                       f'{{NoAI:1b,Silent:1b,active_effects:[{{id:"{namespace}speed",duration:200}}]}}'),
+                cmd('/data get entity @e[type=cow,limit=1] active_effects[0].id'),
+                *setup('/kill @e[type=!player]'), {'op': 'tick', 'n': 1}]
         # Both spellings are the same item.
         ops += [*setup('/clear @s', f'/give @s splash_potion[potion_contents={swiftness},max_stack_size=16]',
                        '/give @s splash_potion[potion_contents={potion:"minecraft:swiftness"},max_stack_size=16]'),
