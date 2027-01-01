@@ -1,0 +1,2 @@
+horizon-client game::powder_snow_fall_tests::powder_snow_holds_a_cart_and_forgets_its_fall lib daily resources
+horizon-client game::powder_snow_fall_tests::powder_snow_holds_up_what_fell_far lib daily resources

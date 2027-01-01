@@ -66,6 +66,16 @@ pub trait ProjectileWorld {
     ) -> (Option<(Vec3, [i32; 3], [i32; 3])>, bool) {
         (self.clip(from, to), false)
     }
+    /// [`Self::clip`] for a projectile that has fallen `fall_distance`, which
+    /// powder snow stops after a fall over 2.5.
+    fn clip_falling(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        _fall_distance: f64,
+    ) -> Option<(Vec3, [i32; 3], [i32; 3])> {
+        self.clip(from, to)
+    }
     /// `Entity.isInWater` as `updateFluidInteraction` sets it: some water
     /// block's surface reaches the bottom of the box (deflated by 0.001).
     fn in_water(&self, bounds: Aabb) -> bool;
@@ -122,6 +132,11 @@ pub trait ProjectileWorld {
     /// or powder snow's speed multiplier, None for any other block.
     fn stuck_speed(&self, _p: [i32; 3]) -> Option<Vec3> {
         None
+    }
+    /// Whether a move by the box `start` enters a block at `p` that holds it
+    /// (`makeStuckInBlock`), which forgets its fall.
+    fn stuck_in(&self, _p: BlockPos, _fall_distance: f64, _start: Aabb, _movement: Vec3) -> bool {
+        false
     }
     /// [`put_out_by`](crate::block_contact::put_out_by) in this world.
     fn put_out_by(
