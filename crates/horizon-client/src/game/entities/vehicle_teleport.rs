@@ -491,6 +491,10 @@ impl Game<'_> {
                         to,
                         Vec3::new(own[0], own[1], own[2]),
                     );
+                    let own = match arrived {
+                        Some(_) => own,
+                        None => game.off_removed_vehicle(conn, own, to.y),
+                    };
                     game.level_teleports
                         .push(super::server_travel::LevelTeleport {
                             conn,
@@ -519,6 +523,16 @@ impl Game<'_> {
             Ok(Some(true))
         })
         .unwrap_or(Ok(Some(false)))
+    }
+
+    /// `LivingEntity.dismountVehicle` for the player `conn`, seated at `at`, whose vehicle at height `y`
+    /// was removed as it arrived in this level: an item that merged into a larger stack.
+    fn off_removed_vehicle(&self, conn: u32, at: Vec3, y: f64) -> Vec3 {
+        let Some(guest) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
+            return at;
+        };
+        let size = guest.dimensions();
+        self.removed_vehicle_dismount_point(at, size.width.into(), size.height.into(), y)
     }
 
     /// The players riding one of `vehicles`: their connection, position, rotation and mount.
@@ -603,7 +617,13 @@ impl Game<'_> {
             let (tag, state) = game
                 .take_vehicle_tree_transfer(root)
                 .ok_or("missing vehicle object tree")?;
-            let players = game.players_aboard(&tree);
+            let players: Vec<_> = (game.players_aboard(&tree).into_iter())
+                .map(|player| {
+                    let mount = game.level_entity(player.3 as i32);
+                    let height = mount.and_then(|t| game.target_position(t)).map(|at| at[1]);
+                    (player, height)
+                })
+                .collect();
             // The tree changes level, as `Entity.changeDimension` does.
             for id in &tree {
                 game.note_leave(*id, mod_api::LeaveReason::ChangedDimension, None);
@@ -644,7 +664,15 @@ impl Game<'_> {
                     rider.previous_head_pitch = pitch;
                 }
             }
-            for (conn, at, rotation, mount) in players {
+            for ((conn, at, rotation, mount), height) in players {
+                let vehicle = restored_objects.by_source.get(&mount).copied();
+                let at = match (vehicle, height) {
+                    (None, Some(y)) => {
+                        let off = game.off_removed_vehicle(conn, Vec3::new(at[0], at[1], at[2]), y);
+                        [off.x, off.y, off.z]
+                    }
+                    _ => at,
+                };
                 game.level_teleports
                     .push(super::server_travel::LevelTeleport {
                         conn,
@@ -652,7 +680,7 @@ impl Game<'_> {
                         from: None,
                         at,
                         rotation: Some(rotation),
-                        vehicle: restored_objects.by_source.get(&mount).copied(),
+                        vehicle,
                         hurt: None,
                     });
             }

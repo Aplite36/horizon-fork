@@ -615,15 +615,28 @@ fn a3(p: &[f64; 3]) -> Option<(f64, f64)> {
 }
 
 impl Game<'_> {
-    /// Route a mob or boat by its root (bottom vehicle, lead holder or fence knot).
-    /// A tree with a player stays here. Unlinked entities go by their own place.
-    fn mob_anchors(&self, pinned_gateway: &FxHashSet<u32>) -> FxHashMap<u32, Option<(f64, f64)>> {
-        let mut out = FxHashMap::default();
-        let mut ridden: FxHashSet<u32> = self
+    /// What the players ride, and what that rides in turn.
+    fn player_vehicles(&self) -> FxHashSet<u32> {
+        let mut vehicles: FxHashSet<u32> = self
             .lan
             .as_ref()
             .map(|h| h.hub.guests.iter().filter_map(|g| g.vehicle).collect())
             .unwrap_or_default();
+        for mut id in vehicles.iter().copied().collect::<Vec<_>>() {
+            while let Some(below) = self.passenger_vehicle(id)
+                && vehicles.insert(below)
+            {
+                id = below;
+            }
+        }
+        vehicles
+    }
+
+    /// Route a mob or boat by its root (bottom vehicle, lead holder or fence knot).
+    /// A tree with a player stays here. Unlinked entities go by their own place.
+    fn mob_anchors(&self, pinned_gateway: &FxHashSet<u32>) -> FxHashMap<u32, Option<(f64, f64)>> {
+        let mut out = FxHashMap::default();
+        let mut ridden = self.player_vehicles();
         // Entities waiting on a locally-owned End gateway arrival stay pinned here until their
         // exit chunk loads and resolves, rather than bouncing back to their source region.
         ridden.extend(pinned_gateway.iter().copied());
@@ -1215,11 +1228,7 @@ impl Game<'_> {
             .filter(|t| here.contains(t))
             .map(|t| (t, self.uuid_for(t)))
             .collect();
-        let pinned_vehicles: FxHashSet<u32> = self
-            .lan
-            .as_ref()
-            .map(|h| h.hub.guests.iter().filter_map(|g| g.vehicle).collect())
-            .unwrap_or_default();
+        let pinned_vehicles = self.player_vehicles();
         // The End fight's own dragon goes with the fight.
         let fight_dragon = self.fight_dragon_id();
         let chunks = &self.world.chunks;

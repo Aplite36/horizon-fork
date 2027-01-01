@@ -889,9 +889,12 @@ impl Game<'_> {
         let items: Vec<u32> = (self.dropped.iter().map(|item| item.id))
             .filter(|&item| by_source.values().any(|&id| id == item))
             .collect();
-        for item in items {
+        for &item in &items {
             self.merge_teleported_item(item);
         }
+        // A stack that went into a larger one is nobody's vehicle any more.
+        by_source
+            .retain(|_, id| !items.contains(id) || self.dropped.iter().any(|item| item.id == *id));
         Some(RestoredVehicleTree { root, by_source })
     }
 

@@ -132,6 +132,10 @@ impl Game<'_> {
         // not its box's.
         let (width, height) = match target {
             Target::Frame(_) | Target::Painting(_) => None,
+            Target::Falling(_) => (self.falling.iter().find(|f| f.id == id)).map(|f| {
+                let [width, height, _] = f.dims();
+                (width, height)
+            }),
             _ => self
                 .native_walk_entity(id)
                 .and_then(|handle| with_entity!(self, handle, e => e.portal_size())),

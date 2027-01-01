@@ -478,9 +478,7 @@ impl Game<'_> {
         } else if self.player_vehicle_seat(id).is_some() {
             self.get_off_seat();
         } else if let Some(y) = self.gone_seat_height(id) {
-            if self.native_may_leave(id) {
-                self.dismount_removed_vehicle(y);
-            }
+            self.dismount_removed_vehicle(y);
         } else {
             self.dismount_mount();
         }

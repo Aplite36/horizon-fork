@@ -157,8 +157,12 @@ impl Game<'_> {
             })
         }) {
             // A mod refused a projectile's travel in its flight (`may_leave_by`).
-            if let Some((_, None)) = self.portals.met.remove(&id) {
-                return;
+            match self.portals.met.remove(&id) {
+                Some((_, None)) => return,
+                Some((_, Some(_))) => {
+                    self.portals.carried_allowed.insert(id);
+                }
+                None => {}
             }
             let cooldown = self
                 .portals

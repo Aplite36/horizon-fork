@@ -471,7 +471,7 @@ impl Game<'_> {
                 })
                 .or_else(|| {
                     let target = self.level_entity(id as i32)?;
-                    Some(Box::new(self.object_entity(target)))
+                    Some(Box::new(self.unmounted_view_of(target, true)))
                 })
         });
         let slots = slots_asked.then(|| {
