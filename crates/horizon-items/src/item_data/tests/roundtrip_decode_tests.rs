@@ -65,11 +65,13 @@ fn component_ids_without_a_namespace_are_minecraft_ones() {
         r#"[debug_stick_state={"~oak_log":"axis"}]"#,
         r#"[equippable={slot:"head",equip_sound:{sound_id:"~a"}}]"#,
         r#"[kinetic_weapon={sound:"~a"}]"#,
+        r#"[lock={components:{"~damage_type":"~arrow"},predicates:{"~potion_contents":{potions:"~luck"}}}]"#,
         r#"[lodestone_tracker={target:{dimension:"~overworld",pos:[I;1,2,3]}}]"#,
         r#"[potion_contents={custom_effects:[{id:"~speed"}]}]"#,
         r#"[potion_contents={custom_effects:[{id:"~speed",hidden_effect:{id:"~luck"}}]}]"#,
         r##"[provides_banner_patterns="#~pattern_item/creeper"]"##,
         r#"[suspicious_stew_effects=[{id:"~speed",duration:100}]]"#,
+        r#"[use_remainder={id:"~stick",components:{"~item_model":"~a","!~lore":{}}}]"#,
         r#"[trim={material:"~iron",pattern:"~sentry"}]"#,
     ] {
         let decode = |namespace: &str| {

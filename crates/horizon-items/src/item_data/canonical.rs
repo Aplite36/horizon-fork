@@ -201,7 +201,64 @@ pub(super) fn with_full_ids(component: &str, value: &Tag) -> Tag {
     match component {
         "minecraft:consumable" => name_consume_effect_ids(&mut value, "on_consume_effects"),
         "minecraft:death_protection" => name_consume_effect_ids(&mut value, "death_effects"),
+        "minecraft:sulfur_cube_content" | "minecraft:use_remainder" => {
+            name_nested_ids(&mut value, "components", with_full_ids);
+        }
+        "minecraft:can_break" | "minecraft:can_place_on" | "minecraft:lock" => {
+            let predicates = match &mut value {
+                Tag::List(list) => list.as_mut_slice(),
+                one => std::slice::from_mut(one),
+            };
+            for predicate in predicates {
+                name_nested_ids(predicate, "components", with_full_ids);
+                name_nested_ids(predicate, "predicates", predicate_with_full_ids);
+            }
+        }
         _ => {}
+    }
+    value
+}
+
+/// Names the component ids in `field` in full, and with `value_ids` the ids in their values. A
+/// removal keeps its `!`.
+fn name_nested_ids(tag: &mut Tag, field: &str, value_ids: fn(&str, &Tag) -> Tag) {
+    let Some(Tag::Compound(components)) = tag.get_mut(field) else {
+        return;
+    };
+    *components = std::mem::take(components)
+        .into_iter()
+        .map(|(key, value)| {
+            let key = key.to_string_lossy();
+            let (prefix, id) = match key.strip_prefix('!') {
+                Some(id) => ("!", id),
+                None => ("", key.as_str()),
+            };
+            let id = horizon_world::datafix::dynamic::namespaced(id);
+            let value = value_ids(&id, &value);
+            (format!("{prefix}{id}").as_str().into(), value)
+        })
+        .collect();
+}
+
+/// `value` of the component predicate `id` with the ids it tests written in full.
+fn predicate_with_full_ids(id: &str, value: &Tag) -> Tag {
+    let paths: &[&str] = match id {
+        "minecraft:attribute_modifiers" => &[
+            "modifiers.contains.attribute",
+            "modifiers.contains.id",
+            "modifiers.count.test.attribute",
+            "modifiers.count.test.id",
+        ],
+        "minecraft:enchantments" | "minecraft:stored_enchantments" => &["enchantments"],
+        "minecraft:jukebox_playable" => &["song"],
+        "minecraft:potion_contents" => &["effects.contains.@", "effects.count.test.@", "potions"],
+        "minecraft:villager/variant" => &[""],
+        "minecraft:trim" => &["material", "pattern"],
+        _ => &[],
+    };
+    let mut value = value.clone();
+    for path in paths {
+        name_ids(&mut value, path);
     }
     value
 }
