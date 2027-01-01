@@ -883,6 +883,24 @@ impl Game<'_> {
             let Some((mut p, hit)) = self.broken_vehicle_retick(p, hit, &mut vehicle_winds) else {
                 continue;
             };
+            // `ThrowableProjectile.tick`, `AbstractHurtingProjectile.tick` and
+            // `AbstractArrow.stepMoveAndHit` move to the hit and run
+            // `applyEffectsFromBlocks` before `onHit` breaks the projectile.
+            if crate::game::entity::Entity::sweeps_blocks_inside(&p)
+                && !self
+                    .creatures
+                    .projectiles
+                    .iter()
+                    .any(|kept| kept.id == p.id)
+            {
+                use crate::game::block_ticks::{BodyContact, movement_record};
+                self.leaving_body_contacts(BodyContact {
+                    movement: movement_record(p.previous, p.position, false),
+                    bounds: Projectile::bounds(&p),
+                    arrow: p.arrow.is_some(),
+                    feet: None,
+                });
+            }
             // A player's arrow on another player lands as the victim's hurt.
             if let Some(victim) = self.projectile_pvp_victim(&p, hit) {
                 self.projectile_hits_player(&p, hit, victim)?;

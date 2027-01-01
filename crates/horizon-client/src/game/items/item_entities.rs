@@ -249,6 +249,12 @@ fn with_fire_answer<F: Fn(&ItemStack, &str) -> bool>(
     }
 }
 
+/// [`Game::entity_joined_this_pass`] from the ids it reads, for a caller that
+/// has lent the game out.
+pub(super) fn joined_this_pass(id: u32, ticked_through: u32, id_end: u32, last_id: u32) -> bool {
+    id > ticked_through && (id_end == 0 || id <= last_id)
+}
+
 impl Game<'_> {
     /// `Player.aiStep`'s `pickupArea`, shared by item and orb pickup:
     /// standing, the player's box inflated by (1, 0.5, 1); riding, the union
@@ -388,14 +394,18 @@ impl Game<'_> {
     /// Locally allocated IDs during the pass always lie in
     /// `(self.ticked_entities_through, self.next_entity]`.
     pub(super) fn entity_joined_this_pass(&self, id: u32) -> bool {
-        id > self.ticked_entities_through
-            && (self.regions.entity_id_end == 0 || id <= self.next_entity)
+        joined_this_pass(
+            id,
+            self.ticked_entities_through,
+            self.regions.entity_id_end,
+            self.next_entity,
+        )
     }
 
     /// An item that joined during this tick's entity pass: it first ticks on
     /// the next one.
     pub(super) fn joined_during_entity_pass(&self, id: u32) -> bool {
-        self.entity_joined_this_pass(id) || self.contact_drops.contains(&id)
+        self.entity_joined_this_pass(id)
     }
 
     /// Standalone item pass for fixtures and the tick benchmark. It uses
