@@ -56,6 +56,7 @@ def cases(cmd, setup):
     """`handleInteract`, `Wolf.mobInteract` and the others hold the entity, so they finish the click. The mob in the
     other level is a copy that the rest of the click does not change."""
     x0, y0, z0 = 8896, 250, 8224
+    sensor = f'{x0 + 5} {y0} {z0 + 8}'
     chunk = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-2, 3) for dz in range(-2, 3)]
     ops = [cmd(f'/forceload add {x0} {z0}', False), {'op': 'wait_chunks', 'chunks': chunk},
            cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', expect_result=256)]
@@ -66,6 +67,7 @@ def cases(cmd, setup):
             *setup(f'/execute in overworld run tp @s {x0 + 8}.5 {y0} {z0 + 11}.0', '/gamemode survival @s')]
     n = 0
     for leaves_on, mob, nbt, stack, clicks in CLICKS:
+        gear = 'equipment' in nbt and stack == 'shears'  # `Mob.shearItem` posts `GameEvent.SHEAR` either way
         # `beside` has a younger mob in the level, so that the level's list of mobs does not end with the one that leaves.
         for how in ('stays', 'leaves', 'leaves beside', *(['back'] if mob in ('wolf', 'cat') else [])):
             n += 1
@@ -78,8 +80,9 @@ def cases(cmd, setup):
                            f'PersistenceRequired:1b,Tags:[{tags}]{"," + nbt if nbt else ""}}}', expect_result=1))
             if 'beside' in how:
                 ops.append(cmd(f'/summon pig {x0 + 2}.5 {y0} {z0 + 2}.5 {{NoAI:1b,Silent:1b}}', expect_result=1))
-            ops += setup(f'/item replace entity @s weapon.mainhand with {stack}')
-            ops += [{'op': 'tick', 'n': 2}, *setup('/advancement revoke @s everything'),
+            ops += setup(f'/item replace entity @s weapon.mainhand with {stack}', *([f'/setblock {sensor} sculk_sensor'] if gear else []))
+            # A new sensor joins the listeners within ten ticks.
+            ops += [{'op': 'tick', 'n': 12 if gear else 2}, *setup('/advancement revoke @s everything'),
                     *setup(*(f'/scoreboard players set @s {SPACE}_{name} 0' for name in TRIGGERS))]
             # A mob that left takes no more clicks: a real packet names an entity of the player's level.
             at = f'/execute positioned {x0 + 8} {y0} {z0 + 8} if entity @e[type={mob},distance=..8]'
@@ -88,7 +91,9 @@ def cases(cmd, setup):
             ops += [cmd(f'/execute if entity @s[advancements={{{SPACE}:{name}_{view}=true}}]')
                     for name in ('tame', 'click') for view in VIEWS]
             ops += [cmd('/data get entity @s SelectedItem'), cmd('/execute if entity @e[type=item,distance=..8,limit=1]'), cmd(at),
-                    {'op': 'tick', 'n': 1}]
+                    {'op': 'tick', 'n': 4 if gear else 1}]
+            if gear:
+                ops += [cmd(f'/data get block {sensor} last_vibration_frequency'), *setup(f'/setblock {sensor} air')]
             ops += [cmd(f'/execute in the_nether run data get entity @e[type={mob},limit=1] {path}') for path in ('Owner', 'Sitting', 'equipment')]
             ops += setup('/execute as @e[type=!player] run tp @s ~ -200 ~', '/kill @e[type=!player]')
             ops.append({'op': 'tick', 'n': 2})

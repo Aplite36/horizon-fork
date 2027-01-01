@@ -911,10 +911,15 @@ impl Game<'_> {
             left.sit();
         }
     }
-    /// The end of `tryToTame` on pet `id`: entity event 7 or 6 (`spawnTamingParticles`), the save,
-    /// and the mods.
+    /// The end of `tryToTame` on pet `id`: entity event 7 or 6
+    /// (`TamableAnimal.spawnTamingParticles`), the save, and the mods.
     pub(super) fn pet_tried(&mut self, id: u32, tamed: bool) {
         let Some(index) = self.clicked_mob_index(id) else {
+            if tamed && let Some(pet) = self.clicked_mob_entity(id) {
+                let owner = self.native_acting_id();
+                let kind = crate::game::native_namespaced_id::namespaced(&pet.kind);
+                self.native_entity_tame(id, &kind, Some(owner));
+            }
             return;
         };
         self.mob_event_particles(id, if tamed { 7 } else { 6 });

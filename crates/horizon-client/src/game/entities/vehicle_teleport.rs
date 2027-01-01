@@ -119,7 +119,7 @@ pub(super) struct LeftMob {
 }
 
 impl LeftMob {
-    /// `TamableAnimal.setOrderedToSit(true)`.
+    /// The pet sits down after it left.
     pub(super) fn sit(&mut self) {
         if let Some(Tag::Compound(tag)) = &mut self.view.nbt {
             tag.insert("Sitting".into(), Tag::Byte(1));

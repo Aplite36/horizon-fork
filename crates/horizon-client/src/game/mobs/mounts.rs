@@ -290,27 +290,29 @@ impl Game<'_> {
         };
         let Some(stack) = stack else { return };
         self.damage_held_tool();
-        // A reward function of `item_durability_changed` that takes the mob to another level
-        // empties the stack (`Mob.removeAfterChangingDimensions`), so nothing drops here.
-        let Some(index) = self.clicked_mob_index(id) else {
-            return;
-        };
-        if slot == horizon_items::equipment::SADDLE {
-            self.mobs[index].set_saddle(None);
-        } else {
-            self.mobs[index].extra.set_body_stack(None);
+        let index = self.clicked_mob_index(id);
+        if let Some(index) = index {
+            if slot == horizon_items::equipment::SADDLE {
+                self.mobs[index].set_saddle(None);
+            } else {
+                self.mobs[index].extra.set_body_stack(None);
+            }
         }
         let context = self.who_context(Some(Who::Player), None);
         self.post_game_event("minecraft:shear", [at.x, at.y, at.z], context);
-        self.mob_equip_event(id, [at.x, at.y, at.z], false);
-        // Entity.spawnAtLocation(level, stack, offset): with the default pickup delay.
-        self.spawn_item_own(
-            stack.clone(),
-            [at.x + offset[0], at.y + offset[1], at.z + offset[2]],
-            10,
-        );
-        let target = self.mob_entity(&self.mobs[index]);
-        self.trigger_item_entity("minecraft:player_sheared_equipment", &stack, &target);
+        // A reward function of `item_durability_changed` that takes the mob to another level
+        // empties the stack (`Mob.removeAfterChangingDimensions`), so nothing drops here.
+        if let Some(index) = index {
+            self.mob_equip_event(id, [at.x, at.y, at.z], false);
+            // Entity.spawnAtLocation(level, stack, offset): with the default pickup delay.
+            self.spawn_item_own(
+                stack.clone(),
+                [at.x + offset[0], at.y + offset[1], at.z + offset[2]],
+                10,
+            );
+            let target = self.mob_entity(&self.mobs[index]);
+            self.trigger_item_entity("minecraft:player_sheared_equipment", &stack, &target);
+        }
         // Entity.playSound: on the mob's own source, nothing from a silent mob.
         if !silent {
             self.audio
