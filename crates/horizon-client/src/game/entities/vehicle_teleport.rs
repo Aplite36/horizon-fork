@@ -364,7 +364,9 @@ impl Game<'_> {
                 })
                 .unwrap_or_else(|| Err("general entity is no longer in its level".into()));
         }
-        if let Some(moved) = self.teleport_lone_across(target, destination, at, rotation, motion)? {
+        if let Some(moved) =
+            self.teleport_lone_across(target, destination, at, rotation, turn_riders, motion)?
+        {
             return Ok(Some(moved));
         }
         Ok(self
@@ -389,6 +391,7 @@ impl Game<'_> {
         destination: super::Dim,
         at: [f64; 3],
         rotation: Option<[f32; 2]>,
+        turn_riders: bool,
         motion: TeleportMotion,
     ) -> horizon_client::Result<Option<bool>> {
         let (Target::Item(id)
@@ -440,7 +443,8 @@ impl Game<'_> {
                 return Ok(Some(false));
             };
             game.native_leaves_flush();
-            let [yaw, pitch] = horizon_client::entity_nbt::rotation(&tag);
+            let before = horizon_client::entity_nbt::rotation(&tag);
+            let [yaw, pitch] = before;
             // PositionMoveRotation.calculateAbsolute: an axis the teleport
             // does not set keeps the entity's own, the pitch is clamped.
             let [yaw, pitch] = rotation.map_or([yaw, pitch], |[y, p]| {
@@ -480,7 +484,8 @@ impl Game<'_> {
             game.spawn_teleported_entity(Self::chunk_of(to), tag.into(), Some(state));
             let arrived = uuid.and_then(|uuid| game.vehicle_by_uuid(uuid));
             if let Some(from) = from {
-                for (conn, own, rotation, _) in players {
+                let turned = rotation.filter(|_| turn_riders);
+                for (conn, own, look, _) in players {
                     let own = passenger_destination(
                         Vec3::new(from[0], from[1], from[2]),
                         to,
@@ -492,7 +497,10 @@ impl Game<'_> {
                             dim: destination,
                             from: None,
                             at: [own.x, own.y, own.z],
-                            rotation: Some(rotation),
+                            rotation: Some(
+                                turned
+                                    .map_or(look, |after| passenger_rotation(before, after, look)),
+                            ),
                             vehicle: arrived,
                             hurt: None,
                         });

@@ -380,11 +380,6 @@ impl Game<'_> {
             && self.riding != Some(m.id)
             && (!self.guest_rides(m.id) || self.carries_riders())
     }
-    /// `Entity.canUsePortal(false)` for a primed TNT: it carries no mob.
-    pub(super) fn tnt_can_use_portal(&self, id: u32) -> bool {
-        // Id 0: not tracked yet, nothing to key its portal state by.
-        id != 0 && !self.mobs.iter().any(|m| m.extra.mount == Some(id))
-    }
     /// `canUsePortal(false)` of a boat or minecart: it is nobody's passenger;
     /// the mobs riding it, and on a server the players, cross with it.
     pub(super) fn vehicle_can_use_portal(&self, id: u32) -> bool {

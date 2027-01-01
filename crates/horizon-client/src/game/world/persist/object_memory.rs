@@ -880,6 +880,12 @@ impl Game<'_> {
         let prepared = self.prepare_vehicle_transfer(tag, tree)?;
         let mut by_source = HashMap::new();
         let root = self.restore_vehicle_transfer(prepared, &mut by_source)?;
+        // `PrimedTnt.teleport`.
+        for tnt in self.tnts.iter_mut() {
+            if by_source.values().any(|&id| id == tnt.id) {
+                tnt.used_portal = true;
+            }
+        }
         Some(RestoredVehicleTree { root, by_source })
     }
 
