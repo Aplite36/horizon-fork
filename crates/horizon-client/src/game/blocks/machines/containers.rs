@@ -378,9 +378,13 @@ impl Containers<'_> {
             container: None,
         })
     }
-    /// `HopperBlockEntity.getBlockContainer` at its insertion target only.
+    /// `HopperBlockEntity.getBlockContainer`, for what hoppers, droppers and crafters reach.
     /// Pots keep their authoritative slot in the chunk's saved tag.
     fn hopper_insertion_view(&self, pos: Pos) -> Option<View> {
+        // `EnderChestBlockEntity` is no `Container`: the items are the player's.
+        if self.name(self.world.block(pos.0, pos.1, pos.2)) == "minecraft:ender_chest" {
+            return None;
+        }
         self.view(pos, false).or_else(|| self.saved_pot_view(pos))
     }
     /// The `ContainerSingleItem` slot for hopper insertion: only a saved pot
