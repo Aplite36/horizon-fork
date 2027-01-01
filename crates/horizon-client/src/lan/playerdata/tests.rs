@@ -1183,9 +1183,9 @@ fn a_saved_burn_and_fall_come_back() {
 }
 
 /// The file's `HurtTime`, `DeathTime` and `SleepTimer` are the live ones, not those it was
-/// loaded with, and they come back.
+/// loaded with, and the first two come back.
 #[test]
-fn saved_hurt_death_and_sleep_times_come_back() {
+fn live_hurt_death_and_sleep_times_are_saved() {
     let mut g = guest();
     g.saved = Some(Tag::compound([
         ("HurtTime", Tag::Short(9)),
@@ -1202,7 +1202,7 @@ fn saved_hurt_death_and_sleep_times_come_back() {
     assert_eq!(tag.get("HurtTime"), Some(&Tag::Short(4)));
     assert_eq!(tag.get("DeathTime"), Some(&Tag::Short(15)));
     assert_eq!(tag.get("SleepTimer"), Some(&Tag::Short(7)));
-    assert_eq!((back.death_time, back.sleep_timer), (15, 7));
+    assert_eq!(back.death_time, 15);
     assert_eq!(back.loaded_body, g.loaded_body);
 }
 

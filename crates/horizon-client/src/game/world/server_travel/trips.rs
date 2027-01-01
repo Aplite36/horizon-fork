@@ -76,6 +76,7 @@ impl Game<'_> {
                     g.carried_hurt_time = 0;
                     if let Some(m) = g.motion.as_mut() {
                         m.health.tick_count = 0;
+                        m.health.hurt.hurt_time = 0;
                     }
                 });
             }

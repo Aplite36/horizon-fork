@@ -446,7 +446,6 @@ pub fn apply(guest: &mut Guest, level: &Level, prototypes: &crate::item_data::It
             .and_then(|t| crate::save::number(t.get(key)))
             .unwrap_or(default) as i32
     };
-    guest.sleep_timer = short("SleepTimer", 0).max(0) as u32;
     // `tickDeath` removes a body saved at 20 or more on its next tick, as at 20.
     guest.death_time = short("DeathTime", 0).clamp(0, 19) as u32;
     // Entity.load: a component of Motion over 10 blocks a tick reads as 0.
