@@ -616,6 +616,12 @@ impl Game<'_> {
     pub(super) fn guest_tick_death(&mut self, gi: usize) {
         let removed = self.lan.as_mut().and_then(|host| {
             host.hub.guests.update(gi, |guest| {
+                // LivingEntity.baseTick: `hurtTime` counts down on a dead body too.
+                if let Some(body) = guest.motion.as_mut()
+                    && body.health.hurt.hurt_time > 0
+                {
+                    body.health.hurt.hurt_time -= 1;
+                }
                 if !guest.tick_death() || guest.death_time != 20 {
                     return None;
                 }
@@ -1123,12 +1129,14 @@ impl Game<'_> {
             .map(|p| p.bounds())
     }
 
-    /// The fence of the knot whose entity id is `id` (`lan_assign_ids`).
+    /// The fence of the knot whose entity id is `id`, whatever made the knot.
     pub(super) fn knot_at_id(&self, id: i32) -> Option<[i32; 3]> {
         self.knot_ids
             .iter()
-            .find(|&(_, &knot)| knot as i32 == id)
-            .map(|(&fence, _)| fence)
+            .map(|(&fence, &knot)| (knot, fence))
+            .chain(self.summoned_knots())
+            .find(|&(knot, _)| knot as i32 == id)
+            .map(|(_, fence)| fence)
     }
 
     /// `ServerGamePacketListenerImpl.handleUseItemOn` for guest `conn` (at `gi`) clicking

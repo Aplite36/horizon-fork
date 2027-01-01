@@ -504,6 +504,7 @@ impl<'a> Game<'a> {
             server_trips: Vec::new(),
             level_teleports: Vec::new(),
             clicked_mob: None,
+            left_entities: Vec::new(),
             teleport_notes: Vec::new(),
             levels: Default::default(),
             level_pass: Default::default(),
@@ -649,6 +650,7 @@ impl<'a> Game<'a> {
             loop_states: Default::default(),
             creative_screen: prepared.creative_screen,
             creative_narration: Default::default(),
+            slot_rules: Default::default(),
             creative_features: Arc::default(),
             creative_ignore_text: false,
             control: None,
@@ -1101,6 +1103,10 @@ pub(crate) fn run_with(
             horizon_client::options_file::V::Bool(false),
         );
         early_settings.save(&Game::options_path());
+        // A session an agent drives keeps the size it asked for.
+        if options.agent_session.is_none() {
+            options.window_size = window_size(&early_settings, options.window_size);
+        }
     }
     // Minecraft's constructor opens the narrator; a server has none.
     if options.execution_role.is_client() && options.agent_session.is_none() {

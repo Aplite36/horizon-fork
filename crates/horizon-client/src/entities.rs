@@ -152,6 +152,7 @@ mod fluids;
 mod item_damage;
 pub use item_damage::ItemHits;
 mod item_environment;
+pub use item_environment::ItemSurroundings;
 mod item_fall;
 mod item_fire;
 mod item_merge;
@@ -178,7 +179,6 @@ pub use experience_orb::{ORB_QUAD, ORB_QUAD_SCALE};
 use experience_orb::{OrbLava, orb_lava_contacts};
 pub use hanging::dye_index;
 use item_entity::ItemWater;
-pub(crate) use lava_cauldron::lava_cauldron_contact;
 #[cfg(test)]
 pub(crate) use lava_cauldron::lava_cauldron_contacts;
 pub use lava_cauldron::{swept_lava_cauldrons, touches_lava_cauldron};
@@ -322,11 +322,16 @@ pub fn water_splash_effect(
 #[derive(Debug)]
 pub struct ItemEnvironmentTick {
     pub alive: bool,
-    pub lava_hurt: bool,
+    /// The `Entity.lavaHurt` hits the item took, and whether the last of them destroyed it.
+    pub lava_hits: u32,
+    pub lava_killed: bool,
+    /// The powder snow and the filled cauldrons that put the burning item out, each to melt or
+    /// to lose a level for it (`runBefore(EXTINGUISH)`).
+    pub put_out_by: Vec<BlockPos>,
     /// The `entity_damage` events its block hits post at its own position
     /// (`ItemEntity.hurtServer`).
     pub damage_events: u32,
-    /// `Entity.applyEffectsFromBlocks` put the burning item out: water or rain
+    /// `Entity.applyEffectsFromBlocks` put the burning item out: a block or rain
     /// cleared its fire after it had burned, so the hiss plays.
     pub extinguished: bool,
     /// `ItemStack.onDestroyed` of the damage that emptied the health: the
@@ -438,6 +443,9 @@ pub struct ExperienceOrb {
     pub fire_ticks: i32,
     /// `Entity.fallDistance` (`fall_distance` in its save).
     pub fall_distance: f64,
+    /// `Entity.stuckSpeedMultiplier`: set after a move by the cobweb or powder snow
+    /// the orb is in, scales (and stops) the next one.
+    pub stuck: Vec3,
     /// What `entity_size` answered for its standing pose and vanilla size (`EntityEvent.Size`):
     /// `dims` and `bounds` use it while it holds.
     pub size_answer: Option<crate::pose::SizeAnswer>,
@@ -454,11 +462,15 @@ pub struct OrbMove {
     /// `EntityFluidInteraction` at the start of the tick.
     pub in_water: bool,
     pub in_lava: bool,
-    /// A bubble column the orb is inside reset its fall before the drop
-    /// (`Entity.onInsideBubbleColumn`).
+    /// A bubble column, cobweb or powder snow the orb is inside reset its fall before
+    /// the drop (`Entity.onInsideBubbleColumn`, `Entity.makeStuckInBlock`).
     pub reset_fall: bool,
-    /// `LavaCauldronBlock.entityInside` queued `CLEAR_FREEZE`.
+    /// A lava cauldron or a fire block queued `CLEAR_FREEZE`.
     pub clear_freeze: bool,
+    /// `Entity.isOnFire` before the block effects, which the extinguish sound compares.
+    pub was_on_fire: bool,
+    /// The cactus blocks the move met, each of which hurts the orb.
+    pub cactuses: usize,
 }
 
 /// `Entity.moveTowardsClosestSpace` from the middle of an entity's box
@@ -721,6 +733,8 @@ pub struct ArmorStand {
     /// `Entity.stuckSpeedMultiplier`: set by a cobweb or powder snow the stand is in
     /// ([`ArmorStand::stick_in_blocks`]), it scales the next move once and stops it.
     pub stuck: Vec3,
+    /// A lit campfire set it alight this tick (`Entity.igniteForTicks`, which clears the freeze).
+    pub campfire_lit: bool,
     /// Last equipment seen by `collectEquipmentChanges`; not saved to NBT.
     pub enchantment_equipment: horizon_items::equipment::Equipment,
     /// What Soul Speed in each slot adds to its `movement_efficiency` while it is active there

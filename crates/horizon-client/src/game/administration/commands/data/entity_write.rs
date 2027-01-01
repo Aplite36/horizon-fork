@@ -49,6 +49,38 @@ fn entity_data_errors(tag: &Tag) -> Vec<String> {
 }
 
 impl Game<'_> {
+    /// `old` after `Entity.load` of `tag`, with its live attribute map.
+    pub(in crate::game) fn reloaded_mob(
+        &self,
+        tag: &Tag,
+        old: &horizon_client::mobs::Mob,
+    ) -> Option<horizon_client::mobs::Mob> {
+        let mut new = entity_nbt::reload_mob_from_nbt(
+            tag,
+            self.res.mob_types(),
+            old,
+            Some(&self.pack.assets.registry),
+        )?;
+        let live = old
+            .extra
+            .live
+            .reloaded(
+                &new.extra.live,
+                &self.motion.attributes,
+                &new.kind.id,
+                || {
+                    entity_nbt::attribute_entries(&new)
+                        .into_iter()
+                        .map(|(_, entry)| entry)
+                        .collect()
+                },
+            )
+            .ok()?;
+        if let Some(live) = live {
+            new.extra.live = live;
+        }
+        Some(new)
+    }
     /// `Entity.load` of new data (`EntityDataAccessor.setData`): the entity is
     /// rebuilt from its compound, keeping its id and UUID. Also what
     /// `TypedEntityData.loadInto` is: a spawn egg's data on the mob it spawned.
@@ -71,6 +103,10 @@ impl Game<'_> {
                 c.remove(&"CustomName".into());
             }
         }
+        if self.left_entity(t).is_some() {
+            self.load_left_entity(t, tag);
+            return Ok(());
+        }
         match t {
             // EntityDataAccessor.setData: players can't be modified, guests neither.
             Target::Player | Target::Guest(_) => {
@@ -85,31 +121,7 @@ impl Game<'_> {
                     "id",
                     Tag::String(resident.kind.id.as_str().into()),
                 );
-                let mut new = entity_nbt::reload_mob_from_nbt(
-                    &tag,
-                    self.res.mob_types(),
-                    resident,
-                    Some(&self.pack.assets.registry),
-                )
-                .ok_or_else(stale)?;
-                if let Some(live) = resident
-                    .extra
-                    .live
-                    .reloaded(
-                        &new.extra.live,
-                        &self.motion.attributes,
-                        &new.kind.id,
-                        || {
-                            entity_nbt::attribute_entries(&new)
-                                .into_iter()
-                                .map(|(_, entry)| entry)
-                                .collect()
-                        },
-                    )
-                    .map_err(|_| stale())?
-                {
-                    new.extra.live = live;
-                }
+                let mut new = self.reloaded_mob(&tag, resident).ok_or_else(stale)?;
                 // AbstractChestedHorse.readAdditionalSaveData creates a new
                 // inventory even when this reload leaves its size unchanged.
                 let species = new.species();
@@ -131,6 +143,7 @@ impl Game<'_> {
                 // Applied to the credit map after the slot borrow ends.
                 let mut merged_player_hurt: Option<(Option<[i32; 4]>, i32)> = None;
                 let mut was_baby = false;
+                let mut lost_lead = None;
                 if let Some(slot) = self.mobs.iter_mut().find(|m| m.id == id) {
                     was_baby = slot.is_baby();
                     // LivingEntity.readAdditionalSaveData only replaces a decoded
@@ -147,6 +160,10 @@ impl Game<'_> {
                     horizon_client::mobs::armor::ensure_pending(slot, &self.motion.attributes);
                     let old = horizon_client::join_seq::store_back(slot, new);
                     slot.needs_sync = old.needs_sync || old.no_gravity != slot.no_gravity;
+                    // `Leashable.readLeashData`: data without a lead removes the live one.
+                    if slot.extra.leash.is_none() && slot.extra.leash_pending.is_none() {
+                        lost_lead = old.extra.leash;
+                    }
                     // Entity.load does not replace the live passenger graph or
                     // the runtime seating state, even for an off-level vehicle.
                     slot.extra.mount = old.extra.mount;
@@ -236,6 +253,8 @@ impl Game<'_> {
                     // LivingEntity.lastEquipmentItems is runtime state Entity.load
                     // keeps: the next tick swaps the archetype modifiers.
                     slot.extra.adopted_body = old.extra.adopted_body;
+                    // `Entity.load` keeps the live box: a written scale sizes it at the next tick.
+                    slot.extra.model_scale = old.extra.model_scale;
                     slot.age = old.age;
                     slot.previous = slot.position;
                     // Wolf.readAdditionalSaveData initializes persistent anger at
@@ -271,6 +290,7 @@ impl Game<'_> {
                 } else if merged_player_hurt.is_some() {
                     self.last_hurt_by_player.remove(&id);
                 }
+                self.notify_knot_leashee_removed(lost_lead, id);
                 // `AgeableMob.readAdditionalSaveData` ends in `setAge`.
                 if was_baby {
                     self.leave_outgrown_boat(id);
@@ -291,6 +311,7 @@ impl Game<'_> {
                 let slot = &self.others[i];
                 let mut new = Self::other_from_nbt(&mut tag, id, &slot.kind).ok_or_else(stale)?;
                 new.join = slot.join;
+                let from = slot.position;
                 if new.eye.is_some() {
                     self.clean_saved_stack(&mut tag, "Item");
                 }
@@ -299,6 +320,7 @@ impl Game<'_> {
                     "minecraft:block_display" | "minecraft:item_display" | "minecraft:text_display"
                 );
                 self.others.update(i, |slot| *slot = new);
+                self.summoned_knot_moved(id, from.components().map(|v| v.floor() as i32));
                 // `EntityDataAccessor.setData` keeps the entity's UUID.
                 set_key(&mut tag, "UUID", Tag::IntArray(self.uuid_for(id).to_vec()));
                 if is_display {
@@ -356,6 +378,8 @@ impl Game<'_> {
                     new.fall_fly_ticks = slot.fall_fly_ticks;
                     // Keep the live tick count (not saved), including the effect phase.
                     new.age = slot.age;
+                    // And the live box: a written scale sizes it at the next tick.
+                    new.scale = slot.scale;
                     // Entity.load on a live stand does not overwrite its current body yaw.
                     new.body_yaw = slot.body_yaw;
                     new.previous_body_yaw = slot.previous_body_yaw;
@@ -865,6 +889,10 @@ impl Game<'_> {
     /// Writes `t`'s `Tags`; false when its kind keeps no saved compound to
     /// write them to.
     pub(in crate::game) fn set_entity_tags(&mut self, t: Target, tags: &[String]) -> bool {
+        if let Some(left) = self.left_entity_mut(t) {
+            set_tags(&mut left.nbt, tags);
+            return true;
+        }
         if let Target::Falling(id) = t {
             let uuid = self.uuid_for(id);
             let Some(i) = self.falling.iter().position(|f| f.id == id) else {
@@ -902,18 +930,23 @@ impl Game<'_> {
         let Some(raw) = self.raw_mut(t) else {
             return false;
         };
-        // `Entity.saveWithoutId` writes `Tags` only for a nonempty live set:
-        // removing the last tag leaves no key.
-        if tags.is_empty() {
-            if let Tag::Compound(map) = raw {
-                map.remove(&"Tags".into());
-            }
-            return true;
-        }
-        // `Entity.entityTags` is a HashSet, saved in its iteration order.
-        let list = tags.iter().map(|s| Tag::String(s.as_str().into()));
-        let list = horizon_client::fastutil_order::hash_set_order(list, Tag::string_hash);
-        set_key(raw, "Tags", Tag::List(list));
+        set_tags(raw, tags);
         true
     }
+}
+
+/// Writes the command tags of `Entity.saveWithoutId` into `raw`.
+fn set_tags(raw: &mut Tag, tags: &[String]) {
+    // `Entity.saveWithoutId` writes `Tags` only for a nonempty live set:
+    // removing the last tag leaves no key.
+    if tags.is_empty() {
+        if let Tag::Compound(map) = raw {
+            map.remove(&"Tags".into());
+        }
+        return;
+    }
+    // `Entity.entityTags` is a HashSet, saved in its iteration order.
+    let list = tags.iter().map(|s| Tag::String(s.as_str().into()));
+    let list = horizon_client::fastutil_order::hash_set_order(list, Tag::string_hash);
+    set_key(raw, "Tags", Tag::List(list));
 }

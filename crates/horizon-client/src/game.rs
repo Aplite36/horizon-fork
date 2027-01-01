@@ -5,7 +5,8 @@ use key_codes::{
     glfw_button, glfw_modifiers, keyboard_button,
 };
 use loading_screen::{
-    App, Loading, leave_fullscreen_after, missing_resources, run_event_loop, unclean_start_recovery,
+    App, Loading, leave_fullscreen_after, missing_resources, run_event_loop,
+    unclean_start_recovery, window_size,
 };
 use motion_ids::{motion_at, motion_block_entity};
 #[cfg(any(test, feature = "commands-bench", feature = "mob-tick-bench"))]
@@ -1990,6 +1991,8 @@ struct Game<'a> {
     /// The mob that the click in progress is on, and what it left behind when a reward function
     /// took it to another level (`mob_took_click`).
     clicked_mob: Option<(u32, Option<Box<vehicle_teleport::LeftMob>>)>,
+    /// The entities that running command sources still name after they left their level.
+    left_entities: commands::left_entities::LeftEntities,
     /// Teleports a command made inside a level, for `native_player_teleported`
     /// once the player's move has reached their client (`leave_guest`).
     teleport_notes: Vec<server_travel::TeleportNote>,
@@ -2254,6 +2257,7 @@ struct Game<'a> {
     loop_states: published_loops::LoopStates,
     creative_screen: resource_loader::GameCreative,
     creative_narration: creative_screen::CreativeNarration,
+    slot_rules: slot_narration::SlotRules,
     creative_features: Arc<[String]>,
     /// `CreativeModeInventoryScreen.ignoreTextInput`: the chat key opened the
     /// search tab, so the letter it carries is not typed into the box.

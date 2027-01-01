@@ -6,6 +6,10 @@ impl Game<'_> {
         let _ = self.in_target_level(t, |g| g.kill_target_in_level(t));
     }
     pub(super) fn kill_target_in_level(&mut self, t: Target) {
+        // Only the entity that stayed behind dies (`LivingEntity.die` ignores a removed one).
+        if self.left_entity(t).is_some() {
+            return;
+        }
         // Entity.kill (BlockAttachedEntity.kill; ArmorStand's generic_kill hit,
         // which bypasses its invulnerability; a vehicle is no LivingEntity):
         // removed, then ENTITY_DIE by the entity itself. Mobs post theirs as
@@ -170,6 +174,7 @@ impl Game<'_> {
             }
             Target::Other(id) => {
                 self.others.retain(|o| o.id != id);
+                self.summoned_knot_removed(id);
                 self.forget_destroyed_entity(id);
             }
             Target::Fangs(id) => self.fangs.list.retain(|f| f.id != id),

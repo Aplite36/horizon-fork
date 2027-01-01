@@ -55,7 +55,7 @@ struct StandTickPass {
     obstacle_free: Option<bool>,
     dead: Vec<(u32, &'static str)>,
     expired: Vec<u32>,
-    /// Stands whose travel moved them this pass, by id.
+    /// Stands whose travel moved them this pass, or whose scale changed, by id.
     moved: Vec<u32>,
     /// `EntityTypeTags.POWDER_SNOW_WALKABLE_MOBS` membership for armor stands,
     /// asked once per pass.
@@ -439,8 +439,11 @@ impl Game<'_> {
                 }
             }
             let at = self.armor_stands[i].position;
-            if self.stand_steps_on_ore(i).is_none() {
+            let Some(i) = self.stand_steps_on_ore(i) else {
                 return Ok(());
+            };
+            if self.refresh_stand_scale(i) {
+                pass.moved.push(id);
             }
             self.entity_section_step(id, [at.x, at.y, at.z], [at.x, at.y, at.z]);
             self.native_tick_post_one(round, id, "minecraft:armor_stand");
@@ -609,6 +612,15 @@ impl Game<'_> {
         let id = self.armor_stands[i].id;
         let saved = ["minecraft:on_fire", "minecraft:in_fire"]
             .map(|damage| self.saved_refuses_damage(id, damage, false));
+        let a = &self.armor_stands[i];
+        // Burning as the tick's block effects begin (after `baseTick`'s countdown).
+        let was_on_fire = a.fire_ticks > 1;
+        let near_campfire =
+            a.lit_campfires(&self.world, self.res.facts(), &self.pack.assets.registry) > 0;
+        // `LivingEntity.isInvulnerableTo`: Frost Walker boots refuse a campfire.
+        let refuses_campfire = near_campfire
+            && (self.saved_refuses_damage(id, "minecraft:campfire", false)
+                || self.stand_immune_to_damage(i, "minecraft:campfire", None));
         let tags = world_items!(self);
         let registry = &self.pack.assets.registry;
         let block_registries = &self.pack.block_registries;
@@ -618,10 +630,10 @@ impl Game<'_> {
             self.res.facts(),
             registry,
             |world, damage| {
-                let vanilla = if damage == "minecraft:on_fire" {
-                    saved[0]
-                } else {
-                    saved[1]
+                let vanilla = match damage {
+                    "minecraft:on_fire" => saved[0],
+                    "minecraft:campfire" => refuses_campfire,
+                    _ => saved[1],
                 };
                 let source = horizon_client::health::HurtSource {
                     damage_type: damage,
@@ -646,7 +658,7 @@ impl Game<'_> {
         }
         // Thawing and powder snow act on the stand whatever its key: a stand they touched
         // is not at rest.
-        loud |= self.armor_stand_powder_snow_tick(i, freezing_tick);
+        loud |= self.armor_stand_powder_snow_tick(i, freezing_tick, was_on_fire);
         // `LivingEntity.tick`, after `aiStep`: the glide count follows the flag.
         {
             let a = &mut self.armor_stands[i];
@@ -669,7 +681,8 @@ impl Game<'_> {
         } else {
             None
         };
-        if self.armor_stands[i].previous != self.armor_stands[i].position {
+        let resized = self.refresh_stand_scale(i);
+        if resized || self.armor_stands[i].previous != self.armor_stands[i].position {
             pass.moved.push(self.armor_stands[i].id);
         }
         let (id, from, to) = section_step;
@@ -687,6 +700,37 @@ impl Game<'_> {
             }
         }
         Ok(())
+    }
+    /// `LivingEntity.onAttributeUpdated(SCALE)`, at the end of the stand's tick: a changed
+    /// `minecraft:scale` rebuilds its box. `ArmorStand.refreshDimensions` keeps its position.
+    /// Returns whether the box changed.
+    fn refresh_stand_scale(&mut self, i: usize) -> bool {
+        const SCALE: &str = "minecraft:scale";
+        const STAND: &str = "minecraft:armor_stand";
+        if self.remote.is_some() || self.options.execution_role.is_client() {
+            return false;
+        }
+        let (catalog, a) = (&self.motion.attributes, &self.armor_stands[i]);
+        let scale = if a.live.built().is_some() || a.live.unbuilt_names(SCALE) {
+            let kind = horizon_world::attribute_map::ValueKind::Computed;
+            a.live.read(catalog, STAND, SCALE, kind, Vec::new)
+        } else {
+            catalog
+                .id(SCALE)
+                .and_then(|id| catalog.default_base(STAND, id))
+        }
+        .unwrap_or(1.0) as f32;
+        // Looked at without a `&mut`, which the list counts as a touch.
+        if a.scale == scale {
+            return false;
+        }
+        let a = &mut self.armor_stands[i];
+        a.scale = scale;
+        // The key of a resting stand does not hold its box.
+        a.rest = None;
+        // `refreshDimensions` asks a mod for the size again.
+        self.native_armor_stand_sizes();
+        true
     }
     /// The step of `Entity.applyEffectsFromBlocks` on redstone ore for stand `i`. Returns where the
     /// stand is listed afterwards: a mod's hook on the ore's change may have removed it.
@@ -811,7 +855,20 @@ impl Game<'_> {
     /// `TicksFrozen` is its loaded tag's, as its `Air` is. Freeze damage needs
     /// nothing here: `ArmorStand.hurtServer` ignores it. True when the stand was in snow or
     /// frozen, a tick that is not a fixed point (see `stand_rest_key`).
-    fn armor_stand_powder_snow_tick(&mut self, i: usize, freezing_tick: bool) -> bool {
+    ///
+    /// Before that, what puts a fire out (`EXTINGUISH`, then `isInRain`) puts out a burning
+    /// stand, which hisses if it came into the block effects burning (`was_on_fire`).
+    fn armor_stand_powder_snow_tick(
+        &mut self,
+        i: usize,
+        freezing_tick: bool,
+        was_on_fire: bool,
+    ) -> bool {
+        let a = &self.armor_stands[i];
+        let (at, bounds) = (a.position, a.bounds());
+        let wet = a.fire_ticks > 0
+            && !Entity::no_physics(a, a.no_physics)
+            && (self.bounds_in_water(bounds) || self.in_rain(at, bounds.max_position().y));
         let facts = self.res.facts();
         let a = &self.armor_stands[i];
         let snow = if Entity::no_physics(a, a.no_physics) {
@@ -821,26 +878,34 @@ impl Game<'_> {
                 &*facts.get(self.world.block(p.x, p.y, p.z)).name == "minecraft:powder_snow"
             })
         };
-        let put_out_by = if a.fire_ticks > 0 && !Entity::no_physics(a, a.no_physics) {
+        let out = if a.fire_ticks > 0 && !Entity::no_physics(a, a.no_physics) {
             let registry = &self.pack.assets.registry;
-            let fall = a.enchantment_fall_distance;
-            horizon_client::block_contact::put_out_by(
+            let (world, fluids) = (&self.world, &self.res.motion().fluids);
+            horizon_client::block_contact::put_out_along(
                 a.previous,
                 a.position,
+                a.position.subtract(a.previous),
                 a.bounds(),
-                fall,
-                |p| registry.state(self.world.block(p.x, p.y, p.z)),
+                a.enchantment_fall_distance,
+                // A campfire hurts, and so lights, before any of the move's effects run.
+                was_on_fire || a.campfire_lit,
+                |p, start, delta| {
+                    horizon_client::block_contact::ignites(world, facts, fluids, p, start, delta)
+                },
+                |p| registry.state(world.block(p.x, p.y, p.z)),
             )
         } else {
-            Vec::new()
+            Default::default()
         };
-        if !put_out_by.is_empty() {
-            let at = [a.position.x, a.position.y, a.position.z];
-            self.armor_stands[i].fire_ticks = 0;
-            for pos in put_out_by {
+        if let Some(fire) = wet.then_some(0).or(out.fire) {
+            let id = a.id;
+            self.armor_stands[i].fire_ticks = fire;
+            for pos in out.blocks {
                 self.put_out_by_block(pos);
             }
-            self.extinguish_sound(at);
+            if fire == 0 && was_on_fire && !self.entity_silent(id) {
+                self.extinguish_sound([at.x, at.y, at.z]);
+            }
         }
         let a = &self.armor_stands[i];
         let id = a.id;

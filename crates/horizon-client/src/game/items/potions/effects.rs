@@ -356,10 +356,18 @@ impl Game<'_> {
         }
     }
     pub(super) fn apply_effect_action(&mut self, action: EffectAction) {
-        self.apply_effect_action_by(action, 0);
+        self.apply_effect_action_by(action, 0, false);
     }
-    /// [`Self::apply_effect_action`] of an effect the entity `causing` put on them (0 for none).
-    fn apply_effect_action_by(&mut self, action: EffectAction, causing: i32) {
+    /// [`Self::apply_effect_action`] of an effect the entity `causing` put on them (0 for none);
+    /// `living_cause` when that is a mob, whose damage the difficulty scales
+    /// (`DamageSource.scalesWithDifficulty`). True when it hurt them in a way that knocks back,
+    /// which the caller does, as it knows from where.
+    fn apply_effect_action_by(
+        &mut self,
+        action: EffectAction,
+        causing: i32,
+        living_cause: bool,
+    ) -> bool {
         let action = match action {
             EffectAction::Heal(mut amount) => {
                 if let Some(player) = self.player.as_ref() {
@@ -377,7 +385,7 @@ impl Game<'_> {
                         &mut cancel,
                     );
                     if cancel {
-                        return;
+                        return false;
                     }
                     horizon_client::hunger::native_living_heal_cause(
                         &self.loop_context,
@@ -393,9 +401,10 @@ impl Game<'_> {
         let rules = self.world.health_rules;
         let Some(p) = self.player.as_mut() else {
             self.combat.forget_noted(false);
-            return;
+            return false;
         };
         let mut shoulders_to_remove = false;
+        let mut knockback = false;
         match action {
             EffectAction::Heal(amount) => {
                 let max = p.attribute("minecraft:max_health").unwrap_or(20.0) as f32;
@@ -415,12 +424,13 @@ impl Game<'_> {
                         id,
                         amount,
                         None,
-                        false,
+                        living_cause,
                         causing,
                         false,
                     )
                 {
                     shoulders_to_remove = o.shoulders_to_remove;
+                    knockback = o.knockback;
                 }
                 let recorded =
                     super::combat::hit_recorded(p.events.get(events_before..), source_id);
@@ -470,6 +480,7 @@ impl Game<'_> {
             }
         }
         self.wake_hurt_sleeper();
+        knockback
     }
     /// The local player's effects (`tick_mob_effects`), then the potions
     /// in flight, which a server without a local player still has. A frozen

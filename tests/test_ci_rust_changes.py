@@ -60,6 +60,16 @@ class RustChangesTests(unittest.TestCase):
         # Plain documentation still selects nothing, the book's own pages included.
         self.assertFalse(needs_rust(["docs/setup.md", "docs/modding/src/introduction.md", "README.md"]))
 
+    def test_documentation_read_by_rust_tests_selects_rust(self):
+        for path in [
+            "docs/hosting.md", "docs/horizon-ctl-commands.md", "docs/api/launch-reference.md",
+            "docs/api/server-reference.md", "docs/api/shaders-reference-0.2.md",
+            "docs/modding/src/how-to/native-mods/07-local-developer-builds.md",
+        ]:
+            with self.subTest(path=path):
+                self.assertTrue(needs_rust([path]))
+                self.assertTrue(needs_rust_alone([path]))
+
     def test_launcher_checks_follow_the_crates_it_builds(self):
         for path in ["crates/horizon-client/src/game.rs", "launcher/docs/a.md",
                      "launcher/README.md", "website/src/index.html", "tools/pr_ready.py"]:
@@ -95,7 +105,7 @@ class RustChangesTests(unittest.TestCase):
     def test_staged_sdk_follows_game_sources_generator_inputs_and_toolchain(self):
         for path in ("crates/horizon-client-render/src/gfx/pack_post/terrain.rs", "crates/horizon-core/Cargo.toml",
                      "crates/horizon-mod-api-gen/internals.txt", "crates/horizon-mod-vocab/changes/hook.toml",
-                     "tools/prebuilt_game.py", "tools/ci/rust-version", "Cargo.toml", UNKNOWN_CHANGE):
+                     "tools/prebuilt_game.py", "tools/sdk_api_source.py", "tools/ci/rust-version", "Cargo.toml", UNKNOWN_CHANGE):
             self.assertTrue(needs_sdk([path]), path)
         self.assertFalse(needs_sdk(["docs/ci-runners.md", "crates/horizon-core/README.md", "launcher/src/lib.rs",
                                     "launcher/Cargo.toml", "tools/lab.py", "tests/test_prebuilt_game.py"]))

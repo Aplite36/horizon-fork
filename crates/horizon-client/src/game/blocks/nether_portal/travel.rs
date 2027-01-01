@@ -765,11 +765,16 @@ impl Game<'_> {
         for id in &tree {
             self.note_leave(*id, mod_api::LeaveReason::ChangedDimension, None);
         }
+        let knots = self.lead_fences_of(&tree);
         self.mobs.retain(|m| !tree.contains(&m.id));
         self.persist.off_level.retain(|id, _| !tree.contains(id));
         self.boats.retain(|b| !tree.contains(&b.id));
         self.carts.retain(|c| !tree.contains(&c.id));
         self.take_passenger_entities(&tree, true);
+        // `Entity.removeAfterChangingDimensions` takes their leads off.
+        for knot in knots {
+            self.notify_knot_leashee_removed(Some(knot), 0);
+        }
     }
     /// Where an entity that changes level alone stands, and the width and
     /// height of its box: an item, a primed TNT, a trident, a firework, an
@@ -817,7 +822,8 @@ impl Game<'_> {
                 | super::commands::Target::Cloud(_)
         ) {
             let at = self.target_position(target)?;
-            let [width, height] = self.entity_dimensions(entity)?;
+            // A marker has no box.
+            let [width, height] = self.entity_dimensions(entity).unwrap_or([0.0; 2]);
             return Some((Vec3::new(at[0], at[1], at[2]), width as f32, height as f32));
         }
         let p = self

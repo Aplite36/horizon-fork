@@ -336,14 +336,7 @@ pub fn put_out_by<'a>(
             if step >= 16 || found_at.is_some_and(|at| at != step) {
                 return false;
             }
-            let Some(state) = block(p).filter(|state| {
-                matches!(
-                    state.name.as_str(),
-                    "minecraft:powder_snow"
-                        | "minecraft:water_cauldron"
-                        | "minecraft:powder_snow_cauldron"
-                )
-            }) else {
+            let Some(state) = block(p).filter(|state| puts_fire_out(&state.name)) else {
                 return true;
             };
             let inside = match entity_inside_shape(&state.name, &state.properties, fall_distance, p)
@@ -359,6 +352,159 @@ pub fn put_out_by<'a>(
             true
         });
     found
+}
+
+/// What a move's blocks did to a fire, from [`put_out_along`].
+#[derive(Debug, Default, PartialEq)]
+pub struct PutOut {
+    /// The powder snow and cauldrons that put it out, in the order the move met them.
+    pub blocks: Vec<BlockPos>,
+    /// The fire ticks left if one did: 0, or those of a block further on that lit it again.
+    pub fire: Option<i32>,
+}
+
+/// The fire ticks a block at `p` gives an entity whose box `start` moves by `delta`: 160 in fire
+/// (`FIRE_IGNITE`), 300 in lava or a lava cauldron (`LAVA_IGNITE`), else 0.
+pub fn ignites(
+    world: &crate::world::World,
+    facts: &crate::blocks::BlockFacts,
+    fluids: &crate::motion::FluidResources,
+    p: BlockPos,
+    start: horizon_core::geometry::Aabb,
+    delta: horizon_core::geometry::Vec3,
+) -> i32 {
+    use horizon_core::geometry::{Aabb, Vec3};
+    use horizon_items::blocks::contact::{FIRE, LAVA_CAULDRON, SOUL_FIRE};
+    let state = world.block(p.x, p.y, p.z);
+    match facts.contact(state) {
+        FIRE | SOUL_FIRE => return 160,
+        LAVA_CAULDRON => {
+            return 300 * i32::from(crate::entities::touches_lava_cauldron(p, start, delta));
+        }
+        _ => {}
+    }
+    let fluid = fluids.fluid(state);
+    if !fluid
+        .kind()
+        .same_family(horizon_world::fluid::FluidKind::Lava)
+    {
+        return 0;
+    }
+    let above = fluids.fluid(world.block(p.x, p.y + 1, p.z));
+    let height = if fluid.kind().same_family(above.kind()) {
+        1.0
+    } else {
+        f64::from(fluid.own_height())
+    };
+    let min = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+    let lava = Aabb::new(min, min.add_vector(Vec3::new(1.0, height, 1.0)));
+    300 * i32::from(start.collided_along_vector(delta, &[lava]))
+}
+
+/// What puts out an entity that was `burning` as its move began, or that the move lights, along
+/// the axis-ordered legs of the move (`Entity.checkInsideBlocks`). `wanted`, the movement before
+/// collisions, decides their order. The effects run step by step
+/// (`InsideBlockEffectApplier.StepBasedCollector`), in each step what lights (`ignite`) before
+/// what puts out, so snow met before the fire leaves it burning.
+pub fn put_out_along<'a>(
+    from: horizon_core::geometry::Vec3,
+    to: horizon_core::geometry::Vec3,
+    wanted: horizon_core::geometry::Vec3,
+    bounds: horizon_core::geometry::Aabb,
+    fall_distance: f64,
+    mut burning: bool,
+    ignite: impl Fn(BlockPos, horizon_core::geometry::Aabb, horizon_core::geometry::Vec3) -> i32,
+    block: impl Fn(BlockPos) -> Option<&'a horizon_world::chunk::BlockState>,
+) -> PutOut {
+    use horizon_core::geometry::Vec3;
+    let eps = f64::from(1.0e-5_f32);
+    let mut out = PutOut::default();
+    let mut seen: Vec<BlockPos> = Vec::new();
+    let mut flush = |lit: &mut i32, met: &mut Vec<BlockPos>| {
+        if *lit > 0 {
+            burning = true;
+            out.fire = out.fire.map(|ticks| ticks.max(*lit));
+        }
+        if burning && !met.is_empty() {
+            burning = false;
+            out.fire = Some(0);
+            out.blocks.append(met);
+        }
+        *lit = 0;
+        met.clear();
+    };
+    let mut leg = |start: Vec3, end: Vec3| {
+        let (delta, last) = (end.subtract(start), bounds.move_by(end.subtract(to)));
+        let first = last.move_by(start.subtract(end));
+        let (mut lit, mut met, mut at) = (0, Vec::new(), 0);
+        let _ = horizon_core::geometry::sweep_intersected_blocks(
+            start,
+            end,
+            last.deflate(Vec3::new(eps, eps, eps)),
+            1_000_000,
+            |p, step| {
+                if step >= 16 {
+                    return false;
+                }
+                if step != at {
+                    flush(&mut lit, &mut met);
+                    at = step;
+                }
+                if seen.contains(&p) {
+                    return true;
+                }
+                let ticks = ignite(p, first, delta);
+                let puts_out = ticks == 0
+                    && block(p).is_some_and(|state| {
+                        puts_fire_out(&state.name)
+                            && match entity_inside_shape(
+                                &state.name,
+                                &state.properties,
+                                fall_distance,
+                                p,
+                            ) {
+                                InsideShape::Full => true,
+                                InsideShape::Empty => false,
+                                InsideShape::Boxes(boxes) => {
+                                    first.collided_along_vector(delta, &boxes)
+                                }
+                            }
+                    });
+                lit = lit.max(ticks);
+                if puts_out {
+                    met.push(p);
+                }
+                if puts_out || ticks > 0 {
+                    seen.push(p);
+                }
+                true
+            },
+        );
+        flush(&mut lit, &mut met);
+    };
+    let delta = to.subtract(from);
+    if delta.length_squared() == 0.0 {
+        leg(from, to);
+        return out;
+    }
+    let mut at = from.components();
+    for axis in wanted.step_order() {
+        let step = delta.component(axis);
+        if step != 0.0 {
+            let start = Vec3::new(at[0], at[1], at[2]);
+            at[axis as usize] += step;
+            leg(start, Vec3::new(at[0], at[1], at[2]));
+        }
+    }
+    out
+}
+
+/// The blocks whose `entityInside` queues `EXTINGUISH`.
+fn puts_fire_out(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:powder_snow" | "minecraft:water_cauldron" | "minecraft:powder_snow_cauldron"
+    )
 }
 
 /// One entity kind's view of `Entity.checkInsideBlocks`: what the walk needs from the
@@ -856,6 +1002,25 @@ impl FallCell {
     }
 }
 
+/// `FluidState.getAABB` of the fluid at `at`, up to the top of the block under more of it.
+pub(crate) fn fluid_box_at(
+    world: &crate::world::World,
+    facts: &crate::blocks::BlockFacts,
+    at: BlockPos,
+) -> Option<horizon_core::geometry::Aabb> {
+    let state = facts.get(world.block(at.x, at.y, at.z));
+    if state.fluid == crate::blocks::Fluid::None {
+        return None;
+    }
+    let above = facts.get(world.block(at.x, at.y.wrapping_add(1), at.z));
+    let height = if above.fluid == state.fluid {
+        1.0
+    } else {
+        f32::from(state.fluid_level) / 9.0
+    };
+    Some(FallCell::fluid_box(at, height))
+}
+
 /// What along an entity's move breaks its fall. Since 26.4 `Entity.applyEffectsFromBlocks` walks
 /// the blocks of the move (`checkInsideBlocks`) before it updates and checks the fall, so water or
 /// a cobweb first reached in the landing tick still counts, however thin the water is.
@@ -887,15 +1052,9 @@ impl FallBreak {
             if state.fluid != Fluid::Water {
                 return FallCell::default();
             }
-            let above = facts.get(world.block(at.x, at.y.wrapping_add(1), at.z));
-            let height = if above.fluid == Fluid::Water {
-                1.0
-            } else {
-                f32::from(state.fluid_level) / 9.0
-            };
             FallCell {
                 resets: false,
-                water: Some(FallCell::fluid_box(at, height)),
+                water: fluid_box_at(world, facts, at),
             }
         })
         .water

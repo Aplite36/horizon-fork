@@ -281,7 +281,8 @@ impl Game<'_> {
             }
             None => {
                 // getClickedSlot by the height of the click.
-                let y = (point[1] - a.position.y) / if a.small { 0.5 } else { 1.0 };
+                let size = a.scale * if a.small { 0.5 } else { 1.0 };
+                let y = (point[1] - a.position.y) / f64::from(size);
                 let has = |s: usize| a.equipment[s].is_some();
                 let small = a.small;
                 if y >= 0.1 && y < 0.1 + if small { 0.8 } else { 0.45 } && has(2) {
@@ -917,7 +918,7 @@ impl Game<'_> {
     /// `EnchantmentHelper.isImmuneToDamage` for the stand at `i`: whether an
     /// enchantment on an active equipment slot has a `minecraft:damage_immunity`
     /// effect whose requirements hold for `damage_type` and `causing`.
-    fn stand_immune_to_damage(
+    pub(super) fn stand_immune_to_damage(
         &mut self,
         i: usize,
         damage_type: &str,

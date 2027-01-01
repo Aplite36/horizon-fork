@@ -245,12 +245,15 @@ impl Game<'_> {
                     self.world
                         .block(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
                 let mob = self.mobs.iter().find(|m| {
+                    let (lo, hi) = (m.bounds().min_position(), m.bounds().max_position());
                     m.alive()
                         && (t.left_owner || !ridden.contains(&Who::Mob(m.id)))
-                        && (m.position.x - p.x).abs() < m.kind.width / 2.0 + 0.125
-                        && (m.position.z - p.z).abs() < m.kind.width / 2.0 + 0.125
-                        && p.y >= m.position.y
-                        && p.y <= m.position.y + m.kind.height
+                        && p.x > lo.x - 0.125
+                        && p.x < hi.x + 0.125
+                        && p.z > lo.z - 0.125
+                        && p.z < hi.z + 0.125
+                        && p.y >= lo.y
+                        && p.y <= hi.y
                 });
                 // A player (`canHitEntity`: not the thrower before it has left
                 // them), the box grown by the 0.3 pick margin.
@@ -511,8 +514,9 @@ impl Game<'_> {
     }
     /// `HealOrHarmMobEffect.applyInstantaneousEffect` with a source (a
     /// potion or a cloud): indirectMagic, not plain magic, credited to the
-    /// mob or the guest that threw it when there is one.
-    fn apply_indirect_effect_action(&mut self, a: EffectAction, owner: &PotionOwner) {
+    /// mob or the guest that threw it when there is one. Its harm knocks the player
+    /// back from `at`, where the potion landed or the cloud is.
+    fn apply_indirect_effect_action(&mut self, a: EffectAction, owner: &PotionOwner, at: Vec3) {
         let a = match a {
             EffectAction::Hurt("minecraft:magic", amount) => {
                 let thrower = owner
@@ -541,7 +545,29 @@ impl Game<'_> {
             }
             a => a,
         };
-        self.apply_effect_action_by(a, owner.entity);
+        // `getOwner` is null once the mob is gone: the difficulty then scales nothing.
+        let living_cause = owner.attacker.is_some_and(|id| {
+            self.mob_index
+                .get(&self.mobs, id)
+                .is_some_and(|m| !m.removed)
+        });
+        if self.apply_effect_action_by(a, owner.entity, living_cause)
+            && let Some(p) = self.player.as_mut()
+        {
+            // `LivingEntity.dealDefaultKnockback`. A thrown potion pushes from where it is, not
+            // along its flight (`AbstractThrownPotion.calculateHorizontalHurtKnockbackDirection`).
+            let (xd, zd) = (at.x - p.position.x, at.z - p.position.z);
+            p.health.indicate_damage(xd, zd, p.yaw);
+            let attack = self.current_attack();
+            let damage_type = "minecraft:indirect_magic";
+            let source = HurtSource {
+                damage_type,
+                causing: owner.entity,
+                direct: attack.projectile_direct(damage_type),
+                position: Some(at.components()),
+            };
+            self.knock_back_player(f64::from(0.4_f32), xd, zd, source, &attack, 0.0);
+        }
     }
     /// A splash potion's effects on the player in place, by their distance,
     /// for the stack's `potion_duration_scale`. `ThrownSplashPotion.onHitAsPotion`
@@ -579,7 +605,7 @@ impl Game<'_> {
                         if let Some(a) =
                             horizon_client::effects::instant(e.id, e.amplifier, intensity)
                         {
-                            self.apply_indirect_effect_action(a, owner);
+                            self.apply_indirect_effect_action(a, owner, at);
                         }
                     } else {
                         let d = (intensity * f64::from(e.duration) * duration_scale + 0.5) as i32;
