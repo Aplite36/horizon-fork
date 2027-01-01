@@ -1860,8 +1860,8 @@ fn strider_dismount_location(
 /// vehicle `m` after the caller found the player controls it: a scale above zero and
 /// then the vehicle's own `handleStartJump`. Returns the sound the server has
 /// to play, with its volume — `AbstractHorse.playJumpSound` at 0.4, `Camel`'s
-/// dash at 1.0 — or None when the mount takes no such jump or plays its own
-/// dash sound (the nautilus does).
+/// dash at its sound volume, 0.8 — or None when the mount takes no such jump
+/// or plays its own dash sound (the nautilus does).
 ///
 /// Nothing here moves the mount on its own: what a horse, camel or nautilus
 /// does with the jump is its `handleStartJump`, and the travel that follows
