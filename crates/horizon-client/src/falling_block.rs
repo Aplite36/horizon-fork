@@ -302,6 +302,19 @@ pub fn inside_blocks(
     original: Option<Vec3>,
     mut visit: impl FnMut(BlockPos, bool, Vec3, Vec3) -> bool,
 ) {
+    inside_blocks_by_step(bounds, from, to, original, |p, precise, from, to, _| {
+        visit(p, precise, from, to)
+    });
+}
+/// [`inside_blocks`], whose visitor also gets the step of the leg the block is met in, which
+/// `InsideBlockEffectApplier.StepBasedCollector.advanceStep` compares.
+pub fn inside_blocks_by_step(
+    bounds: impl Fn(Vec3) -> Aabb,
+    from: Vec3,
+    to: Vec3,
+    original: Option<Vec3>,
+    mut visit: impl FnMut(BlockPos, bool, Vec3, Vec3, i32) -> bool,
+) {
     let mut seen = Seen::default();
     // checkInsideBlocks(from, to, ..): the iterations used plus one.
     let mut check = |from: Vec3, to: Vec3, max: i32| {
@@ -319,7 +332,7 @@ pub fn inside_blocks(
                 let corner = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
                 let inside =
                     target.intersects_corners(corner, corner.add_vector(Vec3::new(1.0, 1.0, 1.0)));
-                if visit(p, long || inside, from, to) {
+                if visit(p, long || inside, from, to, iteration) {
                     seen.insert(p);
                 }
             }

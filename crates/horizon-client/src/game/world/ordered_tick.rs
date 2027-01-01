@@ -255,6 +255,7 @@ impl OrderedTickHost for Game<'_> {
         let hooks = &self.damage_hooks;
         let o = &mut self.orbs[i];
         let ordered = &mut self.ordered;
+        let mut melts = Vec::new();
         let mut next_float = || ordered.next_orb_lava_float();
         let (stays, step) = {
             let audio = &mut self.audio;
@@ -274,6 +275,7 @@ impl OrderedTickHost for Game<'_> {
                 if silent { None } else { Some(&mut on_sound) },
                 nearby,
                 Some(world_movement!(self)),
+                Some((registry, &mut melts)),
                 &mut |world, damage| {
                     let (damage_type, vanilla) = match damage {
                         "minecraft:on_fire" => ("minecraft:on_fire", refuses[1]),
@@ -318,9 +320,11 @@ impl OrderedTickHost for Game<'_> {
         {
             raw.remove(&"TicksFrozen".into());
         }
-        let dead = !stays || self.orb_cactus_hits(i, step.cactuses);
-        if !dead && self.remote.is_none() {
-            self.put_out_orb(i, step.original, step.was_on_fire, silent);
+        // A cactus hurts while the move is walked, so an orb it kills melts nothing.
+        let pricked = stays && self.orb_cactus_hits(i, step.cactuses);
+        let dead = !stays || pricked;
+        if !pricked && self.remote.is_none() {
+            self.orb_put_out(i, melts, step.was_on_fire && !silent);
         }
         // A melted block's hooks may have removed orbs.
         let Some(i) = self.orbs.locate_hinted(join, i) else {
@@ -560,39 +564,19 @@ impl Game<'_> {
         self.native_tick_post_batch(round);
     }
 
-    /// What puts a burning orb out as `Entity.applyEffectsFromBlocks` ends: powder snow, which
-    /// melts, a cauldron, which loses a level, water and rain. An orb that came into the block
-    /// effects burning, and is not silent, hisses.
-    fn put_out_orb(&mut self, i: usize, wanted: Option<Vec3>, was_on_fire: bool, silent: bool) {
+    /// The end of `Entity.applyEffectsFromBlocks` for an orb: the blocks that put it out melt or
+    /// lose a level, rain puts it out, and an orb that came in burning (`hisses`) is heard.
+    fn orb_put_out(&mut self, i: usize, melts: Vec<horizon_core::position::BlockPos>, hisses: bool) {
         let o = &self.orbs[i];
-        if o.fire_ticks <= 0 {
-            return;
+        let (at, top) = (o.position, o.bounds().max_position().y);
+        if o.fire_ticks > 0 && self.in_rain(at, top) {
+            self.orbs[i].fire_ticks = 0;
         }
-        let (at, bounds) = (o.position, o.bounds());
-        let registry = &self.pack.assets.registry;
-        let (world, facts) = (&self.world, self.res.facts());
-        let fluids = &self.res.motion().fluids;
-        let out = horizon_client::block_contact::put_out_along(
-            o.previous,
-            at,
-            wanted.unwrap_or(at.subtract(o.previous)),
-            bounds,
-            o.fall_distance,
-            was_on_fire,
-            |p, start, delta| {
-                horizon_client::block_contact::ignites(world, facts, fluids, p, start, delta)
-            },
-            |p| registry.state(world.block(p.x, p.y, p.z)),
-        );
-        let wet = self.bounds_in_water(bounds) || self.in_rain(at, bounds.max_position().y);
-        let Some(fire) = wet.then_some(0).or(out.fire) else {
-            return;
-        };
-        self.orbs[i].fire_ticks = fire;
-        for pos in out.blocks {
+        let out = self.orbs[i].fire_ticks <= 0;
+        for pos in melts {
             self.put_out_by_block(pos);
         }
-        if fire == 0 && was_on_fire && !silent {
+        if hisses && out {
             self.extinguish_sound([at.x, at.y, at.z]);
         }
     }
