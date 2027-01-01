@@ -204,7 +204,7 @@ impl Game<'_> {
         } else if self.others.iter().any(|o| o.id == id) {
             Target::Other(id)
         } else {
-            Target::Mob(id)
+            self.level_entity(id as i32).unwrap_or(Target::Mob(id))
         })
     }
     /// LivingEntity.stopRiding for a mob: off its vehicle

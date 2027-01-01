@@ -661,7 +661,7 @@ impl Game<'_> {
                 match vehicle {
                     // `ServerPlayer.startRiding` teleports with `Relative.ROTATION`: the
                     // rider keeps their view, whatever the vehicle's yaw.
-                    Target::Boat(_) => {}
+                    Target::Boat(_) | Target::Cart(_) => {}
                     Target::Mob(id) => {
                         if let Some(mob) = self.mobs.iter_mut().find(|m| m.id == id) {
                             mob.extra.flag = false;
@@ -670,14 +670,13 @@ impl Game<'_> {
                         self.mount.jump_ticks = 0;
                         self.mount.jump_scale = 0.0;
                     }
-                    Target::Stand(id) | Target::Other(id) | Target::General(id) => {
-                        let Some(seat) = self.seat(id) else {
+                    _ => {
+                        let Some(seat) = self.player_vehicle_seat(vehicle_id) else {
                             return false;
                         };
-                        self.board_seat(id, seat);
+                        self.board_seat(vehicle_id, seat);
                         return self.native_vehicle_id(rider) == Some(vehicle_id);
                     }
-                    _ => {}
                 }
                 self.riding = Some(vehicle_id);
                 self.seat_acting_player(vehicle_id);
@@ -723,15 +722,7 @@ impl Game<'_> {
         vehicle: Target,
         force: bool,
     ) -> Option<u32> {
-        let vehicle_id = match vehicle {
-            Target::Mob(id)
-            | Target::Boat(id)
-            | Target::Cart(id)
-            | Target::Stand(id)
-            | Target::Other(id)
-            | Target::General(id) => id,
-            _ => return None,
-        };
+        let vehicle_id = super::native_entities::target_id(vehicle)?;
         // Entity.startRiding refuses vehicles whose entity type is not serializable.
         if self.entity(vehicle_id).is_none()
             || self.no_save_general(vehicle_id)
@@ -813,12 +804,13 @@ impl Game<'_> {
                     return None;
                 }
             }
-            Target::Stand(id) | Target::Other(id) | Target::General(id) => {
-                if self.seat(id).is_none() || (!force && self.seat_counts(id).0 != 0) {
+            _ => {
+                if self.player_vehicle_seat(vehicle_id).is_none()
+                    || (!force && self.seat_counts(vehicle_id).0 != 0)
+                {
                     return None;
                 }
             }
-            _ => return None,
         }
         Some(vehicle_id)
     }
@@ -885,12 +877,12 @@ impl Game<'_> {
 
     /// Attempts to board a vehicle through the shared server mount path.
     ///
-    /// Players and mobs can ride a mob, boat, minecart or generic seat entity.
+    /// Players and mobs can ride any entity but a player, a marker and the kinds that are never saved.
     /// General entities can board a mob, boat, minecart or general entity. Returns false for
     /// unsupported entity pairs, stale or held-out handles, a full stored
     /// vehicle, a cycle, or a canceled mount or dismount. Normal mob capacity
     /// follows its species and is bypassed by force; minecarts store one passenger and boats store one
-    /// mob and up to two passengers in total for ordinary boarding. Generic seats admit one passenger
+    /// mob and up to two passengers in total for ordinary boarding. Other vehicles admit one passenger
     /// unless forced. `force` bypasses normal admission checks, including vehicle capacity.
     /// Player boarding cooldown and the strider's
     /// eye-in-lava admission check are not yet represented by the game.
@@ -937,6 +929,9 @@ impl Game<'_> {
     /// `Entity.setRemoved` walks a snapshot in forward passenger order (not
     /// ejectPassengers' reverse order). A callback can change later edges.
     pub(in crate::game) fn dismount_removed_passengers(&mut self, vehicle: u32, y: Option<f64>) {
+        if let Some(y) = y {
+            self.note_removed_seat_height(vehicle, y);
+        }
         for (_, rider, player) in self.seated_passengers(vehicle) {
             if player {
                 self.dismount_destroyed_vehicle_players(vehicle, rider);
