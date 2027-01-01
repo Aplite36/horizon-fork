@@ -1252,15 +1252,23 @@ impl Game<'_> {
             self.orbs[i].count = count;
             self.orbs[i].age = self.orbs[i].age.min(age);
             let gone = self.orbs.remove(j);
-            self.merged_orb_contacts(&gone, into_join);
+            if self.ticks_before(gone.join, into_join) {
+                self.merged_orb_contacts(&gone);
+            }
         }
     }
     /// The `applyEffectsFromBlocks` an orb had in its tick before it merged
-    /// into the one that ticks now. One with a later turn has not moved yet.
-    fn merged_orb_contacts(&mut self, gone: &ExperienceOrb, into: crate::join_seq::JoinSeq) {
-        if self.ordered.tick_key(gone.join) < self.ordered.tick_key(into) {
-            self.leaving_body_contacts(super::block_ticks::BodyContact::of(gone));
-        }
+    /// into the one that ticks now.
+    fn merged_orb_contacts(&mut self, gone: &ExperienceOrb) {
+        self.leaving_body_contacts(super::block_ticks::BodyContact::of(gone));
+    }
+    /// Whether the entity that joined as `join` has its turn before `other`'s.
+    fn ticks_before(
+        &self,
+        join: crate::join_seq::JoinSeq,
+        other: crate::join_seq::JoinSeq,
+    ) -> bool {
+        self.ordered.tick_key(join) < self.ordered.tick_key(other)
     }
     /// `ExperienceOrb.unstuckIfPossible`, which the orb's constructor runs on an
     /// orb whose box is in a block: the free spot nearest its box's centre. An
