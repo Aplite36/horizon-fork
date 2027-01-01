@@ -19,6 +19,7 @@ STANDS = [
     ('campfire', FIRE_RESISTANCE),
     ('campfire', 'Fire:50s'),
     ('campfire', 'TicksFrozen:100'),
+    ('campfire', 'Fire:-20s'),
     ('lava_cauldron', ''),
     ('lava_cauldron', 'Invulnerable:1b'),
     ('lava_cauldron', FIRE_RESISTANCE),
@@ -33,6 +34,7 @@ ORBS = [
     ('soul_fire', 0.2, ''),
     ('fire', 0.2, 'Invulnerable:1b'),
     ('fire', 0.2, 'TicksFrozen:100,Health:30s'),
+    ('fire', 0.2, 'Fire:-20s'),
     ('campfire', 0.5, ''),  # a campfire hurts living entities only
     ('cactus', 0.2, 'Motion:[-0.5d,0d,0d]'),  # starts at its edge and leaves it in this move
     ('cactus', 1.2, ''),  # on top of it
@@ -68,6 +70,8 @@ def cases(cmd, setup):
             ops.append(cmd(f'/fill {x - 1} {y0} {z - 1} {x + 1} {y0} {z + 1} stone', False))
         if block == 'cactus':
             ops += [cmd(f'/setblock {x} {y0 - 2} {z} stone', False), cmd(f'/setblock {x} {y0 - 1} {z} sand', False)]
+        if block == 'soul_fire':
+            ops.append(cmd(f'/setblock {x} {y0 - 1} {z} soul_sand', False))
         ops.append(cmd(f'/setblock {x} {y0} {z} {block}', False))
         east = f'{x - 1}.8' if 'Motion' in nbt else f'{x}.5'
         ops.append(cmd(f'/summon {kind} {east} {y0 + height} {z}.5 {{{nbt}}}', False))
@@ -96,4 +100,22 @@ def cases(cmd, setup):
             ops += [{'op': 'tick', 'n': ticks}, cmd(f'/execute if entity {uuid}'),
                     cmd(f'/execute if block {x0 + 16} {y0} {z0 + 16} {block}')]
         ops += clear
+    # Rain keeps a stand from burning, and it burns once the rain ends, unless a roof covers it from the start.
+    ops += setup(*[f'/fillbiome {x} {y0 - 2} {z} {x + 15} {y0 + 5} {z + 15} plains'
+                   for x in (x0, x0 + 16) for z in (z0, z0 + 16)],
+                 f'/fill {x0} {y0 - 1} {z0} {x0 + 32} {y0 - 1} {z0 + 32} stone', '/weather rain')
+    ops.append({'op': 'tick', 'n': 110})
+    read = []
+    for n, (block, roof) in enumerate([('campfire', False), ('soul_campfire', False), ('lava_cauldron', False),
+                                       ('campfire', True)]):
+        x, z = spots[n]
+        ops += setup(f'/setblock {x} {y0} {z} {block}', *[f'/setblock {x} {y0 + 4} {z} stone'] * roof,
+                     f'/summon armor_stand {x}.5 {y0 + 0.2} {z}.5 {{UUID:[I;91,6,0,{n}]}}')
+        read += [cmd(f'/data get entity 0000005b-0000-0006-0000-{n:012x} {field}') for field in ('Fire', 'Health')]
+    for ticks in [1] * 4 + [20] * 2:
+        ops += [{'op': 'tick', 'n': ticks}, *read]
+    ops.append(cmd('/weather clear', False))
+    for ticks in [110, 10, 10]:
+        ops += [{'op': 'tick', 'n': ticks}, *read]
+    ops += clear + setup(f'/fill {x0} {y0 + 4} {z0} {x0 + 32} {y0 + 4} {z0 + 32} air')
     return ops + setup(f'/forceload remove {x0 - 16} {z0 - 16} {x0 + 47} {z0 + 47}')

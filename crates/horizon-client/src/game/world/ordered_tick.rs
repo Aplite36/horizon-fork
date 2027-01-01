@@ -319,8 +319,12 @@ impl OrderedTickHost for Game<'_> {
             raw.remove(&"TicksFrozen".into());
         }
         if stays && self.remote.is_none() {
-            self.put_out_orb(i, step.was_on_fire);
+            self.put_out_orb(i, step.was_on_fire && !silent);
         }
+        // A melted block's hooks may have removed orbs.
+        let Some(i) = self.orbs.locate_hinted(join, i) else {
+            return;
+        };
         self.entity_powder_snow_particles(snow.0, snow.1, snow.2, snow.3, false);
         let (from, to) = (snow.0, snow.1);
         self.entity_section_step(orb_id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
@@ -558,8 +562,8 @@ impl Game<'_> {
 
     /// What puts a burning orb out as `Entity.applyEffectsFromBlocks` ends: powder snow, which
     /// melts, a cauldron, which loses a level, water and rain. An orb that came into the block
-    /// effects burning (`was_on_fire`) hisses.
-    fn put_out_orb(&mut self, i: usize, was_on_fire: bool) {
+    /// effects burning, and is not silent, hisses.
+    fn put_out_orb(&mut self, i: usize, hisses: bool) {
         let o = &self.orbs[i];
         if o.fire_ticks <= 0 {
             return;
@@ -583,7 +587,7 @@ impl Game<'_> {
         for pos in blocks {
             self.put_out_by_block(pos);
         }
-        if was_on_fire {
+        if hisses {
             self.extinguish_sound([at.x, at.y, at.z]);
         }
     }

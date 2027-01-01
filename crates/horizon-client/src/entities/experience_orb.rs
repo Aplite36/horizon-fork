@@ -341,9 +341,6 @@ impl ExperienceOrb {
                 }
                 self.fire_ticks -= 1;
             }
-            // `Entity.move` ends in `applyEffectsFromBlocks`, which puts an
-            // orb that is not on fire at `-getFireImmuneTicks()`, 0.
-            self.fire_ticks = self.fire_ticks.max(0);
         }
         let block = world.block(
             self.position.x.floor_i32(),
@@ -580,6 +577,11 @@ impl ExperienceOrb {
             );
             (discarded, cauldron || !fires.is_empty())
         };
+        // `Entity.move` ends in `applyEffectsFromBlocks`, which puts an orb that is not on fire,
+        // nor in one, at `-getFireImmuneTicks()`, 0.
+        if server && fires.is_empty() {
+            self.fire_ticks = self.fire_ticks.max(0);
+        }
         // `float friction = getAirDrag()` (0.98F), the ground's block
         // friction multiplied in as a float, widened once for the scale.
         let mut friction = 0.98_f32;
@@ -624,7 +626,7 @@ impl ExperienceOrb {
         (!discarded && !burnt_out && self.age < 6000, step)
     }
     /// `BaseFireBlock.entityInside` for the fire blocks the move met: FIRE_IGNITE lights the
-    /// orb for 8 seconds, even one that refuses the hurt, then each block hurts it with
+    /// orb for 8 seconds, or counts a negative `Fire` up by one, even one that refuses the hurt, then each block hurts it with
     /// `inFire` by its own damage (`damages`). True when that discarded the orb.
     fn burn_in_fires<W>(
         &mut self,
@@ -635,7 +637,12 @@ impl ExperienceOrb {
         if damages.is_empty() {
             return false;
         }
-        self.fire_ticks = self.fire_ticks.max(160);
+        if self.fire_ticks < 0 {
+            self.fire_ticks += 1;
+        }
+        if self.fire_ticks >= 0 {
+            self.fire_ticks = self.fire_ticks.max(160);
+        }
         damages
             .iter()
             .any(|&damage| !invulnerable(world, "minecraft:in_fire") && self.hurt(damage))

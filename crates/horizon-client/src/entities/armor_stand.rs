@@ -546,6 +546,9 @@ impl ArmorStand {
         registry: &horizon_world::registry::BlockRegistry,
     ) -> usize {
         use horizon_items::blocks::contact::CAMPFIRE;
+        if self.no_physics.unwrap_or(self.marker || self.no_gravity) {
+            return 0;
+        }
         let bounds = |at| self.bounds_at(at);
         let (from, to) = (self.previous, self.position);
         let near = crate::block_contact::contacts_moving(world, facts, bounds(from), bounds(to));

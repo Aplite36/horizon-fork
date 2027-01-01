@@ -608,6 +608,8 @@ impl Game<'_> {
         let saved = ["minecraft:on_fire", "minecraft:in_fire"]
             .map(|damage| self.saved_refuses_damage(id, damage, false));
         let a = &self.armor_stands[i];
+        // Burning as the tick's block effects begin (after `baseTick`'s countdown).
+        let was_on_fire = a.fire_ticks > 1;
         let near_campfire =
             a.lit_campfires(&self.world, self.res.facts(), &self.pack.assets.registry) > 0;
         // `LivingEntity.isInvulnerableTo`: Frost Walker boots refuse a campfire.
@@ -651,7 +653,7 @@ impl Game<'_> {
         }
         // Thawing and powder snow act on the stand whatever its key: a stand they touched
         // is not at rest.
-        loud |= self.armor_stand_powder_snow_tick(i, freezing_tick);
+        loud |= self.armor_stand_powder_snow_tick(i, freezing_tick, was_on_fire);
         // `LivingEntity.tick`, after `aiStep`: the glide count follows the flag.
         {
             let a = &mut self.armor_stands[i];
@@ -816,7 +818,20 @@ impl Game<'_> {
     /// `TicksFrozen` is its loaded tag's, as its `Air` is. Freeze damage needs
     /// nothing here: `ArmorStand.hurtServer` ignores it. True when the stand was in snow or
     /// frozen, a tick that is not a fixed point (see `stand_rest_key`).
-    fn armor_stand_powder_snow_tick(&mut self, i: usize, freezing_tick: bool) -> bool {
+    ///
+    /// Before that, what puts a fire out (`EXTINGUISH`, then `isInRain`) puts out a burning
+    /// stand, which hisses if it came into the block effects burning (`was_on_fire`).
+    fn armor_stand_powder_snow_tick(
+        &mut self,
+        i: usize,
+        freezing_tick: bool,
+        was_on_fire: bool,
+    ) -> bool {
+        let a = &self.armor_stands[i];
+        let (at, bounds) = (a.position, a.bounds());
+        let wet = a.fire_ticks > 0
+            && !Entity::no_physics(a, a.no_physics)
+            && (self.bounds_in_water(bounds) || self.in_rain(at, bounds.max_position().y));
         let facts = self.res.facts();
         let a = &self.armor_stands[i];
         let snow = if Entity::no_physics(a, a.no_physics) {
@@ -839,13 +854,15 @@ impl Game<'_> {
         } else {
             Vec::new()
         };
-        if !put_out_by.is_empty() {
-            let at = [a.position.x, a.position.y, a.position.z];
+        if wet || !put_out_by.is_empty() {
+            let id = a.id;
             self.armor_stands[i].fire_ticks = 0;
             for pos in put_out_by {
                 self.put_out_by_block(pos);
             }
-            self.extinguish_sound(at);
+            if was_on_fire && !self.entity_silent(id) {
+                self.extinguish_sound([at.x, at.y, at.z]);
+            }
         }
         let a = &self.armor_stands[i];
         let id = a.id;

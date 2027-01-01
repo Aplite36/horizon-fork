@@ -2,13 +2,14 @@
 //! while it rests ticks like the full tick (see `armor_stands.rs`, `tick_armor_stands`).
 use super::Game;
 use horizon_core::geometry::Vec3;
+use horizon_items::blocks::contact::{CAMPFIRE, FIRE, LAVA, LAVA_CAULDRON, SOUL_FIRE};
 
 impl Game<'_> {
     /// The key of stand `i`'s physics and environment phases, or None when they could do anything
     /// a key does not cover: a mod listening to entity moves, a cart or an obstacle entity about, a dynamic
     /// block shape in the world, worn equipment (a compass reads the world), a rider, a box of
-    /// more than eight block sections, a burning stand or one on a lit campfire (what
-    /// `environment_tick_inner` asks the damage hooks and the saved invulnerability state about is
+    /// more than eight block sections, a burning stand or one in a block that lights it, which
+    /// rain may have put out (what `environment_tick_inner` asks the damage hooks and the saved invulnerability state about is
     /// not in the key), or a living
     /// counter still counting (hurt time, air refilling, gliding).
     pub(super) fn stand_rest_key(
@@ -38,7 +39,12 @@ impl Game<'_> {
         {
             return None;
         }
-        if a.lit_campfires(&self.world, self.res.facts(), &self.pack.assets.registry) > 0 {
+        let facts = self.res.facts();
+        let near = horizon_client::block_contact::contacts_around(&self.world, facts, a.bounds());
+        if near & (FIRE | SOUL_FIRE | CAMPFIRE | LAVA_CAULDRON | LAVA) != 0
+            && (a.freeze_cleared_by_blocks(&self.world, facts)
+                || a.lit_campfires(&self.world, facts, &self.pack.assets.registry) > 0)
+        {
             return None;
         }
         // A turtle egg under the stand rolls the level's random every tick.
