@@ -186,7 +186,7 @@ def cases(cmd, setup):
         x, z = x0 + 12 + 6 * n, z0 + 13
         ops += setup(f'/setblock {x + 1} {y0} {z} {block}',
                      f'/summon armor_stand {x + dx} {y0} {z}.5 {{UUID:[I;91,9,1,{n}],{nbt}}}')
-        read += [cmd(f'/data get entity 0000005b-0000-0009-0001-{n:012x} {field}') for field in ('Fire', 'Health', 'Pos')]
+        read += [cmd(f'/data get entity 0000005b-0000-0009-0000-0001{n:08x} {field}') for field in ('Fire', 'Health', 'Pos')]
         read += [cmd(f'/execute if block {x + 1} {y0} {z} {block}')]
     for _ in range(3):
         ops += [{'op': 'tick', 'n': 1}, *read]
