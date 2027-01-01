@@ -17,7 +17,7 @@ pub(super) fn potion_cloud_from_nbt(tag: &Tag) -> Option<(Vec3, Breath)> {
         _ => contents.and_then(|c| text(c.get("potion"))),
     };
     let mut effects = potion
-        .and_then(|id| brewing::potion(&id))
+        .and_then(|id| brewing::potion(&horizon_world::datafix::dynamic::namespaced(&id)))
         .map_or_else(Vec::new, |p| p.effects.to_vec());
     let (mut hidden, mut ambient) = (Vec::new(), Vec::new());
     if let Some(Tag::List(custom)) = contents.and_then(|c| c.get("custom_effects")) {

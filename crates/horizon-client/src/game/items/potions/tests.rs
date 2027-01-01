@@ -676,7 +676,7 @@ fn a_lingering_cloud_survives_a_save() {
 /// `PotionContents.CODEC` reads a bare string as the potion's id.
 #[test]
 fn a_cloud_reads_its_potion_from_a_bare_id() {
-    for contents in ["swiftness", "minecraft:swiftness"] {
+    for contents in ["swiftness", ":swiftness", "minecraft:swiftness"] {
         let (tag, _) = horizon_core::nbt::parse_snbt(&format!(
             "{{Pos:[0.5d,64d,0.5d],potion_contents:\"{contents}\"}}"
         ))
