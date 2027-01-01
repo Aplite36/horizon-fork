@@ -532,6 +532,10 @@ impl Game<'_> {
             }
         }
         for (p, &id) in self.knot_ids.iter().filter(|&(_, &id)| id > after) {
+            // A summoned knot that holds leads is listed with the other entities.
+            if self.summoned_knots().any(|(summoned, _)| summoned == id) {
+                continue;
+            }
             // LeashFenceKnotEntity.getAddEntityPacket: the fence's block.
             add_state(
                 out,

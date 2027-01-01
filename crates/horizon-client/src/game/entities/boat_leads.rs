@@ -165,17 +165,7 @@ impl Game<'_> {
                 None => Held::Gone,
             },
             Holder::Knot(pos) => {
-                let name = self
-                    .res
-                    .facts()
-                    .get(self.world.block(pos[0], pos[1], pos[2]));
-                let fence = self
-                    .res
-                    .items()
-                    .block_tags
-                    .get("minecraft:fences")
-                    .is_some_and(|s| s.contains(&*name.name));
-                if fence {
+                if self.is_fence(pos) {
                     Held::At(leash::knot_state(pos), false)
                 } else {
                     Held::Gone

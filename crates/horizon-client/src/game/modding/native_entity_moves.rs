@@ -539,7 +539,7 @@ impl Game<'_> {
     /// Moves each leash knot on the fences in `fences` `offset` blocks, with every leash tied
     /// to it. One pass over the original coordinates, so a knot landing where another fence
     /// stood is not moved twice, and the fence-to-id map is rekeyed to the new blocks.
-    fn move_knots(&mut self, fences: Vec<[i32; 3]>, offset: [i32; 3]) {
+    pub(super) fn move_knots(&mut self, fences: Vec<[i32; 3]>, offset: [i32; 3]) {
         let mut originals: Vec<[i32; 3]> = Vec::new();
         for fence in fences {
             if !originals.contains(&fence) {
@@ -578,6 +578,15 @@ impl Game<'_> {
         for (fence, id) in rekeyed {
             let to = [0, 1, 2].map(|i| fence[i] + offset[i]);
             self.knot_ids.insert(to, id);
+            // A summoned knot is an entity with a position of its own.
+            if let Some(i) = self
+                .others
+                .iter()
+                .position(|o| o.id == id && o.knot_check.is_some())
+            {
+                let position = horizon_client::mobs::leash::knot_state(to).position;
+                self.others.update(i, |o| o.position = position);
+            }
         }
     }
     /// Sends the entity to `pos` in the level `dimension` (`Entity.teleport`

@@ -44,7 +44,7 @@ impl Game<'_> {
         } else {
             return Err(ActionRefused::InvalidTarget);
         }
-        // LeashFenceKnotEntity.interact: a knot has no entity here, only its fence.
+        // LeashFenceKnotEntity.interact.
         if let Some(knot) = self.knot_at_id(id) {
             let used = self
                 .as_guest_at(gi, conn, |g| {
@@ -52,7 +52,9 @@ impl Game<'_> {
                     let consumed = g.with_use_animations(|g| {
                         // `Player.interactOn` passes for a spectator.
                         g.with_hand(hand, |g| {
-                            !g.spectator() && !g.held_on_cooldown() && g.use_knot(knot, true)
+                            !g.spectator()
+                                && !g.held_on_cooldown()
+                                && g.use_knot_entity(knot, u32::try_from(id).ok())
                         })
                     });
                     reset_use_attack_strength(&mut g.attack_ticks, swings, g.swings_started);
