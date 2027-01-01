@@ -170,8 +170,9 @@ pub(super) struct SculkState {
     /// nothing could hear it.
     trackers_primed: bool,
     /// Reusable per-tick scratch buffers to avoid reallocating every tick in
-    /// `sculk_step_on` and `tick_mob_sculk_events`.
+    /// `sculk_step_on`, `body_redstone_steps` and `tick_mob_sculk_events`.
     standing_scratch: Vec<Standing>,
+    ore_steps_scratch: Vec<BlockPos>,
     mob_snapshot_scratch: Vec<(
         u32,
         [f64; 3],

@@ -237,6 +237,9 @@ impl Game<'_> {
         {
             *fire = horizon_core::nbt::Tag::Short(0);
         }
+        if self.tnts[i].on_ground {
+            self.body_steps_on_ore(snow.1, support);
+        }
         // Entity.checkFallDamage: fallOn and HIT_GROUND after a fall, during the move.
         if let Some(fall) = landed {
             self.flush_ordered_item_removals();

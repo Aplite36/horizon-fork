@@ -304,6 +304,10 @@ impl OrderedTickHost for Game<'_> {
             )
         };
         let snow = (o.previous, o.position, o.bounds(), o.velocity);
+        let (on_ground, support) = (o.on_ground, o.support.supporting_block);
+        if on_ground {
+            self.body_steps_on_ore(snow.1, support);
+        }
         if step.clear_freeze {
             if let Some(horizon_core::nbt::Tag::Compound(raw)) = self.persist.raw.get_mut(&orb_id) {
                 raw.remove(&"TicksFrozen".into());

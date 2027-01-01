@@ -6,9 +6,9 @@ GROUP = 'redstone ore step'
 def cases(cmd, setup):
     """`Entity.applyEffectsFromBlocks` calls `Block.stepOn` for every grounded entity, at `getOnPosLegacy`, and
     `RedStoneOreBlock.stepOn` lights the ore. Each entity drops on an ore of its own, which is read every tick, so the
-    tick it lights is compared too. Some land with their middle past the ore: the supporting block counts,
-    not the cell under the middle. A marker armor stand has no physics, and a boat on a slab does not step on the ore
-    below it."""
+    tick it lights is compared too. The star rocket and the short fuse end in the tick they land. Some land with their
+    middle past the ore: the supporting block counts, not the cell under the middle. A marker armor stand has no
+    physics, and a boat on a slab does not step on the ore below it."""
     x0, y0, z0 = 9312, 250, 2592
     chunk = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-2, 5) for dz in range(-2, 3)]
     # (entity, how far its middle is from the ore's middle, block on the ore)
@@ -17,10 +17,12 @@ def cases(cmd, setup):
              ('falling_block{BlockState:{Name:"minecraft:sand"}}', 0, None), ('experience_orb', 0, None),
              ('experience_orb', 0.6, None), ('armor_stand', 0, None), ('armor_stand', 0.6, None),
              ('armor_stand{Marker:1b}', 0, None), ('firework_rocket{LifeTime:60,ShotAtAngle:1b}', 0, None),
+             ('firework_rocket{LifeTime:60,ShotAtAngle:1b,FireworksItem:{id:"firework_rocket",count:1,components:'
+              '{fireworks:{explosions:[{shape:"star"}]}}}}', 0, None), ('tnt{fuse:4}', 0, None),
              ('oak_boat', 0, 'smooth_stone_slab'), ('minecart', 0, 'rail')]
     spots = [(x0 + 2 + 5 * (i % 8), z0 + 3 + 6 * (i // 8)) for i in range(len(drops))]
     ops = [cmd(f'/forceload add {x0} {z0} {x0 + 40} {z0 + 15}', False), {'op': 'wait_chunks', 'chunks': chunk},
-           *setup('/gamerule random_tick_speed 0')]
+           *setup('/gamerule random_tick_speed 0', '/gamerule tnt_explodes false')]
     for (_, _, top), (x, z) in zip(drops, spots):
         ops += setup(f'/setblock {x} {y0} {z} redstone_ore', *([f'/setblock {x} {y0 + 1} {z} {top}'] if top else []))
     for (kind, off, _), (x, z) in zip(drops, spots):
@@ -39,4 +41,5 @@ def cases(cmd, setup):
             cmd(f'/fill {floor} stone replace redstone_ore[lit=true]', expect_result=1)]
     ops += setup('/clear @s', '/kill @e[type=fishing_bobber]', '/tp @s 8.5 230 8.5 0 0')
     return ops + setup('/kill @e[tag=ore_step]', f'/fill {x0} {y0} {z0} {x0 + 40} {y0 + 2} {z0 + 15} air',
-                       '/gamerule random_tick_speed 3', f'/forceload remove {x0} {z0} {x0 + 40} {z0 + 15}')
+                       '/gamerule random_tick_speed 3', '/gamerule tnt_explodes true',
+                       f'/forceload remove {x0} {z0} {x0 + 40} {z0 + 15}')
