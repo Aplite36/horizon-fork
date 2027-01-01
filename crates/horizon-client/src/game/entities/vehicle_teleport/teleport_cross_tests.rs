@@ -198,8 +198,8 @@ fn a_cross_level_tp_keeps_only_the_motion_of_its_relative_axes() {
     assert_eq!(crossed(&mut game), Vec3::ZERO);
 }
 
-/// Takes the riders of a teleported entity off it.
-struct Dismount;
+/// Takes the riders of a teleported entity off it, and sends them to the End if set.
+struct Dismount(bool);
 #[mod_api::__subscriptions]
 impl mod_api::Hooks for Dismount {
     fn entity_teleport(
@@ -211,36 +211,46 @@ impl mod_api::Hooks for Dismount {
         let vehicle = mod_api::EntityRef::new(level.epoch(), event.entity);
         for rider in vehicle.passengers(host).unwrap() {
             assert!(rider.stop_riding(host));
+            if self.0 {
+                assert!(rider.teleport_to_level(host, "minecraft:the_end", [0.5, 64.0, 0.5], None));
+            }
         }
     }
 }
 
-/// A rider that a mod takes off stays in its level, so a running function and a
-/// click in progress keep the live one.
+/// A rider that a mod takes off stays in its level, so a running function and a click in progress
+/// keep the live one, unless the mod sends it away itself.
 #[test]
 #[ignore = "daily"]
 fn a_rider_a_mod_takes_off_has_not_left() {
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new("dismount", Box::new(Dismount))].into();
-    mod_platform::testing::with_mods(mods, || {
-        let mut resources = None;
-        let mut game = game(&mut resources);
-        game.options.dedicated = Some(Vec::new());
-        assert!(game.run_command(
-            "summon minecraft:oak_boat 0.5 2 0.5 {Passengers:[{id:\"minecraft:cow\",NoAI:1b}]}"
-        ));
-        let boat = Target::Boat(game.boats.iter().next().unwrap().id);
-        let cow_id = game.mobs.iter().next().unwrap().id;
-        let cow = Target::Mob(cow_id);
-        game.clicked_mob = Some((cow_id, None));
-        let source = game.player_source();
-        let held = game.hold_sources();
-        let line = "execute in minecraft:the_nether run tp @e[type=minecraft:oak_boat] 0.5 64 0.5";
-        assert!(game.execute_line(line, source).is_ok());
-        assert!(game.boats.is_empty(), "the boat left the overworld");
-        assert!(game.left_entity(boat).is_some());
-        assert_eq!(game.mobs.len(), 1, "the cow stayed");
-        assert!(game.left_entity(cow).is_none());
-        assert!(matches!(game.clicked_mob, Some((_, None))));
-        game.release_sources(held);
-    });
+    for sent_away in [false, true] {
+        let hook = Box::new(Dismount(sent_away));
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new("dismount", hook)].into();
+        mod_platform::testing::with_mods(mods, || {
+            let mut resources = None;
+            let mut game = game(&mut resources);
+            game.options.dedicated = Some(Vec::new());
+            assert!(game.run_command(
+                "summon minecraft:oak_boat 0.5 2 0.5 {Passengers:[{id:\"minecraft:cow\",NoAI:1b}]}"
+            ));
+            let boat = Target::Boat(game.boats.iter().next().unwrap().id);
+            let cow = game.mobs.iter().next().unwrap().id;
+            game.clicked_mob = Some((cow, None));
+            let source = game.player_source();
+            let held = game.hold_sources();
+            let line =
+                "execute in minecraft:the_nether run tp @e[type=minecraft:oak_boat] 0.5 64 0.5";
+            assert!(game.execute_line(line, source).is_ok());
+            assert!(game.boats.is_empty(), "the boat left the overworld");
+            assert!(game.left_entity(boat).is_some());
+            assert_eq!(game.mobs.is_empty(), sent_away);
+            assert_eq!(game.left_entity(Target::Mob(cow)).is_some(), sent_away);
+            let clicked_left = game
+                .clicked_mob
+                .as_ref()
+                .is_some_and(|(_, left)| left.is_some());
+            assert_eq!(clicked_left, sent_away);
+            game.release_sources(held);
+        });
+    }
 }
