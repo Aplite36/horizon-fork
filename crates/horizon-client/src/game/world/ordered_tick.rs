@@ -318,7 +318,8 @@ impl OrderedTickHost for Game<'_> {
         {
             raw.remove(&"TicksFrozen".into());
         }
-        if stays && self.remote.is_none() {
+        let dead = !stays || self.orb_cactus_hits(i, step.cactuses);
+        if !dead && self.remote.is_none() {
             self.put_out_orb(i, step.was_on_fire && !silent);
         }
         // A melted block's hooks may have removed orbs.
@@ -328,9 +329,8 @@ impl OrderedTickHost for Game<'_> {
         self.entity_powder_snow_particles(snow.0, snow.1, snow.2, snow.3, false);
         let (from, to) = (snow.0, snow.1);
         self.entity_section_step(orb_id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
-        let cactuses = step.cactuses;
         self.orb_moved(i, step);
-        if !stays || self.orb_cactus_hits(i, cactuses) {
+        if dead {
             self.orbs.remove(i);
         }
     }

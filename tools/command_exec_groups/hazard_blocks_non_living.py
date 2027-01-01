@@ -100,7 +100,20 @@ def cases(cmd, setup):
             ops += [{'op': 'tick', 'n': ticks}, cmd(f'/execute if entity {uuid}'),
                     cmd(f'/execute if block {x0 + 16} {y0} {z0 + 16} {block}')]
         ops += clear
-    # Rain keeps a stand from burning, and it burns once the rain ends, unless a roof covers it from the start.
+    # A stand that stands above thin flowing water still burns on the campfire beside it, and one that crosses a
+    # campfire's corner in one move is lit: the move goes down first, then sideways.
+    (x, z), (x1, z1) = spots[0], spots[1]
+    ops += setup(f'/fill {x0} {y0 - 1} {z0} {x0 + 32} {y0 - 1} {z0 + 32} stone',
+                 f'/setblock {x} {y0} {z} campfire', f'/setblock {x + 1} {y0} {z} water[level=7] strict',
+                 f'/summon armor_stand {x + 1}.0 {y0 + 0.5} {z}.5 {{UUID:[I;91,7,0,0]}}',
+                 f'/setblock {x1} {y0} {z1} campfire',
+                 f'/summon armor_stand {x1}.5 {y0 + 1.2} {z1}.5 {{UUID:[I;91,7,0,1],Motion:[1.1d,-0.5d,0d]}}')
+    for ticks in [1] * 4 + [20]:
+        ops += [{'op': 'tick', 'n': ticks},
+                *[cmd(f'/data get entity 0000005b-0000-0007-0000-{n:012x} {field}')
+                  for n in range(2) for field in ('Fire', 'Health')]]
+    ops += clear
+    # Rain keeps a stand from burning, and it burns once the rain ends, unless a roof covers it from the start. It puts an orb out too.
     ops += setup(*[f'/fillbiome {x} {y0 - 2} {z} {x + 15} {y0 + 5} {z + 15} plains'
                    for x in (x0, x0 + 16) for z in (z0, z0 + 16)],
                  f'/fill {x0} {y0 - 1} {z0} {x0 + 32} {y0 - 1} {z0 + 32} stone', '/weather rain')
@@ -112,6 +125,9 @@ def cases(cmd, setup):
         ops += setup(f'/setblock {x} {y0} {z} {block}', *[f'/setblock {x} {y0 + 4} {z} stone'] * roof,
                      f'/summon armor_stand {x}.5 {y0 + 0.2} {z}.5 {{UUID:[I;91,6,0,{n}]}}')
         read += [cmd(f'/data get entity 0000005b-0000-0006-0000-{n:012x} {field}') for field in ('Fire', 'Health')]
+    x, z = spots[4]
+    ops.append(cmd(f'/summon experience_orb {x}.5 {y0} {z}.5 {{UUID:[I;91,6,0,4],Value:3,Fire:300s}}', False))
+    read += [cmd(f'/data get entity 0000005b-0000-0006-0000-000000000004 {field}') for field in ('Fire', 'Health')]
     for ticks in [1] * 4 + [20] * 2:
         ops += [{'op': 'tick', 'n': ticks}, *read]
     ops.append(cmd('/weather clear', False))

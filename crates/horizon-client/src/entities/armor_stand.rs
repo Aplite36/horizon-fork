@@ -536,7 +536,8 @@ impl ArmorStand {
         let bounds = |at| self.bounds_at(at);
         let (from, to) = (self.previous, self.position);
         let near = crate::block_contact::contacts_moving(world, facts, bounds(from), bounds(to));
-        near & LAVA_CAULDRON != 0 && swept_lava_cauldrons(world, facts, bounds, from, to, None) > 0
+        let legs = Some(to.subtract(from));
+        near & LAVA_CAULDRON != 0 && swept_lava_cauldrons(world, facts, bounds, from, to, legs) > 0
     }
     /// The lit campfires and soul campfires this tick's move met (`CampfireBlock.entityInside`).
     pub fn lit_campfires(
@@ -556,7 +557,8 @@ impl ArmorStand {
             return 0;
         }
         let mut lit = 0;
-        crate::falling_block::inside_blocks(bounds, from, to, None, |p, _, _, _| {
+        let legs = Some(to.subtract(from));
+        crate::falling_block::inside_blocks(bounds, from, to, legs, |p, _, _, _| {
             let state = world.block(p.x, p.y, p.z);
             let hit = facts.contact(state) == CAMPFIRE
                 && registry
@@ -589,21 +591,13 @@ impl ArmorStand {
         let (lo, hi) = (self.bounds().min_position(), self.bounds().max_position());
         // The damage type of the last hit that lowered its health.
         let mut hit_by = None;
-        let mut water = false;
         let mut lava = false;
         for x in lo.x.floor_i32()..=hi.x.floor_i32() {
             for y in lo.y.floor_i32()..hi.y.ceil() as i32 {
                 for z in lo.z.floor_i32()..=hi.z.floor_i32() {
-                    match facts.get(world.block(x, y, z)).fluid {
-                        Fluid::Water => water = true,
-                        Fluid::Lava => lava = true,
-                        _ => {}
-                    }
+                    lava |= facts.get(world.block(x, y, z)).fluid == Fluid::Lava;
                 }
             }
-        }
-        if water {
-            self.fire_ticks = 0;
         }
         if self.fire_ticks > 0 {
             if self.fire_ticks % 20 == 0

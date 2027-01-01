@@ -626,8 +626,9 @@ impl ExperienceOrb {
         (!discarded && !burnt_out && self.age < 6000, step)
     }
     /// `BaseFireBlock.entityInside` for the fire blocks the move met: FIRE_IGNITE lights the
-    /// orb for 8 seconds, or counts a negative `Fire` up by one, even one that refuses the hurt, then each block hurts it with
-    /// `inFire` by its own damage (`damages`). True when that discarded the orb.
+    /// orb for 8 seconds, or counts a negative `Fire` up by one, even one that refuses the
+    /// hurt, then each block hurts it with `inFire` by its own damage (`damages`). True when
+    /// that discarded the orb.
     fn burn_in_fires<W>(
         &mut self,
         world: &mut W,

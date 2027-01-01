@@ -9,9 +9,9 @@ impl Game<'_> {
     /// a key does not cover: a mod listening to entity moves, a cart or an obstacle entity about, a dynamic
     /// block shape in the world, worn equipment (a compass reads the world), a rider, a box of
     /// more than eight block sections, a burning stand or one in a block that lights it, which
-    /// rain may have put out (what `environment_tick_inner` asks the damage hooks and the saved invulnerability state about is
-    /// not in the key), or a living
-    /// counter still counting (hurt time, air refilling, gliding).
+    /// rain may have put out (what `environment_tick_inner` asks the damage hooks and the saved
+    /// invulnerability state about is not in the key), or a living counter still counting (hurt
+    /// time, air refilling, gliding).
     pub(super) fn stand_rest_key(
         &self,
         i: usize,
