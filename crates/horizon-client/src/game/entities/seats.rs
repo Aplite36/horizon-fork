@@ -6,6 +6,7 @@
 //! overrides neither.
 use super::entity::{Entity, with_entity};
 use super::{Game, Keys, commands::Target, interactions::InteractionState};
+use horizon_client::mobs::riders::attachment_points::AVATAR_VEHICLE;
 use horizon_core::geometry::Vec3;
 
 /// Such a vehicle: where it is, and how tall and wide its box is.
@@ -216,7 +217,9 @@ impl Game<'_> {
 
     /// How far below a vehicle's passenger point the acting player sits.
     pub(super) fn rider_attachment(&self) -> f64 {
-        self.player.as_ref().map_or(0.6, |p| p.vehicle_attachment())
+        self.player
+            .as_ref()
+            .map_or(AVATAR_VEHICLE, |p| p.vehicle_attachment())
     }
 
     /// Seats the player in place on such a vehicle (`ServerPlayer.startRiding`: at once, as a teleport).

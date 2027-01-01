@@ -523,7 +523,7 @@ impl Game<'_> {
         }
         let below = self
             .as_guest_here(conn, |game| game.rider_attachment())
-            .unwrap_or(0.6);
+            .unwrap_or(horizon_client::mobs::riders::attachment_points::AVATAR_VEHICLE);
         let at = self
             .boats
             .iter()
