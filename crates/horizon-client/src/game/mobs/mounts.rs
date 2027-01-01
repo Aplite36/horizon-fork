@@ -290,6 +290,11 @@ impl Game<'_> {
         };
         let Some(stack) = stack else { return };
         self.damage_held_tool();
+        // A reward function of `item_durability_changed` that takes the mob to another level
+        // empties the stack (`Mob.removeAfterChangingDimensions`), so nothing drops here.
+        let Some(index) = self.clicked_mob_index(id) else {
+            return;
+        };
         if slot == horizon_items::equipment::SADDLE {
             self.mobs[index].set_saddle(None);
         } else {
