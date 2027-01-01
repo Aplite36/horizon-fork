@@ -3654,5 +3654,4 @@ horizon_client_render::mesher::set_distant_merging  #32531
 # A vehicle waits for the riders of every open trip at once: vehicles_of_guests_on_trips.
 horizon_client::game::server_travel::Game<'_>::carries_guest_on_trip  #32608
 # An entity's block contacts run at the end of the entity pass, swept for every kind by block_ticks.
-horizon_client::arrows::blocks_inside  #32640
 horizon_client::game::Game<'_>::contact_drops  kind=field  #32640
