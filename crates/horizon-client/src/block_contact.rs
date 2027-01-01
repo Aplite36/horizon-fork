@@ -361,6 +361,38 @@ pub fn put_out_by<'a>(
     found
 }
 
+/// [`put_out_by`] along the axis-ordered legs of a move (`Entity.checkInsideBlocks`), whose order
+/// `wanted`, the movement before collisions, decides.
+pub fn put_out_along<'a>(
+    from: horizon_core::geometry::Vec3,
+    to: horizon_core::geometry::Vec3,
+    wanted: horizon_core::geometry::Vec3,
+    bounds: horizon_core::geometry::Aabb,
+    fall_distance: f64,
+    block: impl Fn(BlockPos) -> Option<&'a horizon_world::chunk::BlockState>,
+) -> Vec<BlockPos> {
+    let delta = to.subtract(from);
+    if delta.length_squared() == 0.0 {
+        return put_out_by(from, to, bounds, fall_distance, block);
+    }
+    let mut at = from.components();
+    for axis in wanted.step_order() {
+        let step = delta.component(axis);
+        if step == 0.0 {
+            continue;
+        }
+        let start = horizon_core::geometry::Vec3::new(at[0], at[1], at[2]);
+        at[axis as usize] += step;
+        let end = horizon_core::geometry::Vec3::new(at[0], at[1], at[2]);
+        let bounds = bounds.move_by(end.subtract(to));
+        let found = put_out_by(start, end, bounds, fall_distance, &block);
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    Vec::new()
+}
+
 /// One entity kind's view of `Entity.checkInsideBlocks`: what the walk needs from the
 /// kind, and the kind's own `entityInside` moments, engine blocks and fluid, which run
 /// mid-walk where vanilla runs them and queue into the shared collector.

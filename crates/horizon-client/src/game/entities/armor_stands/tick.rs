@@ -844,9 +844,10 @@ impl Game<'_> {
         let put_out_by = if a.fire_ticks > 0 && !Entity::no_physics(a, a.no_physics) {
             let registry = &self.pack.assets.registry;
             let fall = a.enchantment_fall_distance;
-            horizon_client::block_contact::put_out_by(
+            horizon_client::block_contact::put_out_along(
                 a.previous,
                 a.position,
+                a.position.subtract(a.previous),
                 a.bounds(),
                 fall,
                 |p| registry.state(self.world.block(p.x, p.y, p.z)),

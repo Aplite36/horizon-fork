@@ -113,6 +113,28 @@ def cases(cmd, setup):
                 *[cmd(f'/data get entity 0000005b-0000-0007-0000-{n:012x} {field}')
                   for n in range(2) for field in ('Fire', 'Health')]]
     ops += clear
+    # A piston's push uses up what a cobweb did to an orb and stops it; a second cobweb holds it again. A burning orb
+    # goes down, then along z, then along x: the snow at that corner puts it out, the snow at the other corner does not.
+    ops += setup(f'/fill {x0} {y0 - 1} {z0} {x0 + 32} {y0 - 1} {z0 + 32} stone')
+    read = []
+    for n, second in enumerate(['air', 'cobweb']):
+        x, z = spots[n]
+        ops += setup(f'/setblock {x} {y0 + 1} {z} piston[facing=east]', f'/setblock {x + 1} {y0 + 1} {z} cobweb',
+                     f'/setblock {x + 2} {y0 + 1} {z} {second}',
+                     f'/summon experience_orb {x + 1}.5 {y0 + 1.6} {z}.5 {{UUID:[I;91,8,0,{n}],Value:{n + 5}}}')
+    for n, (dx, dz) in enumerate([(1, 0), (0, 1)], 2):
+        x, z = spots[n + 6]
+        ops += setup(f'/setblock {x + dx} {y0} {z + dz} powder_snow',
+                     f'/summon experience_orb {x}.6 {y0 + 0.3} {z}.6 '
+                     f'{{UUID:[I;91,8,0,{n}],Value:{n + 5},Fire:300s,Motion:[0.8d,0d,0.9d]}}')
+        read.append(cmd(f'/execute if block {x + dx} {y0} {z + dz} powder_snow'))
+    read += [cmd(f'/data get entity 0000005b-0000-0008-0000-{n:012x} {field}')
+             for n in range(4) for field in ('Pos', 'Motion', 'Fire', 'fall_distance')]
+    for tick in range(12):
+        if tick == 2:
+            ops += setup(*[f'/setblock {x} {y0 + 2} {z} redstone_block' for x, z in spots[:2]])
+        ops += [{'op': 'tick', 'n': 1}, *read]
+    ops += clear + setup(f'/fill {x0} {y0 + 1} {z0} {x0 + 32} {y0 + 2} {z0 + 32} air')
     # Rain keeps a stand from burning, and it burns once the rain ends, unless a roof covers it from the start. It puts an orb out too.
     ops += setup(*[f'/fillbiome {x} {y0 - 2} {z} {x + 15} {y0 + 5} {z + 15} plains'
                    for x in (x0, x0 + 16) for z in (z0, z0 + 16)],

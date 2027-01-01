@@ -320,7 +320,7 @@ impl OrderedTickHost for Game<'_> {
         }
         let dead = !stays || self.orb_cactus_hits(i, step.cactuses);
         if !dead && self.remote.is_none() {
-            self.put_out_orb(i, step.was_on_fire && !silent);
+            self.put_out_orb(i, step.original, step.was_on_fire && !silent);
         }
         // A melted block's hooks may have removed orbs.
         let Some(i) = self.orbs.locate_hinted(join, i) else {
@@ -563,16 +563,17 @@ impl Game<'_> {
     /// What puts a burning orb out as `Entity.applyEffectsFromBlocks` ends: powder snow, which
     /// melts, a cauldron, which loses a level, water and rain. An orb that came into the block
     /// effects burning, and is not silent, hisses.
-    fn put_out_orb(&mut self, i: usize, hisses: bool) {
+    fn put_out_orb(&mut self, i: usize, wanted: Option<Vec3>, hisses: bool) {
         let o = &self.orbs[i];
         if o.fire_ticks <= 0 {
             return;
         }
         let (at, bounds) = (o.position, o.bounds());
         let registry = &self.pack.assets.registry;
-        let blocks = horizon_client::block_contact::put_out_by(
+        let blocks = horizon_client::block_contact::put_out_along(
             o.previous,
             at,
+            wanted.unwrap_or(at.subtract(o.previous)),
             bounds,
             o.fall_distance,
             |p| registry.state(self.world.block(p.x, p.y, p.z)),

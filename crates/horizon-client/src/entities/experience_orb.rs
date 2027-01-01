@@ -506,28 +506,13 @@ impl ExperienceOrb {
             self.position,
             wanted,
             |p, start, end, precise| {
-                use horizon_items::blocks::contact::{
-                    CACTUS, COBWEB, FIRE, POWDER_SNOW, SOUL_FIRE,
-                };
-                match facts.contact(world.block(p.x, p.y, p.z)) {
-                    COBWEB => {
-                        stuck = Some(Vec3::new(0.25, f64::from(0.05_f32), 0.25));
-                        return true;
-                    }
-                    POWDER_SNOW => {
-                        let inside = fall_distance <= 2.5 || {
-                            let min = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
-                            let top = Vec3::new(1.0, f64::from(0.9_f32), 1.0);
-                            dims.bounds(start).collided_along_vector(
-                                end.subtract(start),
-                                &[Aabb::new(min, min.add_vector(top))],
-                            )
-                        };
-                        if inside {
-                            stuck = Some(Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32)));
-                        }
-                        return inside;
-                    }
+                use horizon_items::blocks::contact::{CACTUS, FIRE, SOUL_FIRE};
+                let contact = facts.contact(world.block(p.x, p.y, p.z));
+                if let Some(by) = stuck_by(contact, dims, fall_distance, p, start, end) {
+                    stuck = Some(by);
+                    return true;
+                }
+                match contact {
                     CACTUS => {
                         cactuses += 1;
                         return true;
@@ -624,6 +609,31 @@ impl ExperienceOrb {
             cactuses,
         };
         (!discarded && !burnt_out && self.age < 6000, step)
+    }
+    /// `Entity.move` by a piston: it uses a pending [`ExperienceOrb::stuck`] up without scaling
+    /// the push, and stops the orb.
+    pub fn unstick_for_piston(&mut self) {
+        if self.stuck.length_squared() > 1.0e-7 {
+            self.stuck = Vec3::ZERO;
+            self.velocity = Vec3::ZERO;
+        }
+    }
+    /// `WebBlock` and `PowderSnowBlock.entityInside` after a piston's push from `from`
+    /// (`PistonMovingBlockEntity.moveEntityByPiston` applies the block effects itself).
+    pub fn stick_in_blocks(&mut self, world: &World, facts: &BlockFacts, from: Vec3) {
+        let dims = crate::pose::Dimensions::from_array(self.dims());
+        let (to, fall) = (self.position, self.fall_distance);
+        let mut stuck = None;
+        orb_inside_blocks(dims, from, to, to.subtract(from), |p, start, end, _| {
+            let contact = facts.contact(world.block(p.x, p.y, p.z));
+            let by = stuck_by(contact, dims, fall, p, start, end);
+            stuck = by.or(stuck);
+            by.is_some()
+        });
+        if let Some(stuck) = stuck {
+            self.stuck = stuck;
+            self.fall_distance = 0.0;
+        }
     }
     /// `BaseFireBlock.entityInside` for the fire blocks the move met: FIRE_IGNITE lights the
     /// orb for 8 seconds, or counts a negative `Fire` up by one, even one that refuses the
@@ -809,6 +819,35 @@ impl LevelUpSound {
 pub(super) enum OrbLava {
     Fluid(f64),
     Cauldron,
+}
+
+/// The `makeStuckInBlock` multiplier of a block of kind `contact` at `p` for an orb of `dims` that
+/// moves from `start` to `end`: a cobweb's, or powder snow's when the orb reaches into the shape
+/// it has for an entity that fell `fall_distance`.
+fn stuck_by(
+    contact: u16,
+    dims: crate::pose::Dimensions,
+    fall_distance: f64,
+    p: BlockPos,
+    start: Vec3,
+    end: Vec3,
+) -> Option<Vec3> {
+    use horizon_items::blocks::contact::{COBWEB, POWDER_SNOW};
+    match contact {
+        COBWEB => Some(Vec3::new(0.25, f64::from(0.05_f32), 0.25)),
+        POWDER_SNOW => {
+            let inside = fall_distance <= 2.5 || {
+                let min = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+                let top = Vec3::new(1.0, f64::from(0.9_f32), 1.0);
+                dims.bounds(start).collided_along_vector(
+                    end.subtract(start),
+                    &[Aabb::new(min, min.add_vector(top))],
+                )
+            };
+            inside.then(|| Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32)))
+        }
+        _ => None,
+    }
 }
 
 /// `Entity.checkInsideBlocks`: count each lava contact once along the
