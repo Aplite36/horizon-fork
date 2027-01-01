@@ -116,6 +116,28 @@ def cases(cmd, setup):
         pos(rider)
         clear()
 
+    # A mob with gear grows in its own tick too, before a later arrow flies through the new part.
+    zombie = summon('zombie', f'{still},equipment:{{head:{{id:"minecraft:stone",count:1}}}}')
+    tick(2)
+    ops.append(cmd(f'/attribute {zombie} minecraft:scale base set 3'))
+    shot = summon('arrow', 'NoGravity:1b,Motion:[3.9d,0d,0d]', (-2.0, 3.0, 0.5))
+    tick()
+    ops.append(cmd(f'/data get entity {zombie} Health'))
+    pos(shot)
+    clear()
+
+    # A stand in reach of an older shulker ticks after it, and its rider still follows the new seat.
+    summon('shulker', still)
+    stand = summon('armor_stand', 'Silent:1b,NoGravity:1b', (0.5, 1.0, 0.5))
+    rider = summon('zombie', still, (4.5, 0.0, 4.5))
+    tick(2)
+    ops.append(cmd(f'/ride {rider} mount {stand}'))
+    tick(2)
+    ops.append(cmd(f'/attribute {stand} minecraft:scale base set 2'))
+    tick()
+    pos(rider)
+    clear()
+
     # A merge keeps the box, so the next tick does not see it grow and move the mob.
     for kind, nbt in (('cow', still), ('armor_stand', 'Silent:1b')):
         uuid = summon(kind, f'{nbt},{scale(2)}')

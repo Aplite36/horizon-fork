@@ -265,20 +265,6 @@ impl Game<'_> {
             );
             warn_failed(d.id, "minecraft:ender_dragon", changed);
         }
-        let mut resized = false;
-        for i in 0..self.mobs.len() {
-            // `refreshDirtyAttributes` is part of the mob's own tick.
-            let m = &self.mobs[i];
-            if !m.removed && m.extra.live.built().is_some() && self.creatures.ticked.contains(&m.id)
-            {
-                resized |= self.refresh_mob_scale(i);
-            }
-        }
-        // Vanilla seats a mob's passengers after its tick, so on the new box.
-        if resized {
-            self.position_riders();
-            self.position_saved_passengers();
-        }
     }
 
     /// Builds the live map of every stand with a saved or written attribute of
@@ -308,6 +294,19 @@ impl Game<'_> {
                     Vec::new,
                 );
             }
+        }
+    }
+
+    /// `collectEquipmentChanges` of a mob lent out of the game for its own tick.
+    pub(super) fn collect_worn(&self, m: &mut Mob) {
+        if m.has_gear() {
+            let AttributeReads {
+                catalog,
+                items,
+                enchantments,
+            } = self.attribute_reads();
+            collect_equipment(catalog, items, enchantments, m);
+            finalize::refresh_dirty_absorption(m);
         }
     }
 

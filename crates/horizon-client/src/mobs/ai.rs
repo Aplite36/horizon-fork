@@ -675,7 +675,10 @@ pub fn finish_tick(
         super::sulfur_cube::mob_contacts(m, w, events);
     }
     // Also refreshDirtyAttributes, after the cube's contacts, which belong to its aiStep.
-    m.refresh_scale(w);
+    // The caller resizes a mob with gear, once it has collected the worn modifiers.
+    if !m.has_gear() {
+        m.refresh_scale(w);
+    }
     if m.species() == Species::Rabbit {
         super::rabbit::post_tick(m);
     }

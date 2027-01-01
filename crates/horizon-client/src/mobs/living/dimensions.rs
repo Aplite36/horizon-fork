@@ -52,13 +52,14 @@ impl Mob {
         }
         Some((old_w, old_h))
     }
+    /// Whether the mob wears something, or its map still holds modifiers of worn items.
+    pub fn has_gear(&self) -> bool {
+        !self.extra.equipment.is_empty() || self.extra.live.has_worn()
+    }
     /// `LivingEntity.onAttributeUpdated(SCALE)`, from the tick's `refreshDirtyAttributes`:
-    /// a changed `minecraft:scale` rebuilds the box (`refreshDimensions`). A mob with gear waits
-    /// for the equipment pass, which puts the worn modifiers into its map.
+    /// a changed `minecraft:scale` rebuilds the box (`refreshDimensions`). The map of a mob
+    /// [with gear](Self::has_gear) needs its worn modifiers collected first.
     pub fn refresh_scale(&mut self, w: &MobWorld) {
-        if !self.extra.equipment.is_empty() || self.extra.live.has_worn() {
-            return;
-        }
         if let Some((old_w, old_h)) = self.adopt_scale(w.attributes) {
             self.refresh_dimensions_after(w, old_w, old_h);
         }
