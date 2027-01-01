@@ -707,6 +707,8 @@ impl Game<'_> {
             a.scale = scale;
             // The key of a resting stand does not hold its box.
             a.rest = None;
+            // `refreshDimensions` asks a mod for the size again.
+            self.native_armor_stand_sizes();
         }
     }
     /// A lid's `Entity.move` for armor stand `i`, one with physics (vanilla's

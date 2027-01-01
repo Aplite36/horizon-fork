@@ -81,8 +81,10 @@ def cases(cmd, setup):
         ops.append(cmd(f'/data get entity {uuid} Health'))
         clear()
 
-    # Growing beside a wall: a cow is moved clear of it, a slime and an armor stand stay.
-    for kind, nbt in (('cow', still), ('slime', f'{still},Size:1'), ('armor_stand', 'Silent:1b')):
+    # Growing beside a wall: a cow is moved clear of it. A cube and an armor stand stay, a vex has
+    # no physics, and a shulker snaps to its block.
+    for kind, nbt in (('cow', still), ('slime', f'{still},Size:1'), ('armor_stand', 'Silent:1b'),
+                      ('vex', still), ('shulker', still)):
         ops += setup(f'/fill {x + 1} {y0} {z - 3} {x + 1} {y0 + 5} {z + 3} stone')
         uuid = summon(kind, nbt, (0.5, 0.0, 0.5))
         tick(2)
@@ -90,6 +92,33 @@ def cases(cmd, setup):
         tick()
         pos(uuid)
         clear()
+
+    # A camel's rider sits on the scaled back.
+    for nbt in (f'{still},{scale(1.7)}', f'{still},{scale(3)}', f'{still},Age:-24000,{scale(2)}'):
+        rider = f'{ID:08x}-0000-0000-0001-{count:012x}'
+        summon('camel', f'{nbt},Passengers:[{{id:"minecraft:zombie",{still},UUID:[I;{ID},0,1,{count}]}}]')
+        tick(3)
+        pos(rider)
+        clear()
+
+    # A merge keeps the box, so the next tick does not see it grow and move the mob.
+    for kind, nbt in (('cow', still), ('armor_stand', 'Silent:1b')):
+        uuid = summon(kind, f'{nbt},{scale(2)}')
+        tick(2)
+        ops += setup(f'/fill {x + 1} {y0} {z - 3} {x + 1} {y0 + 5} {z + 3} stone')
+        ops.append(cmd(f'/data merge entity {uuid} {{Glowing:1b}}'))
+        box(kind)
+        tick(2)
+        pos(uuid)
+        clear()
+
+    # A mob in a chunk that does not tick entities keeps its box.
+    uuid = summon('cow', f'{still},NoGravity:1b', (-36.0, 0.0, 0.5))
+    tick(2)
+    ops.append(cmd(f'/attribute {uuid} minecraft:scale base set 3'))
+    tick(2)
+    ops.append(cmd(f'/execute positioned {x - 36} {y0 + 3} {z} if entity @e[type=cow,dx=0,dy=0,dz=0]'))
+    clear()
 
     # A worn item's modifier counts while it is worn.
     uuid = summon('zombie', f'{still},{SCALE_HAT}')

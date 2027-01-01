@@ -477,8 +477,9 @@ pub fn leash_offset(m: &Mob) -> [f64; 3] {
     ]
 }
 /// `Camel.getPassengerAttachmentPoint` of the first (driver) seat, before
-/// the camel's yaw turns it: half a block ahead (scaled by `getAgeScale`, 0.6
-/// for a baby) at the body anchor, which sinks while the camel sits.
+/// the camel's yaw turns it: half a block ahead (scaled by `getScale` and
+/// `getAgeScale`, 0.6 for a baby) at the body anchor, which sinks while the
+/// camel sits.
 pub fn passenger_attachment(m: &Mob) -> [f64; 3] {
     passenger_attachment_at(m, 0, 1, false)
 }
@@ -486,7 +487,7 @@ pub fn passenger_attachment(m: &Mob) -> [f64; 3] {
 /// (`getPassengers().indexOf`): with more than one aboard the second seat is
 /// 0.7 behind the middle, and an `Animal` sits 0.2 further ahead.
 pub fn passenger_attachment_at(m: &Mob, index: usize, count: usize, animal: bool) -> [f64; 3] {
-    let scale = if m.is_baby() { 0.6 } else { 1.0 };
+    let scale = m.model_scale() * if m.is_baby() { 0.6 } else { 1.0 };
     let driver = index == 0;
     let height = body_anchor_y(m, driver, m.height(), scale) as f32;
     let mut offset = 0.5_f32;

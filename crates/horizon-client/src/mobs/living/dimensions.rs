@@ -70,28 +70,35 @@ impl Mob {
         let dh = (new_h - old_h).max(0.0) + 1.0e-6;
         let at = |allowed: Aabb, size_y: f64| free_position(w, allowed, center, new_w, size_y);
         if let Some(p) = at(Aabb::of_size(center, Vec3::new(dw, dh, dw)), new_h) {
-            teleports::set_pos_with(
-                self,
-                Vec3::new(p.x, p.y - new_h / 2.0, p.z),
-                w.section_writer.clone(),
-            );
+            self.set_fudged_position(w, Vec3::new(p.x, p.y - new_h / 2.0, p.z));
             return true;
         }
         if new_w > old_w
             && new_h > old_h
             && let Some(p) = at(Aabb::of_size(center, Vec3::new(dw, 1.0e-6, dw)), old_h)
         {
-            teleports::set_pos_with(
-                self,
-                Vec3::new(p.x, p.y - old_h / 2.0 + 1.0e-6, p.z),
-                w.section_writer.clone(),
-            );
+            self.set_fudged_position(w, Vec3::new(p.x, p.y - old_h / 2.0 + 1.0e-6, p.z));
             return true;
         }
         false
     }
+    /// `setPos` of the free spot. `Shulker.setPos` snaps it to the block, and closes the
+    /// shell if that is another block.
+    fn set_fudged_position(&mut self, w: &MobWorld, at: Vec3) {
+        let at = super::super::shulker::server_dismount_pos(self, at);
+        if self.species() == super::super::Species::Shulker
+            && (at.x.floor() != self.position.x.floor()
+                || at.y.floor() != self.position.y.floor()
+                || at.z.floor() != self.position.z.floor())
+        {
+            self.extra.counter = 0;
+            self.needs_sync = true;
+        }
+        teleports::set_pos_with(self, at, w.section_writer.clone());
+    }
+    /// `Entity.noPhysics`, which `Vex.tick` sets for the whole of its tick.
     pub(super) fn no_physics(&self) -> bool {
-        false
+        self.no_physics || self.species() == super::super::Species::Vex
     }
     pub fn eye_y(&self) -> f64 {
         self.position.y + self.eye_height()

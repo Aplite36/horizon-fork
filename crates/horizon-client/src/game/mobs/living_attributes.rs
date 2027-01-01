@@ -266,8 +266,10 @@ impl Game<'_> {
             warn_failed(d.id, "minecraft:ender_dragon", changed);
         }
         for i in 0..self.mobs.len() {
+            // `refreshDirtyAttributes` is part of the mob's own tick.
             let m = &self.mobs[i];
-            if !m.removed && m.extra.live.built().is_some() {
+            if !m.removed && m.extra.live.built().is_some() && self.creatures.ticked.contains(&m.id)
+            {
                 self.refresh_mob_scale(i);
             }
         }
