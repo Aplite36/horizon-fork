@@ -41,11 +41,12 @@ def cases(cmd, setup):
     mob. Second listens. A saddle's seed comes from the mob's random and a silent mob draws none, which the pitch of
     the meal after it shows. `SulfurCube.playEatingSound` draws its pitch, silent or not."""
     ops = [{'op': 'second_join'}]
-    runs = [(kind, nbt + silent, act, field) for kind, nbt, act, field in CASES for silent in ('', SILENT)]
-    for seed, (kind, nbt, act, field) in enumerate(runs, 32600):
+    runs = [(kind, nbt + silent, act, field, 1) for kind, nbt, act, field in CASES for silent in ('', SILENT)]
+    # `LivingEntity.onEquipItem` is unheard before the mob's first tick, and draws no seed.
+    runs += [(kind, '', 'saddle', 'equipment', 0) for kind in ('pig', 'strider')]
+    for seed, (kind, nbt, act, field, age) in enumerate(runs, 32600):
         ops += arena(setup, seed, player='5.5 210 8.5')
-        # `LivingEntity.onEquipItem` is unheard before the mob's first tick.
-        ops += [summon(cmd, kind, seed, '7.5 210 8.5', ',NoAI:1b' + nbt), tick(1)]
+        ops += [summon(cmd, kind, seed, '7.5 210 8.5', ',NoAI:1b' + nbt)] + [tick(1)] * age
         ops.append({'op': 'second_sounds', 'label': f'{seed} start', 'filter': '(none, only empties the queue)'})
         if isinstance(act, tuple):
             commands, ticks = act

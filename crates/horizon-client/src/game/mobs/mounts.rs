@@ -332,14 +332,17 @@ impl Game<'_> {
             };
             let id = m.id;
             let feet = [m.position.x, m.position.y, m.position.z];
-            // LivingEntity.onEquipItem: a silent mob draws no seed.
-            if !m.silent {
+            // LivingEntity.onEquipItem: nothing before the first tick, and a silent mob draws no seed.
+            let equips = !m.first_tick;
+            if equips && !m.silent {
                 let (seed, source) = (m.random.next_long(), m.sound_source().index());
                 self.audio
                     .play_seeded(sound, Some(feet), 1.0, 1.0, seed, Some(source));
             }
             self.consume_held_for_transfer();
-            self.mob_equip_event(id, feet, true);
+            if equips {
+                self.mob_equip_event(id, feet, true);
+            }
             self.world
                 .modified
                 .insert((feet[0].floor() as i32 >> 4, feet[2].floor() as i32 >> 4));
