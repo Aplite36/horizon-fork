@@ -893,12 +893,10 @@ impl Game<'_> {
                     .iter()
                     .any(|kept| kept.id == p.id)
             {
-                use crate::game::block_ticks::{BodyContact, movement_record};
+                use crate::game::block_ticks::BodyContact;
                 self.leaving_body_contacts(BodyContact {
-                    movement: movement_record(p.previous, p.position, false),
-                    bounds: Projectile::bounds(&p),
                     arrow: p.arrow.is_some(),
-                    feet: None,
+                    ..BodyContact::of(&p)
                 });
             }
             // A player's arrow on another player lands as the victim's hurt.

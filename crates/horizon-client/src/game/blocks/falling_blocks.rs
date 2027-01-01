@@ -478,12 +478,7 @@ impl Game<'_> {
         }
         // `Entity.move`'s block effects come before the landing below.
         if !matches!(step, Ok(FallStep::Falling) | Err(_)) && !self.res.facts().is_air(f.state) {
-            self.leaving_body_contacts(block_ticks::BodyContact {
-                movement: block_ticks::movement_record(original.position, f.position, true),
-                bounds: f.bounds(),
-                arrow: false,
-                feet: Some((id, f.on_ground)),
-            });
+            self.leaving_body_contacts(block_ticks::BodyContact::of(&f));
         }
         match step {
             Ok(FallStep::Falling) => {

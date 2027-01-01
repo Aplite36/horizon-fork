@@ -3,6 +3,7 @@
 use super::item_entities::joined_this_pass;
 use super::*;
 use horizon_client::join_seq::{JoinSeq, Joined as _};
+use horizon_client::portal_sections::PortalSections;
 use horizon_core::jmath::Floor;
 use horizon_world::entity_move::MovementRecord;
 
@@ -58,17 +59,30 @@ pub(in crate::game) struct BodyContact {
     pub(in crate::game) bounds: Aabb,
     /// `AbstractArrow`, which a wooden button counts.
     pub(in crate::game) arrow: bool,
-    /// Its id and `onGround`, for a body that can tilt a big dripleaf.
-    pub(in crate::game) feet: Option<(u32, bool)>,
+    pub(in crate::game) on_ground: bool,
+    pub(in crate::game) id: u32,
 }
 
-/// A body's move this tick: along each axis in turn for one that collides on
-/// the way, or straight to where `setPos` put a projectile.
-pub(in crate::game) fn movement_record(from: Vec3, to: Vec3, by_axis: bool) -> MovementRecord {
+impl BodyContact {
+    pub(in crate::game) fn of(body: &impl entity::Entity) -> Self {
+        Self {
+            movement: movement_record(body),
+            bounds: body.bounds(),
+            arrow: false,
+            on_ground: body.on_ground(),
+            id: body.id(),
+        }
+    }
+}
+
+/// `body`'s move this tick: along each axis in turn, or straight to where
+/// `setPos` put it.
+fn movement_record(body: &impl entity::Entity) -> MovementRecord {
+    let (from, to) = (body.previous_position(), body.position());
     MovementRecord {
         from,
         to,
-        original: by_axis.then(|| to.subtract(from)),
+        original: (!body.moves_by_set_pos()).then(|| to.subtract(from)),
     }
 }
 
@@ -83,6 +97,7 @@ fn moved_through(
     behaviours: &Behaviours,
     registry: &horizon_world::registry::BlockRegistry,
     world: &World,
+    sensing: &mut PortalSections,
     movement: MovementRecord,
     bounds: Aabb,
     out: &mut Vec<BlockPos>,
@@ -90,6 +105,18 @@ fn moved_through(
     use horizon_client::block_contact::{
         InsideShape, entity_inside_shape, sweep_movement_segments,
     };
+    let swept = bounds.union_bounds(bounds.move_by(movement.from.subtract(movement.to)));
+    let state_count = behaviours.table.state_count();
+    if !sensing.may_hold(
+        &world.chunks,
+        world.bottom_y(),
+        world.layout().sections() as i32 - 1,
+        BlockPos::containing(swept.min_position()),
+        BlockPos::containing(swept.max_position()),
+        |v| (v as usize) < state_count && behaviours.senses_entities(BlockStateId(v)),
+    ) {
+        return;
+    }
     let shrink = f64::from(1.0e-5_f32);
     let _ = sweep_movement_segments(movement, |from, to, budget| {
         let end = bounds.move_by(to.subtract(movement.to));
@@ -275,6 +302,15 @@ impl Game<'_> {
                 }
             }
         }
+        // `with_level` copies what the blocks may ask about, so without a
+        // block to tell it is not opened.
+        let senses = |v| (v as usize) < state_count && behaviours.senses_entities(BlockStateId(v));
+        if scratch.standing.is_empty()
+            && (players || self.boats.is_empty())
+            && !scratch.sensing_sections.any(&self.world.chunks, senses)
+        {
+            return self.process_level_events();
+        }
         self.with_level(|b, level, ticks| {
             // LilyPadBlock.entityInside: a boat inside a lily pad breaks it.
             scratch.boat_cells.clear();
@@ -339,11 +375,15 @@ impl Game<'_> {
                             if !entity.is_living()
                                 && at.subtract(from).length_squared() > PASSING_STEP_SQR
                             {
-                                let movement =
-                                    movement_record(from, at, !entity.moves_by_set_pos());
-                                let (registry, world) = (level.registry, &*level.world);
-                                let crossed = &mut scratch.crossed;
-                                moved_through(b, registry, world, movement, bounds, crossed);
+                                moved_through(
+                                    b,
+                                    level.registry,
+                                    &*level.world,
+                                    &mut scratch.sensing_sections,
+                                    movement_record(entity),
+                                    bounds,
+                                    &mut scratch.crossed,
+                                );
                             }
                         }
                     }
@@ -366,10 +406,15 @@ impl Game<'_> {
                         && !joined(t.id)
                         && entity_ticking(at.x.floor_i32(), at.z.floor_i32())
                     {
-                        let movement = movement_record(t.previous, at, false);
-                        let (registry, world) = (level.registry, &*level.world);
-                        let crossed = &mut scratch.crossed;
-                        moved_through(b, registry, world, movement, t.bounds(), crossed);
+                        moved_through(
+                            b,
+                            level.registry,
+                            &*level.world,
+                            &mut scratch.sensing_sections,
+                            movement_record(t),
+                            t.bounds(),
+                            &mut scratch.crossed,
+                        );
                     }
                 }
             }
@@ -484,30 +529,22 @@ impl Game<'_> {
     /// [`Self::tick_entity_contacts`] for the primed TNT and the falling
     /// blocks whose first tick ran in the late ordered pass.
     pub(super) fn tick_late_contacts(&mut self) {
+        use entity::{Entity as _, entity_lists_of, for_each_entity};
         let announced = self.ordered.announced;
         let ticking = self.entity_ticking_area();
-        let waited = |id: u32, join: JoinSeq, at: Vec3| {
-            join >= announced
-                && !self.entity_joined_this_pass(id)
+        let mut late = Vec::new();
+        for_each_entity!(entity_lists_of!(self), e => {
+            let at = e.position();
+            if e.waits_for_spawn_packet()
+                && e.join_seq() >= announced
+                && !self.entity_joined_this_pass(e.id())
                 && ticking(at.x.floor_i32(), at.z.floor_i32())
-        };
-        let tnts = self.tnts.iter();
-        let tnts = tnts
-            .filter(|t| waited(t.id, t.join, t.position))
-            .map(|t| (t.previous, t.position, t.bounds(), t.id, t.on_ground));
-        let falling = self.falling.iter();
-        let falling = falling
-            .filter(|f| waited(f.id, f.join, f.position))
-            .map(|f| (f.previous, f.position, f.bounds(), f.id, f.on_ground));
-        let late: Vec<_> = tnts.chain(falling).collect();
+            {
+                late.push(BodyContact::of(e));
+            }
+        });
         drop(ticking);
-        for (from, to, bounds, id, on_ground) in late {
-            let body = BodyContact {
-                movement: movement_record(from, to, true),
-                bounds,
-                arrow: false,
-                feet: Some((id, on_ground)),
-            };
+        for body in late {
             self.body_contacts(body, false);
         }
     }
@@ -527,33 +564,32 @@ impl Game<'_> {
             behaviours,
             &self.pack.assets.registry,
             &self.world,
+            &mut self.tick_scratch.sensing_sections,
             body.movement,
             body.bounds,
             &mut crossed,
         );
         let mut standing = Vec::new();
-        if let Some((id, on_ground)) = body.feet {
-            let half = (body.bounds.max_position().x - body.bounds.min_position().x) / 2.0;
-            let at = body.movement.to.components();
-            standing_feet(&mut standing, at, on_ground, half, id);
-            standing.retain(|(p, ..)| {
-                behaviours
-                    .data(self.world.block(p.x, p.y, p.z))
-                    .is(horizon_world::level::classes::Class::BigDripleaf)
-            });
-        }
+        let half = (body.bounds.max_position().x - body.bounds.min_position().x) / 2.0;
+        let at = body.movement.to.components();
+        standing_feet(&mut standing, at, body.on_ground, half, body.id);
+        standing.retain(|(p, ..)| {
+            behaviours
+                .data(self.world.block(p.x, p.y, p.z))
+                .is(horizon_world::level::classes::Class::BigDripleaf)
+        });
         if crossed.is_empty() && standing.is_empty() {
             return;
         }
         self.with_level(|b, level, ticks| {
             if leaving {
                 level.trigger_extras.push(body.bounds);
-            }
-            if leaving && body.arrow {
-                level.arrow_boxes.push((
-                    body.bounds.min_position().components(),
-                    body.bounds.max_position().components(),
-                ));
+                if body.arrow {
+                    level.arrow_boxes.push((
+                        body.bounds.min_position().components(),
+                        body.bounds.max_position().components(),
+                    ));
+                }
             }
             for pos in crossed {
                 b.entity_crossed(level, ticks, pos);

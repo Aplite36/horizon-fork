@@ -1049,6 +1049,9 @@ impl Entity for ThrownTrident {
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
     }
+    fn moves_by_set_pos(&self) -> bool {
+        true
+    }
     fn portal_after_move(&self) -> bool {
         true
     }
