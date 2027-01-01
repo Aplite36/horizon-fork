@@ -178,7 +178,6 @@ pub use experience_orb::{ORB_QUAD, ORB_QUAD_SCALE};
 use experience_orb::{OrbLava, orb_lava_contacts};
 pub use hanging::dye_index;
 use item_entity::ItemWater;
-pub(crate) use lava_cauldron::lava_cauldron_contact;
 #[cfg(test)]
 pub(crate) use lava_cauldron::lava_cauldron_contacts;
 pub use lava_cauldron::{swept_lava_cauldrons, touches_lava_cauldron};

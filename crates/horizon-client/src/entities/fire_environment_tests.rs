@@ -58,11 +58,17 @@ fn ordinary_items_burn_but_native_netherite_resists_lava() {
     let make = |id: &str| dropped_item(at, ItemStack::new(id, 1));
     let mut protected = make("minecraft:oak_planks");
     let mut heard = Vec::new();
-    let result =
-        protected.environment_tick_with_hook(&mut world, facts, &can_hurt, false, |_, damage| {
+    let result = protected.environment_tick_with_hook(
+        &mut world,
+        facts,
+        &can_hurt,
+        false,
+        None,
+        |_, damage| {
             heard.push(damage.to_owned());
             damage == "minecraft:lava"
-        });
+        },
+    );
     assert_eq!(heard, ["minecraft:lava"]);
     assert!(result.alive && !result.lava_hurt);
     assert_eq!(protected.health, 5);
@@ -202,4 +208,43 @@ fn ordinary_items_burn_but_native_netherite_resists_lava() {
         "in_fire took 0.15 off the low stand: {}",
         stand.health
     );
+}
+
+/// `Entity.checkInsideBlocks` walks the whole move: what a destroyed container spills in lava
+/// pops out of it in its first tick and still burns.
+#[test]
+fn an_item_is_reached_by_the_blocks_it_passed() {
+    let Some(v) = crate::test_fixtures::vanilla() else {
+        return;
+    };
+    let (assets, render, facts) = (&v.assets, &v.render, &v.facts);
+    let can_hurt = |_: &ItemStack, _: &str| true;
+    let after = |blocks: [&str; 2], fire, from: [f64; 2], to: [f64; 2]| {
+        let mut world = World::test_scene(assets, render, 3).unwrap();
+        for (x, block) in (20..).zip(blocks) {
+            let state = assets.registry.default_state(block).unwrap();
+            world.set(x, 4, 20, state).unwrap();
+        }
+        let mut item = dropped_item(
+            Vec3::new(to[0], to[1], 20.5),
+            ItemStack::new("minecraft:stone", 1),
+        );
+        item.previous = Vec3::new(from[0], from[1], 20.5);
+        item.fire_ticks = fire;
+        item.environment_tick(&world, facts, &can_hurt, false);
+        (item.health, item.fire_ticks)
+    };
+    const AIR: &str = "minecraft:air";
+    const FIRE: &str = "minecraft:fire";
+    const LAVA: &str = "minecraft:lava";
+    const WATER: &str = "minecraft:water";
+    // Out of the lava within the tick, 4 damage; over its surface (8/9 of a block), none.
+    assert_eq!(after([LAVA, AIR], 0, [20.5, 4.8], [20.5, 5.1]), (1, 300));
+    assert_eq!(after([LAVA, AIR], 0, [20.5, 4.95], [20.5, 5.1]), (5, 0));
+    // Through fire and out again, one point for each block.
+    assert_eq!(after([FIRE, AIR], 0, [19.5, 4.3], [21.5, 4.3]), (4, 160));
+    assert_eq!(after([FIRE, FIRE], 0, [19.5, 4.3], [22.5, 4.3]), (3, 160));
+    // Water puts out what burned before it, not what burns after it.
+    assert_eq!(after([FIRE, WATER], 0, [19.5, 4.3], [22.5, 4.3]), (4, 0));
+    assert_eq!(after([WATER, FIRE], 90, [19.5, 4.3], [22.5, 4.3]), (4, 160));
 }

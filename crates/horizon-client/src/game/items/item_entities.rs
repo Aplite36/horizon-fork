@@ -736,10 +736,11 @@ impl Game<'_> {
                     continue;
                 }
             }
-            if start.y >= void {
+            // `Entity.isAffectedByBlocks`: nothing reaches an item pushed out of a block.
+            if start.y >= void && !no_physics {
                 // Powder snow and cauldrons put a burning item out (`isOnFire`: one fire can
                 // hurt) and melt or lose a level for it.
-                if merging && !no_physics && item.fire_ticks > 0 && in_fire {
+                if merging && item.fire_ticks > 0 && in_fire {
                     let blocks = horizon_client::block_contact::put_out_by(
                         item.previous,
                         item.position,
@@ -786,6 +787,7 @@ impl Game<'_> {
                         self.res.facts(),
                         &resolver,
                         in_rain,
+                        original,
                         |world, damage| item_refuses!(self, item_id, saved, world, damage),
                     )
                 };
