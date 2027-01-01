@@ -75,7 +75,7 @@ def cases(cmd, setup):
     for target, count in (('give @s', 1), ('insert 6 205 6', 1), ('replace block 6 205 6 container.3', 1),
                           ('spawn 6 206 6', 1)):
         ops += [cmd('/clear @s'), cmd(f'/loot {target} loot blocks/dirt', expect_result=count)]
-    ops += [cmd('/data get block 6 205 6 Items', expect_result=1), *setup('/kill @e[type=item]'),
+    ops += [cmd('/data get block 6 205 6 Items', expect_result=2), *setup('/kill @e[type=item]'),
             cmd('/loot give @s fish gameplay/fishing 3 220 3'), cmd('/loot give @s loot blocks/no_such_table'),
             cmd('/execute if predicate tool/can_shear'), cmd('/clear @s')]
     # `/random reset` finds the table's sequence.
