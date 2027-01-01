@@ -78,6 +78,18 @@ def cases(cmd, setup):
         # A second knot on the fence holds none of the first one's mobs.
         lambda c: [summon('pig', c, PIG, 2, on_block), [tick], summon('leash_knot', c, SPARE, 0),
                    [click(c, SPARE)], [click(c)]],
+        # `/data` moves it, keeps it over an unrelated change of its mob, and takes the mob off it.
+        lambda c: [summon('pig', c, PIG, 2, on_block), [tick],
+                   [*setup(f'/setblock {x + 1} {y0} {z + 1} oak_fence'),
+                    cmd(f'/data modify entity {text(c, KNOT)} Pos set value [{x + 1}.2d,{y0}.9d,{z + 1}.7d]'), tick],
+                   [click(c)]],
+        lambda c: [summon('pig', c, PIG, 2, on_block), [tick],
+                   [cmd(f'/data merge entity {text(c, PIG)} {{Health:5f}}'), tick],
+                   [cmd(f'/data remove entity {text(c, PIG)} leash'), tick]],
+        # Its mob goes to another dimension.
+        lambda c: [summon('pig', c, PIG, 2, on_block), [tick],
+                   cmd(f'/execute as {text(c, PIG)} in the_nether run tp @s {x} {y0} {z}'), tick,
+                   cmd(f'/execute in overworld if entity @e[type=leash_knot,x={x},y={y0},z={z},distance=..9]')],
     ]
     for case, scene in enumerate(scenes, 1):
         ops += setup('/gamemode survival @s', f'/tp @s {x}.5 {y0} {z + 2}.5', '/clear @s',

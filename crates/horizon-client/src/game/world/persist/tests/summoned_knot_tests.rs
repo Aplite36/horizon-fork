@@ -263,7 +263,8 @@ fn a_click_on_a_summoned_knot_takes_its_mob_and_discards_the_knot() {
         assert_eq!(game.natural_knot_ids().len(), 1);
     });
 }
-/// A summoned knot is not saved with its chunk, but the lead on it must not hang on nothing.
+/// A summoned knot is not saved with its chunk. A lead on it stays tied, as one on a lead's own
+/// knot does, and must not hang on the id of a knot that is gone.
 #[test]
 #[ignore = "daily"]
 fn a_lead_outlives_the_summoned_knot_that_unloads_before_its_mob() {

@@ -460,11 +460,24 @@ impl Game<'_> {
         self.resident_entities
             .knots
             .retain(|knot| knot.fence != fence);
-        // A summoned knot whose fence is gone waits for its own check, which plays the sound.
-        if let Some(id) = knot
-            && self.is_fence(fence)
-            && self.summoned_knots().any(|(summoned, _)| summoned == id)
-        {
+        if let Some(id) = knot {
+            self.discard_summoned_knot(fence, id);
+        }
+    }
+    /// The fences that the leads on the entities in `ids` hang on.
+    pub(super) fn lead_fences_of(&self, ids: &[u32]) -> Vec<Holder> {
+        let mobs = self.mobs.iter().filter(|m| ids.contains(&m.id));
+        let boats = self.boats.iter().filter(|b| ids.contains(&b.id));
+        mobs.map(|m| m.extra.leash)
+            .chain(boats.map(|b| b.leash))
+            .flatten()
+            .filter(|holder| matches!(holder, Holder::Knot(_)))
+            .collect()
+    }
+    /// Removes the knot `id` on `fence`, which lost its last lead, if it is a summoned one. One
+    /// whose fence is gone waits for its own check, which plays the sound.
+    fn discard_summoned_knot(&mut self, fence: [i32; 3], id: u32) {
+        if self.is_fence(fence) && self.summoned_knots().any(|(summoned, _)| summoned == id) {
             self.others.retain(|o| o.id != id);
             self.forget_destroyed_entity(id);
         }
@@ -1243,7 +1256,8 @@ impl Game<'_> {
             }
         }
         if attached {
-            // `LeashFenceKnotEntity.interact` ties to the clicked knot itself.
+            // `LeashFenceKnotEntity.interact` ties to the clicked knot itself. Leads are kept by
+            // fence here, so a fence whose leads hang on another knot keeps that one.
             if let Some(id) = clicked
                 && self.summoned_knots().any(|(summoned, _)| summoned == id)
             {
