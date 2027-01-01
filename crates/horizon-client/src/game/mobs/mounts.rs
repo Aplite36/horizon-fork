@@ -302,7 +302,7 @@ impl Game<'_> {
         self.post_game_event("minecraft:shear", [at.x, at.y, at.z], context);
         // A reward function of `item_durability_changed` that takes the mob to another level
         // empties the stack (`Mob.removeAfterChangingDimensions`), so nothing drops here.
-        if let Some(index) = index {
+        if index.is_some() {
             self.mob_equip_event(id, [at.x, at.y, at.z], false);
             // Entity.spawnAtLocation(level, stack, offset): with the default pickup delay.
             self.spawn_item_own(
@@ -310,8 +310,10 @@ impl Game<'_> {
                 [at.x + offset[0], at.y + offset[1], at.z + offset[2]],
                 10,
             );
-            let target = self.mob_entity(&self.mobs[index]);
-            self.trigger_item_entity("minecraft:player_sheared_equipment", &stack, &target);
+            // A mod that hears these events may have taken the mob away too.
+            if let Some(target) = self.clicked_mob_entity(id) {
+                self.trigger_item_entity("minecraft:player_sheared_equipment", &stack, &target);
+            }
         }
         // Entity.playSound: on the mob's own source, nothing from a silent mob.
         if !silent {
@@ -1176,9 +1178,10 @@ impl Game<'_> {
         if let Some(index) = index {
             let (tamer, tamer_entity_id) = (self.native_acting_id(), self.own_entity_id());
             if self.animal_tame_cancelled(index, tamer, tamer_entity_id) {
-                let m = &mut self.mobs[index];
                 let mut events = Vec::new();
-                horizon_client::mobs::equine::refuse_rider(m, &mut events);
+                if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) {
+                    horizon_client::mobs::equine::refuse_rider(m, &mut events);
+                }
                 if let Err(e) = self.handle_mob_events(events) {
                     log::warn!("failed horse taming: {e}");
                 }

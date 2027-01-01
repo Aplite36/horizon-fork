@@ -268,7 +268,6 @@ impl Game<'_> {
             .as_ref()
             .map(|p| [p.position.x, p.position.y, p.position.z]);
         let acting = self.acting_player_uuid();
-        let (acting_id, acting_entity_id) = (self.native_acting_id(), self.own_entity_id());
         let sneaking =
             self.keys.held(Action::Sneak) || self.keys.raw(&winit::keyboard::KeyCode::ShiftRight);
         let held_damage = held.as_ref().map_or(0, |h| h.damage as i32);
@@ -511,9 +510,8 @@ impl Game<'_> {
             {
                 consume = true;
                 let rolled = m.random.next_int_bound(3).unwrap_or(1) == 0;
-                let tamed =
-                    rolled && !self.animal_tame_cancelled(index, acting_id, acting_entity_id);
-                if tamed {
+                let tamed = rolled.then(|| self.mods_allow_taming(index)).flatten();
+                if let Some(index) = tamed {
                     let m = &mut self.mobs[index];
                     horizon_client::mobs::tame::set_tame(m, true);
                     m.persistent = true;
@@ -522,7 +520,7 @@ impl Game<'_> {
                     self.tame_pet(index);
                     self.sit_clicked_pet(mob.0);
                 }
-                self.pet_tried(mob.0, tamed);
+                self.pet_tried(mob.0, tamed.is_some());
             }
             // Cat.mobInteract: dye, heal or sit when tame; fish may tame a wild one.
             Species::Cat
@@ -593,14 +591,13 @@ impl Game<'_> {
                 fed = true;
                 m.persistent = true;
                 let rolled = m.random.next_int_bound(3).unwrap_or(1) == 0;
-                let tamed =
-                    rolled && !self.animal_tame_cancelled(index, acting_id, acting_entity_id);
-                eat = eating_sound(&mut self.mobs[index], &mut self.world.random);
-                if tamed {
+                eat = eating_sound(m, &mut self.world.random);
+                let tamed = rolled.then(|| self.mods_allow_taming(index)).flatten();
+                if let Some(index) = tamed {
                     self.tame_pet(index);
                     self.sit_clicked_pet(mob.0);
                 }
-                self.pet_tried(mob.0, tamed);
+                self.pet_tried(mob.0, tamed.is_some());
             }
             // IronGolem.mobInteract: an iron ingot repairs 25 health.
             Species::IronGolem
@@ -660,12 +657,11 @@ impl Game<'_> {
                     eat = Some(("entity.parrot.eat", 1.0, pitch));
                 }
                 let rolled = m.random.next_int_bound(10).unwrap_or(1) == 0;
-                let tamed =
-                    rolled && !self.animal_tame_cancelled(index, acting_id, acting_entity_id);
-                if tamed {
+                let tamed = rolled.then(|| self.mods_allow_taming(index)).flatten();
+                if let Some(index) = tamed {
                     self.tame_pet(index);
                 }
-                self.pet_tried(mob.0, tamed);
+                self.pet_tried(mob.0, tamed.is_some());
             }
             // Dolphin.mobInteract: a fish makes a baby grow by a tenth and an
             // adult remember it (`gotFish`), to swim to a treasure.

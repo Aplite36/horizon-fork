@@ -893,6 +893,16 @@ impl Game<'_> {
         }
         self.mobs.iter().position(|m| m.id == id)
     }
+    /// The place of pet `index` in the level's list once the mods let the acting player tame it. None
+    /// if a mod refused, or took the pet to another level.
+    pub(super) fn mods_allow_taming(&mut self, index: usize) -> Option<usize> {
+        let id = self.mobs[index].id;
+        let (tamer, tamer_entity_id) = (self.native_acting_id(), self.own_entity_id());
+        if self.animal_tame_cancelled(index, tamer, tamer_entity_id) {
+            return None;
+        }
+        self.clicked_mob_index(id)
+    }
     /// `TamableAnimal.tame` by the acting player: `tame_animal` fires before the pet sits down or
     /// shows hearts, and its reward function may take the pet to another level. `index` is stale then.
     pub(super) fn tame_pet(&mut self, index: usize) {
