@@ -442,3 +442,51 @@ fn a_canceled_tick_does_not_repeat_the_last_move() {
         }
     });
 }
+
+/// An orb that ticked before another absorbs it has pressed what it passed;
+/// one absorbed before its turn has not moved.
+#[test]
+#[ignore = "daily"]
+fn a_merged_orb_presses_only_what_it_passed_in_its_own_tick() {
+    for (mover_first, pressed) in [(true, "true"), (false, "false")] {
+        let mut resources = None;
+        let mut game = floor_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        let registry = &game.pack.assets.registry;
+        let wire = registry.default_state("minecraft:tripwire").unwrap();
+        game.world.set(6, 64, 8, wire).unwrap();
+        // The other orb waits where the mover ends its step.
+        let (mover, other) = ("5.3 64.1 8.5 {Motion:[2.0d,0d,0d]", "7.3 64.1 8.5 {");
+        let order = if mover_first {
+            [mover, other]
+        } else {
+            [other, mover]
+        };
+        for orb in order {
+            let end = if orb.ends_with('{') { "" } else { "," };
+            assert!(game.run_command(&format!("summon experience_orb {orb}{end}Value:3}}")));
+        }
+        assert_eq!(game.orbs.len(), 2);
+        let (first, second) = (game.orbs[0].id, game.orbs[1].id);
+        assert!(first < second);
+        for (i, orb) in game.orbs.iter_mut().enumerate() {
+            orb.id = if i == 0 { 1 } else { 41 };
+            // Only the second orb scans for merges in its next tick.
+            orb.ticks = u32::from(i == 0);
+        }
+        if !mover_first {
+            // The waiting orb scans first, beside an orb whose last step crossed the string.
+            (game.orbs[0].ticks, game.orbs[1].ticks) = (0, 1);
+            game.orbs[1].previous = Vec3::new(5.3, 64.1, 8.5);
+            game.orbs[1].position = Vec3::new(7.3, 64.1, 8.5);
+        }
+        game.tick_world(true).unwrap();
+        assert_eq!(game.orbs.len(), 1, "merged, mover first: {mover_first}");
+        assert_eq!(
+            property(&game, [6, 64, 8], "powered"),
+            pressed,
+            "mover first: {mover_first}"
+        );
+    }
+}

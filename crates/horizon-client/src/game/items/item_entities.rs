@@ -485,6 +485,9 @@ impl Game<'_> {
             // An item part that ended its own turn already ran, even if it
             // discarded the entity. Keep the batch Post queued for it.
             if round.halted(turn.id) {
+                if let Some(i) = items.locate_hinted(turn.join, hint) {
+                    items[i].previous = items[i].position;
+                }
                 continue;
             }
             // A previous turn may have merged or removed a row. A new
@@ -1248,17 +1251,16 @@ impl Game<'_> {
             let age = self.orbs[j].age;
             self.orbs[i].count = count;
             self.orbs[i].age = self.orbs[i].age.min(age);
-            // An orb with a later turn has not moved in this pass.
-            let moved = self.orbs[j].join < self.orbs[i].join;
             let gone = self.orbs.remove(j);
-            if moved {
-                self.merged_orb_contacts(&gone);
-            }
+            self.merged_orb_contacts(&gone, into_join);
         }
     }
-    /// The `applyEffectsFromBlocks` an orb had in its tick before it merged away.
-    fn merged_orb_contacts(&mut self, gone: &ExperienceOrb) {
-        self.leaving_body_contacts(super::block_ticks::BodyContact::of(gone));
+    /// The `applyEffectsFromBlocks` an orb had in its tick before it merged
+    /// into the one that ticks now. One with a later turn has not moved yet.
+    fn merged_orb_contacts(&mut self, gone: &ExperienceOrb, into: crate::join_seq::JoinSeq) {
+        if self.ordered.tick_key(gone.join) < self.ordered.tick_key(into) {
+            self.leaving_body_contacts(super::block_ticks::BodyContact::of(gone));
+        }
     }
     /// `ExperienceOrb.unstuckIfPossible`, which the orb's constructor runs on an
     /// orb whose box is in a block: the free spot nearest its box's centre. An

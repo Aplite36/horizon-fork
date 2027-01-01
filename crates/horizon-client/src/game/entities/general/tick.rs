@@ -73,6 +73,12 @@ impl Game<'_> {
         let walked = &mut self.resident_entities.general.walked;
         walked.clear();
         walked.resize(total, false);
+        // A row that does not tick below keeps no old position, and neither
+        // does a rider whose vehicle does not tick.
+        for index in 0..total {
+            let row = &mut self.resident_entities.general.rows[index];
+            row.previous = row.position;
+        }
         for index in 0..total {
             let (id, slot, join, mount, at) = {
                 let row = &self.resident_entities.general.rows[index];
@@ -119,7 +125,6 @@ impl Game<'_> {
             }
             // ServerLevel.tick: only entities in entity-ticking chunks tick.
             if !entity_ticking(at.x.floor() as i32, at.z.floor() as i32) {
-                self.resident_entities.general.rows[index].previous = at;
                 continue;
             }
             // Live before anything: an earlier row's callback can have
@@ -139,10 +144,6 @@ impl Game<'_> {
             // listeners may also have removed or remounted the row, and a
             // row that no longer ticks hears no Post, as a merged item's
             // does not (the round's own `not_ticked`).
-            if !ticks && general_row_live(self, index, mount) {
-                let row = &mut self.resident_entities.general.rows[index];
-                row.previous = row.position;
-            }
             if ticks {
                 // Entity.baseTick retries an invalid vehicle only on a live,
                 // uncanceled tick. Discard and the sweep never retry a veto.
