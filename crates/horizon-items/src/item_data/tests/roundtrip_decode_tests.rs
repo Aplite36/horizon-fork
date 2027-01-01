@@ -37,6 +37,26 @@ fn enchantment_ids_without_a_namespace_are_minecraft_ones() {
 }
 
 #[test]
+fn potion_ids_without_a_namespace_are_minecraft_ones() {
+    let named = |id: &str| Tag::compound([("potion", Tag::String(id.into()))]);
+    for (contents, id) in [
+        (Tag::String("water".into()), "minecraft:water"),
+        (named("water"), "minecraft:water"),
+        (named(":water"), "minecraft:water"),
+        (named("minecraft:water"), "minecraft:water"),
+        (named("somemod:water"), "somemod:water"),
+    ] {
+        let components = Tag::compound([("minecraft:potion_contents", contents)]);
+        let (_, extra) = decode_components(Some(&components));
+        let stack = ItemStack {
+            extra,
+            ..ItemStack::new("minecraft:potion", 1)
+        };
+        assert_eq!(stack.potion(), Some(id));
+    }
+}
+
+#[test]
 fn invalid_enchantment_levels_leave_the_other_entries_intact() {
     for component in ["minecraft:enchantments", "minecraft:stored_enchantments"] {
         for level in [-1, 0, 256, i32::MAX] {

@@ -135,14 +135,13 @@ fn decode_component_patch(
     let template = |tag: &Tag| decode_template(tag, disk);
     // NbtOps.getNumberValue supplies a boxed number; Codec.INT truncates its value.
     let damage = horizon_world::datafix::dynamic::as_int(seen.damage, 0).max(0) as u32;
+    // The id is an Identifier: `water` is `minecraft:water`.
     let potion = match seen.potion_contents {
-        Some(Tag::String(s)) => Some(Arc::from(s.to_string_lossy().as_str())),
-        Some(t) => t
-            .get("potion")
-            .and_then(string)
-            .map(|s| Arc::from(s.as_str())),
+        Some(Tag::String(s)) => Some(s.to_string_lossy()),
+        Some(t) => t.get("potion").and_then(string),
         None => None,
-    };
+    }
+    .map(|id| Arc::from(horizon_world::datafix::dynamic::namespaced(&id)));
     let potion_extra = match seen.potion_contents {
         Some(Tag::Compound(map)) => map
             .iter()
