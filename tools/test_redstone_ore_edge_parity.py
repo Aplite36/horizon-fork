@@ -72,6 +72,21 @@ for column, (name, dx, dz, y, _, lit) in enumerate(PLACES):
         SCRIPT.append((f'player-{name}', [land]))
     check(f'player-{name}', x, z, lit)
 
+# `/tp` puts the player on the ground and looks for the supporting block at the new feet, before the client answers.
+# The player leaves a stone for another one 4 blocks higher, with an ore at that height above the first stone. Then
+# the player goes to the middle and to the edge of an ore, each time from where their client last stood.
+Z = 6 * (len(MOBS) + 1)
+SCRIPT += [
+    ('tp-blocks', [base.cmd(f'setblock {x} {y} {Z} {block}') for x, y, block in (
+        (2, 80, 'stone'), (2, 84, ORE), (6, 84, 'stone'), (10, 84, ORE), (14, 84, ORE))]),
+    ('tp-start', [base.cmd(f'tp @s 2.5 81.5 {Z}.5')]),
+    ('tp-stand', [f'fallmove Alice 2.5 81 {Z}.5 true'])]
+for name, to, x, lit in (('leaves-column', 6.5, 2, False), ('middle', 10.5, 10, True), ('edge', 15.2, 14, True)):
+    SCRIPT.append((f'tp-{name}', [base.cmd(f'tp @s {to} 85 {Z}.5')]))
+    SCRIPT.append((f'tp-{name}-check', [base.cmd(f'execute if block {x} 84 {Z} {ORE}[lit=true]')]))
+    EXPECTED.append(f'tp-{name}-check {"pass" if lit else "fail"}')
+    SCRIPT.append((f'tp-{name}-stand', [f'fallmove Alice {to} 85 {Z}.5 true']))
+
 
 def check_vanilla(native, all_lines):
     if native != EXPECTED:
