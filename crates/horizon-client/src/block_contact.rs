@@ -374,10 +374,13 @@ pub enum Flame {
     Melts,
     /// Water (`EXTINGUISH`).
     Water,
+    /// Any other block. It only ends the step before it, as `advanceStep` runs for every block.
+    Nothing,
 }
 
 /// What the block at `p` does to the fire of an entity whose box `start` moves by `delta` and that
-/// fell `fall_distance`, if the move meets its shape. Without a `registry` nothing melts.
+/// fell `fall_distance`. None in air or if the move misses its shape, so the walk may ask again.
+/// Without a `registry` nothing melts.
 pub fn flame_at(
     world: &crate::world::World,
     facts: &crate::blocks::BlockFacts,
@@ -388,37 +391,47 @@ pub fn flame_at(
     start: horizon_core::geometry::Aabb,
     delta: horizon_core::geometry::Vec3,
 ) -> Option<Flame> {
-    use horizon_core::geometry::{Aabb, Vec3};
     use horizon_items::blocks::contact::{
-        FIRE, LAVA_CAULDRON, POWDER_SNOW, POWDER_SNOW_CAULDRON, SOUL_FIRE, WATER_CAULDRON,
+        AIR, FIRE, LAVA_CAULDRON, POWDER_SNOW, POWDER_SNOW_CAULDRON, SOUL_FIRE, WATER_CAULDRON,
     };
     use horizon_world::fluid::FluidKind;
     let id = world.block(p.x, p.y, p.z);
-    match facts.contact(id) {
+    let contact = facts.contact(id);
+    let special = match contact {
+        AIR => return None,
         FIRE => return Some(Flame::Fire(1.0)),
         SOUL_FIRE => return Some(Flame::Fire(2.0)),
         LAVA_CAULDRON => {
             return crate::entities::touches_lava_cauldron(p, start, delta).then_some(Flame::Lava);
         }
-        POWDER_SNOW | WATER_CAULDRON | POWDER_SNOW_CAULDRON => {
-            let state = registry?.state(id)?;
-            let inside = match entity_inside_shape(&state.name, &state.properties, fall_distance, p)
-            {
-                InsideShape::Full => true,
-                InsideShape::Empty => false,
-                InsideShape::Boxes(boxes) => start.collided_along_vector(delta, &boxes),
-            };
-            return inside.then_some(Flame::Melts);
+        POWDER_SNOW | WATER_CAULDRON | POWDER_SNOW_CAULDRON => Some(Flame::Melts),
+        _ => matches!(
+            &*facts.get(id).name,
+            "minecraft:tripwire" | "minecraft:end_portal"
+        )
+        .then_some(Flame::Nothing),
+    };
+    let mut inside = true;
+    if let Some(flame) = special
+        && let Some(state) = registry.and_then(|registry| registry.state(id))
+    {
+        inside = match entity_inside_shape(&state.name, &state.properties, fall_distance, p) {
+            InsideShape::Full => true,
+            InsideShape::Empty => false,
+            InsideShape::Boxes(boxes) => start.collided_along_vector(delta, &boxes),
+        };
+        if inside && flame == Flame::Melts {
+            return Some(flame);
         }
-        _ => {}
     }
+    let block = inside.then_some(Flame::Nothing);
     let fluid = fluids.fluid(id);
     let flame = if fluid.kind().same_family(FluidKind::Lava) {
         Flame::Lava
     } else if fluid.kind().same_family(FluidKind::Water) {
         Flame::Water
     } else {
-        return None;
+        return block;
     };
     let above = fluids.fluid(world.block(p.x, p.y + 1, p.z));
     let height = if fluid.kind().same_family(above.kind()) {
@@ -426,11 +439,24 @@ pub fn flame_at(
     } else {
         f64::from(fluid.own_height())
     };
+    if meets_fluid(p, height, start, delta) {
+        Some(flame)
+    } else {
+        block
+    }
+}
+
+/// `Entity.collidedWithFluid`: the box `start` moved by `delta` meets a fluid `height` high at `p`.
+pub(crate) fn meets_fluid(
+    p: BlockPos,
+    height: f64,
+    start: horizon_core::geometry::Aabb,
+    delta: horizon_core::geometry::Vec3,
+) -> bool {
+    use horizon_core::geometry::{Aabb, Vec3};
     let min = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
-    let shape = Aabb::new(min, min.add_vector(Vec3::new(1.0, height, 1.0)));
-    start
-        .collided_along_vector(delta, &[shape])
-        .then_some(flame)
+    let fluid = Aabb::new(min, min.add_vector(Vec3::new(1.0, height, 1.0)));
+    start.collided_along_vector(delta, &[fluid])
 }
 
 /// What a move does to an entity that was `burning` as it began, along the move's axis-ordered

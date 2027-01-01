@@ -247,6 +247,7 @@ impl OrderedTickHost for Game<'_> {
             self.saved_refuses_damage(orb_id, "minecraft:lava", false),
             self.saved_refuses_damage(orb_id, "minecraft:on_fire", false),
             self.saved_refuses_damage(orb_id, "minecraft:in_fire", false),
+            self.saved_refuses_damage(orb_id, "minecraft:cactus", false),
         ];
         let silent = self
             .persist
@@ -284,6 +285,7 @@ impl OrderedTickHost for Game<'_> {
                     let (damage_type, vanilla) = match damage {
                         "minecraft:on_fire" => ("minecraft:on_fire", refuses[1]),
                         "minecraft:in_fire" => ("minecraft:in_fire", refuses[2]),
+                        "minecraft:cactus" => ("minecraft:cactus", refuses[3]),
                         _ => ("minecraft:lava", refuses[0]),
                     };
                     let source = horizon_client::health::HurtSource {
@@ -324,10 +326,7 @@ impl OrderedTickHost for Game<'_> {
         {
             raw.remove(&"TicksFrozen".into());
         }
-        // A cactus hurts while the move is walked, so an orb it kills melts nothing.
-        let pricked = stays && self.orb_cactus_hits(i, step.cactuses);
-        let dead = !stays || pricked;
-        if !pricked && self.remote.is_none() {
+        if self.remote.is_none() {
             self.orb_put_out(i, melts, step.was_on_fire && !silent);
         }
         // A melted block's hooks may have removed orbs.
@@ -340,7 +339,7 @@ impl OrderedTickHost for Game<'_> {
         self.orb_moved(i, step);
         // `ExperienceOrb.tick` ages out after `applyEffectsFromBlocks`.
         let expired = !stays && self.remote.is_none() && self.orbs[i].age >= 6000;
-        if dead {
+        if !stays {
             let gone = self.orbs.remove(i);
             if expired {
                 self.leaving_body_contacts(super::block_ticks::BodyContact::of(&gone));

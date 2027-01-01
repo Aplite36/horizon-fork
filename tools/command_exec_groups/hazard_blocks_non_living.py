@@ -157,13 +157,19 @@ def cases(cmd, setup):
         ({(1, 0): 'powder_snow', (2, 0): 'lava_cauldron'}, 0.5, '2.0d,0d,0d', ''),
         ({(1, 0): 'lava', (2, 0): 'powder_snow'}, 0.3, '2.2d,0d,0d', ''),
         ({(1, 0): 'lava'}, 0.3, '1.0d,0d,0d', 'Invulnerable:1b'),
+        # Grass is a block too, so it ends the step that the fire on the next leg would share.
+        ({(1, 0): 'powder_snow', (2, 0): 'short_grass', (2, 1): 'fire'}, 0.3, '2.0d,0d,1.0d', ''),
+        ({(1, 0): 'powder_snow', (2, 1): 'fire'}, 0.3, '2.0d,0d,1.0d', ''),
+        # A cactus hurts before the effects of the blocks around it.
+        ({(1, 0): 'powder_snow', (2, 0): 'fire', (3, 0): 'cactus'}, 0.3, '4.0d,0d,0d', 'Health:1s,Fire:301s'),
+        ({(1, 0): 'water', (1, 1): 'short_grass'}, 0.95, '1.0d,0d,1.0d', 'Fire:300s'),
         # A move has 16 steps for all of its legs, so it never gets to this snow.
         ({(9, 7): 'powder_snow'}, 0.3, '9.0d,0d,8.0d', 'Fire:300s'),
         ({(9, 2): 'powder_snow'}, 0.3, '9.0d,0d,8.0d', 'Fire:300s'),
     ]
     read = []
     for n, (blocks, height, motion, nbt) in enumerate(crossings):
-        x, z = (x0 + 1 + n % 4 * 8, z0 + 1 + n // 4 * 3) if n < 9 else (x0 + 1 + (n - 9) * 14, z0 + 16)
+        x, z = (x0 + 1 + n % 4 * 8, z0 + 1 + n // 4 * 3) if n < 13 else (x0 + 1 + (n - 13) * 14, z0 + 16)
         ops += setup(*[f'/setblock {x + dx} {y0} {z + dz} {block}' for (dx, dz), block in blocks.items()])
         ops += setup(f'/summon experience_orb {x}.5 {y0 + height} {z}.5 {{' + ','.join(
             filter(None, [f'UUID:[I;91,9,0,{n}]', f'Value:{n + 1}', 'NoGravity:1b', f'Motion:[{motion}]', nbt])) + '}')
@@ -171,6 +177,12 @@ def cases(cmd, setup):
                  for field in ('Fire', 'Health', 'Pos', 'fall_distance')
                  if field != 'Pos' or 'Invulnerable' not in nbt]  # lava pushes it at random
         read += [cmd(f'/execute if block {x + dx} {y0} {z + dz} {block}') for (dx, dz), block in blocks.items()]
+    for n, block in enumerate(['water', 'powder_snow']):
+        x, z = x0 + 12 + 8 * n, z0 + 13
+        ops += setup(f'/setblock {x + 1} {y0} {z} {block}',
+                     f'/summon armor_stand {x}.5 {y0} {z}.5 {{UUID:[I;91,9,1,{n}],Fire:300s,Motion:[2.5d,0d,0d]}}')
+        read += [cmd(f'/data get entity 0000005b-0000-0009-0001-{n:012x} {field}') for field in ('Fire', 'Health', 'Pos')]
+        read += [cmd(f'/execute if block {x + 1} {y0} {z} {block}')]
     for _ in range(3):
         ops += [{'op': 'tick', 'n': 1}, *read]
     ops += clear

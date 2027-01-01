@@ -322,7 +322,6 @@ impl ExperienceOrb {
                     reset_fall: false,
                     clear_freeze: false,
                     was_on_fire: false,
-                    cactuses: 0,
                 },
             );
         }
@@ -530,15 +529,15 @@ impl ExperienceOrb {
                 // A bubble column's inside shape is the whole block: reaching it is inside it
                 // (and counts it), but `BubbleColumnBlock.entityInside` pushes only on a precise
                 // visit.
-                let Some(column) =
-                    crate::motion::bubble_column_at_fluids(world, fluids, facts, collision, p)
-                else {
-                    return flame.is_some();
-                };
-                if precise {
-                    reset_fall |= column.push(&mut velocity);
+                if precise
+                    && let Some(column) =
+                        crate::motion::bubble_column_at_fluids(world, fluids, facts, collision, p)
+                    && column.push(&mut velocity)
+                {
+                    reset_fall = true;
+                    fall_distance = 0.0;
                 }
-                true
+                flame.is_some()
             },
         );
         self.velocity = velocity;
@@ -546,14 +545,21 @@ impl ExperienceOrb {
             self.stuck = stuck;
             reset_fall = true;
         }
-        let was_on_fire = self.fire_ticks > 0;
+        // A burn that discarded the orb above leaves `isAffectedByBlocks` false.
+        let was_on_fire = self.fire_ticks > 0 && !burnt_out;
         if !server || burnt_out {
             flames.clear();
+            cactuses = 0;
         }
         let fires = flames.iter().any(|(.., f)| matches!(f, Flame::Fire(_)));
         let clear_freeze = fires || flames.iter().any(|(.., f)| *f == Flame::Lava);
         // `StepBasedCollector`: the blocks met in one step light and hurt, then put out.
-        let mut discarded = false;
+        // A cactus hurts during the walk, before all of them.
+        let mut discarded =
+            (0..cactuses).any(|_| !invulnerable(world, "minecraft:cactus") && self.hurt(1.0));
+        if discarded {
+            flames.clear();
+        }
         let mut melts = Vec::new();
         for step in flames.chunk_by(|a, b| a.0 == b.0) {
             let damages = step.iter().filter_map(|(.., flame)| match flame {
@@ -625,7 +631,6 @@ impl ExperienceOrb {
             reset_fall,
             clear_freeze,
             was_on_fire,
-            cactuses,
         };
         (!discarded && !burnt_out && self.age < 6000, step)
     }
@@ -641,12 +646,14 @@ impl ExperienceOrb {
     /// (`PistonMovingBlockEntity.moveEntityByPiston` applies the block effects itself).
     pub fn stick_in_blocks(&mut self, world: &World, facts: &BlockFacts, from: Vec3) {
         let dims = crate::pose::Dimensions::from_array(self.dims());
-        let (to, fall) = (self.position, self.fall_distance);
+        let (to, mut fall) = (self.position, self.fall_distance);
         let mut stuck = None;
         orb_inside_blocks(dims, from, to, to.subtract(from), |p, start, end, _, _| {
             let contact = facts.contact(world.block(p.x, p.y, p.z));
             let by = stuck_by(contact, dims, fall, p, start, end);
-            stuck = by.or(stuck);
+            if by.is_some() {
+                (stuck, fall) = (by, 0.0);
+            }
             by.is_some()
         });
         if let Some(stuck) = stuck {
@@ -676,57 +683,10 @@ impl ExperienceOrb {
         }
         damages.any(|damage| !invulnerable(world, "minecraft:in_fire") && self.hurt(damage))
     }
-    /// `LavaCauldronBlock.entityInside` and `LavaFluid.entityInside` ->
-    /// `Entity.lavaHurt`: four damage on the
-    /// server, through the orb's existing hurt/discard policy, playing the generic
-    /// burn sound (`minecraft:entity.generic.burn`, volume 0.4, pitch 2.0 + random * 0.4)
-    /// on each hurt contact. This is separate from the lava impulse at the start of the tick.
-    pub fn apply_lava_contact_damage(
-        &mut self,
-        world: &World,
-        fluids: &crate::motion::FluidResources,
-        wanted: Vec3,
-        next_float: &mut dyn FnMut() -> f32,
-        on_sound: &mut dyn FnMut([f64; 3], f32),
-    ) -> bool {
-        let dims = crate::pose::Dimensions::from_array(self.dims());
-        let (contacts, cauldron) =
-            orb_lava_contacts(dims, self.previous, self.position, wanted, |p| {
-                let state = world.block(p.x, p.y, p.z);
-                if Some(state) == fluids.lava_cauldron {
-                    return Some(OrbLava::Cauldron);
-                }
-                let fluid = fluids.fluid(state);
-                if !fluid
-                    .kind()
-                    .same_family(horizon_world::fluid::FluidKind::Lava)
-                {
-                    return None;
-                }
-                let above = fluids.fluid(world.block(p.x, p.y + 1, p.z));
-                Some(OrbLava::Fluid(if fluid.kind().same_family(above.kind()) {
-                    1.0
-                } else {
-                    f64::from(fluid.own_height())
-                }))
-            });
-        // `LavaCauldronBlock.entityInside`: ignition precedes even a refused
-        // hurt. No fluid impulse, current or fall-distance change.
-        if cauldron {
-            self.fire_ticks = self.fire_ticks.max(300);
-        }
-        let mut world = world;
-        let mut on_sound: Option<&mut dyn FnMut([f64; 3], f32)> = Some(on_sound);
-        self.lava_hurts(
-            &mut world,
-            contacts,
-            next_float,
-            &mut on_sound,
-            &mut |_, _| false,
-        )
-    }
-
-    /// `Entity.lavaHurt` for each of `contacts`. True when one discarded the orb.
+    /// `Entity.lavaHurt` for each lava or lava cauldron (`contacts`) a step of the move met: four
+    /// damage through the orb's hurt/discard policy, playing the generic burn sound
+    /// (`minecraft:entity.generic.burn`, volume 0.4, pitch 2.0 + random * 0.4) on each hurt. This
+    /// is separate from the lava impulse at the start of the tick. True when one discarded the orb.
     fn lava_hurts<W>(
         &mut self,
         world: &mut W,
@@ -831,12 +791,6 @@ impl LevelUpSound {
     }
 }
 
-/// Lava fluid has a height; a cauldron uses its filled collision shape.
-pub(super) enum OrbLava {
-    Fluid(f64),
-    Cauldron,
-}
-
 /// The `makeStuckInBlock` multiplier of a block of kind `contact` at `p` for an orb of `dims` that
 /// moves from `start` to `end`: a cobweb's, or powder snow's when the orb reaches into the shape
 /// it has for an entity that fell `fall_distance`.
@@ -864,34 +818,6 @@ fn stuck_by(
         }
         _ => None,
     }
-}
-
-/// `Entity.checkInsideBlocks`: count each lava contact once along the
-/// axis-ordered move and report whether a cauldron queued ignition.
-pub(super) fn orb_lava_contacts(
-    dims: crate::pose::Dimensions,
-    from: Vec3,
-    to: Vec3,
-    wanted: Vec3,
-    mut lava: impl FnMut(BlockPos) -> Option<OrbLava>,
-) -> (usize, bool) {
-    let mut cauldron = false;
-    let hits = orb_inside_blocks(dims, from, to, wanted, |p, start, end, _, _| {
-        let height = match lava(p) {
-            None => return false,
-            Some(OrbLava::Cauldron) => {
-                let inside = touches_lava_cauldron(p, dims.bounds(start), end.subtract(start));
-                cauldron |= inside;
-                return inside;
-            }
-            Some(OrbLava::Fluid(height)) => height,
-        };
-        let min = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
-        let fluid = Aabb::new(min, min.add_vector(Vec3::new(1.0, height, 1.0)));
-        dims.bounds(start)
-            .collided_along_vector(end.subtract(start), &[fluid])
-    });
-    (hits, cauldron)
 }
 
 /// `Entity.checkInsideBlocks` over an orb's move as vanilla walks it: the blocks the box
