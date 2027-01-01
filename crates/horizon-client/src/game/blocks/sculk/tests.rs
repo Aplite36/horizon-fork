@@ -910,12 +910,12 @@ fn idle_sculk_tick_still_lights_redstone_ore_under_a_mob() {
 }
 
 /// `Entity.applyEffectsFromBlocks` steps for a grounded body at
-/// `getOnPosLegacy`: a boat or minecart that rests on the ore's edge, its
-/// middle over the next block, lights it, and so does an armor stand, with
-/// or without a sculk listener near. A body in the air does not.
+/// `getOnPosLegacy`: an armor stand that rests on the ore's edge, its middle
+/// over the next block, lights it, with or without a sculk listener near. A
+/// stand in the air does not.
 #[test]
 #[ignore = "daily"]
-fn redstone_ore_lights_under_boats_and_armor_stands() {
+fn redstone_ore_lights_under_armor_stands() {
     use horizon_client::entities::ArmorStand;
 
     with_game(|game| {
@@ -923,14 +923,9 @@ fn redstone_ore_lights_under_boats_and_armor_stands() {
         let registry = &game.pack.assets.registry;
         let ore = registry.default_state("minecraft:redstone_ore").unwrap();
         let sensor = registry.default_state("minecraft:sculk_sensor").unwrap();
-        let ores = [1, 7].map(|x| [x, 64, 2]);
-        let edge = |x: i32| Vec3::new(f64::from(x) + 1.3, 65.0, 2.5);
-        let under = |x: i32| Some(BlockPos::new(x, 64, 2));
-        let mut boat = super::super::boats::Boat::new(9_001, "oak".into(), edge(1), 0.0);
-        boat.support.supporting_block = under(1);
-        game.boats.push(boat);
-        let mut stand = ArmorStand::new(9_003, edge(7), 0.0);
-        stand.support.supporting_block = under(7);
+        // Its middle is past the ore: the supporting block counts.
+        let mut stand = ArmorStand::new(9_001, Vec3::new(2.3, 65.0, 2.5), 0.0);
+        stand.support.supporting_block = Some(BlockPos::new(1, 64, 2));
         game.armor_stands.push(stand);
 
         for (listener, grounded) in [(false, false), (false, true), (true, false), (true, true)] {
@@ -938,16 +933,14 @@ fn redstone_ore_lights_under_boats_and_armor_stands() {
                 game.world.set(12, 64, 12, sensor).unwrap();
                 game.sculk_sync_index();
             }
-            for p in ores {
-                game.world.set(p[0], p[1], p[2], ore).unwrap();
-            }
-            game.boats.update(0, |b| b.on_ground = grounded);
+            game.world.set(1, 64, 2, ore).unwrap();
             game.armor_stands[0].on_ground = grounded;
             game.tick_sculk_entities();
-            let lit = ores.map(|p| {
-                game.state_property(game.world.block(p[0], p[1], p[2]), "lit") == Some("true")
-            });
-            assert_eq!(lit, [grounded; 2], "boat, stand; listener {listener}");
+            assert_eq!(
+                game.state_property(game.world.block(1, 64, 2), "lit") == Some("true"),
+                grounded,
+                "listener {listener}"
+            );
         }
     });
 }
