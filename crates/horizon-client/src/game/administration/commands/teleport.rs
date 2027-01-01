@@ -232,6 +232,22 @@ impl Game<'_> {
                     p.teleported = true;
                     p.teleported_delta = relative;
                 }
+                // `Entity.setOnGround` looks for the supporting block at the new
+                // feet, with the same retain rule as for a mob in `tp_lands`.
+                if let Some(bounds) = self
+                    .player
+                    .as_ref()
+                    .filter(|p| !p.fall_flying)
+                    .map(|p| p.bounds())
+                {
+                    let found = self.supporting_block(v, bounds);
+                    if let Some(p) = self.player.as_mut() {
+                        if found.is_some() || p.ground.on_ground_no_blocks {
+                            p.ground.supporting_block = found;
+                        }
+                        p.ground.on_ground_no_blocks = found.is_none();
+                    }
+                }
                 self.previous_position = v;
                 if let Some([yaw, pitch]) = rotation {
                     if yaw.is_finite() {
@@ -828,11 +844,15 @@ impl Game<'_> {
                     .unwrap_or_else(Text::empty)
             });
             for &t in &targets {
+                // Entity.teleport does nothing for a removed entity.
+                if self.left_entity(t).is_some() {
+                    continue;
+                }
                 let Some(pos) = self.teleport_command_target(t, level, pos) else {
                     continue;
                 };
                 if self.teleport_across(t, level, pos, rotation, true, TeleportMotion::Stop)? {
-                    self.clicked_mob_lands(t);
+                    self.left_entity_lands(t);
                 } else {
                     // TeleportCommand.teleportToEntity: the destination's angles,
                     // which the riders turn to as well.
@@ -919,6 +939,9 @@ impl Game<'_> {
                 .unwrap_or_else(Text::empty)
         });
         for &t in &targets {
+            if self.left_entity(t).is_some() {
+                continue;
+            }
             let Some(pos) = self.teleport_command_target(t, source_level, pos) else {
                 continue;
             };
@@ -950,7 +973,14 @@ impl Game<'_> {
                 turn_riders,
                 TeleportMotion::KeepAxes(relative),
             )? {
-                self.clicked_mob_lands(t);
+                // LookAt.perform turns the entity that stayed behind, from where it stands.
+                if let Some(from) = self.left_entity(t).map(|left| left.position)
+                    && let Some([yaw, pitch]) = look_at(self, t, from)
+                    && let Some(left) = self.left_entity_mut(t)
+                {
+                    left.turn(yaw, Some(pitch));
+                }
+                self.left_entity_lands(t);
                 continue;
             }
             // TeleportCommand.performTeleport passes resetCamera=true.

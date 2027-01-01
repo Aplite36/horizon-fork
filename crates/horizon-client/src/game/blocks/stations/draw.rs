@@ -198,6 +198,22 @@ impl Game<'_> {
                     let gold = s.inputs[1].as_ref().map_or(0, |l| l.count as i32);
                     let level = self.experience.level;
                     let offers = s.offers.clone();
+                    let options: [_; 3] = std::array::from_fn(|i| {
+                        let (bx, by, bw, bh) = enchant_button(i);
+                        [ox + bx, oy + by, bw, bh]
+                    });
+                    let list = horizon_client::widgets::key_of(&"enchanting options");
+                    horizon_client::widgets::narratable(|| {
+                        horizon_client::widgets::Narratable::container_list(
+                            options.len(),
+                            options.iter().position(|o| {
+                                horizon_client::ui::hovered(cursor, o[0], o[1], o[2], o[3])
+                            }),
+                            [options[0][0], options[0][1], 108.0, 57.0],
+                        )
+                        .key(list)
+                        .order(7)
+                    });
                     for i in 0..3 {
                         let (bx, by, bw, bh) = enchant_button(i);
                         let cost = offers.costs[i];
@@ -211,6 +227,9 @@ impl Game<'_> {
                                 bh,
                                 u32::MAX,
                             );
+                            horizon_client::widgets::narratable(|| {
+                                enchant_option(&[], options[i], false).child_of(list, i)
+                            });
                             continue;
                         }
                         let cost_text = cost.to_string();
@@ -298,7 +317,9 @@ impl Game<'_> {
                             true,
                         );
                         // Tooltip with the clue (EnchantmentScreen.extractRenderState).
-                        if inside(local, bx, by, bw, 17.0)
+                        let hovered = inside(local, bx, by, bw, 17.0);
+                        let mut narrated = Vec::new();
+                        if (hovered || horizon_client::widgets::narrating())
                             && let Some((id, l)) = &offers.clues[i]
                         {
                             let e = self.active_enchantment_definitions();
@@ -361,8 +382,16 @@ impl Game<'_> {
                                     ));
                                 }
                             }
-                            tooltip = Some(lines);
+                            if horizon_client::widgets::narrating() {
+                                narrated = lines.iter().map(|(t, _)| t.plain()).collect();
+                            }
+                            if hovered {
+                                tooltip = Some(lines);
+                            }
                         }
+                        horizon_client::widgets::narratable(|| {
+                            enchant_option(&narrated, options[i], !disabled).child_of(list, i)
+                        });
                     }
                 }
                 Kind::Anvil => {
@@ -563,6 +592,22 @@ impl Game<'_> {
                                 ))
                             })
                             .collect();
+                        let count = s.stone.recipes.len();
+                        let list = horizon_client::widgets::key_of(&"stonecutter recipes");
+                        horizon_client::widgets::narratable(|| {
+                            let hovered = (0..shown.len()).find(|p| {
+                                let (x, y) = ((p % 4) as f32 * 16.0, (p / 4) as f32 * 18.0);
+                                inside(local, 52.0 + x, 16.0 + y, 16.0, 18.0)
+                            });
+                            horizon_client::widgets::Narratable::grid(
+                                4,
+                                count,
+                                hovered.map(|p| start + p),
+                                [ox + 52.0, oy + 15.0, 64.0, 54.0],
+                            )
+                            .key(list)
+                            .order(7)
+                        });
                         for (index, result) in shown {
                             let p = index - start;
                             let (x, y) = (
@@ -587,6 +632,15 @@ impl Game<'_> {
                                 u32::MAX,
                             );
                             self.draw_item(batch, &result, ox + x, oy + y);
+                            horizon_client::widgets::narratable(|| {
+                                use crate::game::screen_info::{icon_radio, tr};
+                                let name = self.stack_hover_name(&result);
+                                let button = tr("gui.narrate.button", &[&name]);
+                                let recipe = tr("narration.recipe", &[&button]);
+                                let rect = [ox + x, oy + y - 1.0, 16.0, 18.0];
+                                icon_radio(recipe, Some(index) == selected, rect, &tr)
+                                    .child_of(list, index)
+                            });
                             if hover {
                                 tooltip_stack = Some(result);
                             }
@@ -636,5 +690,49 @@ impl Game<'_> {
             self.draw_mod_browser_tooltip(batch, tooltip);
         }
         true
+    }
+}
+
+/// `EnchantmentOptionButton` as the narrator reads it, from its tooltip's
+/// lines: the clue names the button, and the costs under the blank line are
+/// its hint (none in creative; no lines at all without an offer).
+fn enchant_option(
+    tooltip: &[String],
+    rect: [f32; 4],
+    active: bool,
+) -> horizon_client::widgets::Narratable {
+    let clue = tooltip.first().cloned().unwrap_or_default();
+    let costs = tooltip.get(2..).unwrap_or_default().join("\n");
+    horizon_client::widgets::Narratable::button(clue, rect, active).hint(costs)
+}
+
+#[cfg(test)]
+mod enchant_narration_tests {
+    use super::enchant_option;
+    use horizon_client::widgets::What;
+
+    #[test]
+    fn an_enchanting_option_says_its_clue_then_its_costs() {
+        let lines = [
+            "Unbreaking I . . . ?",
+            "",
+            "1 Lapis Lazuli",
+            "1 Enchantment Level",
+        ]
+        .map(String::from);
+        let rect = [0.0, 0.0, 108.0, 19.0];
+        let button = |message: &str, active| What::Button {
+            message: message.into(),
+            active,
+        };
+        let survival = enchant_option(&lines, rect, true);
+        assert_eq!(survival.what, button("Unbreaking I . . . ?", true));
+        assert_eq!(
+            survival.hint.as_deref(),
+            Some("1 Lapis Lazuli\n1 Enchantment Level")
+        );
+        let creative = enchant_option(&lines[..1], rect, true);
+        assert_eq!(creative.hint.as_deref(), Some(""));
+        assert_eq!(enchant_option(&[], rect, false).what, button("", false));
     }
 }

@@ -837,10 +837,11 @@ impl Game<'_> {
             let at = self.target_position(target)?;
             let (width, height) = match self.entity_dimensions(entity) {
                 Some([width, height]) => (width as f32, height as f32),
-                // A cushion is in none of the lists that a box is read from.
+                // A cushion is in none of the lists that a box is read from. A marker has no box.
                 None => {
-                    let [width, height] =
-                        self.registered_entity_dimensions(&self.target_type(target))?;
+                    let [width, height] = self
+                        .registered_entity_dimensions(&self.target_type(target))
+                        .unwrap_or([0.0; 2]);
                     (width, height)
                 }
             };

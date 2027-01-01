@@ -129,6 +129,17 @@ pub fn web_multiplier() -> Vec3 {
 pub fn powder_snow_multiplier() -> Vec3 {
     Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32))
 }
+/// Whether a step of `movement` by the box `start` is inside the powder snow at `p`
+/// (`PowderSnowBlock.getEntityInsideCollisionShape`): after a fall over 2.5 the shape is
+/// the 0.9-high top, which only counts once the step reaches it.
+pub fn enters_powder_snow(p: BlockPos, fall_distance: f64, start: Aabb, movement: Vec3) -> bool {
+    let corner = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+    let top = Aabb::new(
+        corner,
+        corner.add_vector(Vec3::new(1.0, f64::from(0.9_f32), 1.0)),
+    );
+    fall_distance <= 2.5 || start.collided_along_vector(movement, &[top])
+}
 /// What a block a falling block moves through does to it in `entityInside`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Inside {
@@ -209,15 +220,12 @@ pub fn apply_effects_from_blocks_of(
                 true
             }
             Inside::PowderSnow => {
-                // getEntityInsideCollisionShape: after a fall over 2.5 it is the
-                // 0.9-high top, which only counts once the step reaches it.
-                let corner = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
-                let top = Aabb::new(
-                    corner,
-                    corner.add_vector(Vec3::new(1.0, f64::from(0.9_f32), 1.0)),
+                let entered = enters_powder_snow(
+                    p,
+                    *fall_distance,
+                    bounds(step_from),
+                    step_to.subtract(step_from),
                 );
-                let entered = *fall_distance <= 2.5
-                    || bounds(step_from).collided_along_vector(step_to.subtract(step_from), &[top]);
                 if entered {
                     *fall_distance = 0.0;
                     effects.stuck = Some(powder_snow_multiplier());
@@ -302,6 +310,19 @@ pub fn inside_blocks(
     original: Option<Vec3>,
     mut visit: impl FnMut(BlockPos, bool, Vec3, Vec3) -> bool,
 ) {
+    inside_blocks_by_step(bounds, from, to, original, |p, precise, start, end, _| {
+        visit(p, precise, start, end)
+    });
+}
+/// [`inside_blocks`] whose visitor also gets the iteration the block was reached in, which
+/// `InsideBlockEffectApplier.StepBasedCollector` groups the queued effects by.
+pub fn inside_blocks_by_step(
+    bounds: impl Fn(Vec3) -> Aabb,
+    from: Vec3,
+    to: Vec3,
+    original: Option<Vec3>,
+    mut visit: impl FnMut(BlockPos, bool, Vec3, Vec3, i32) -> bool,
+) {
     let mut seen = Seen::default();
     // checkInsideBlocks(from, to, ..): the iterations used plus one.
     let mut check = |from: Vec3, to: Vec3, max: i32| {
@@ -319,7 +340,7 @@ pub fn inside_blocks(
                 let corner = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
                 let inside =
                     target.intersects_corners(corner, corner.add_vector(Vec3::new(1.0, 1.0, 1.0)));
-                if visit(p, long || inside, from, to) {
+                if visit(p, long || inside, from, to, iteration) {
                     seen.insert(p);
                 }
             }

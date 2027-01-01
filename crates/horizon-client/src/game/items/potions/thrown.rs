@@ -245,12 +245,15 @@ impl Game<'_> {
                     self.world
                         .block(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
                 let mob = self.mobs.iter().find(|m| {
+                    let (lo, hi) = (m.bounds().min_position(), m.bounds().max_position());
                     m.alive()
                         && (t.left_owner || !ridden.contains(&Who::Mob(m.id)))
-                        && (m.position.x - p.x).abs() < m.kind.width / 2.0 + 0.125
-                        && (m.position.z - p.z).abs() < m.kind.width / 2.0 + 0.125
-                        && p.y >= m.position.y
-                        && p.y <= m.position.y + m.kind.height
+                        && p.x > lo.x - 0.125
+                        && p.x < hi.x + 0.125
+                        && p.z > lo.z - 0.125
+                        && p.z < hi.z + 0.125
+                        && p.y >= lo.y
+                        && p.y <= hi.y
                 });
                 // A player (`canHitEntity`: not the thrower before it has left
                 // them), the box grown by the 0.3 pick margin.
@@ -541,7 +544,13 @@ impl Game<'_> {
             }
             a => a,
         };
-        self.apply_effect_action_by(a, owner.entity);
+        // `getOwner` is null once the mob is gone: the difficulty then scales nothing.
+        let living_cause = owner.attacker.is_some_and(|id| {
+            self.mob_index
+                .get(&self.mobs, id)
+                .is_some_and(|m| !m.removed)
+        });
+        self.apply_effect_action_by(a, owner.entity, living_cause);
     }
     /// A splash potion's effects on the player in place, by their distance,
     /// for the stack's `potion_duration_scale`. `ThrownSplashPotion.onHitAsPotion`
