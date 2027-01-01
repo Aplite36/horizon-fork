@@ -407,8 +407,8 @@ impl Game<'_> {
         });
     }
 
-    /// `Mob::refresh_scale` outside the mob's own tick: for worn items whose modifiers the
-    /// equipment pass has just collected.
+    /// `LivingEntity.onAttributeUpdated(SCALE)` outside the mob's own tick: for worn
+    /// items whose modifiers the equipment pass has just collected.
     pub(in crate::game) fn refresh_mob_scale(&mut self, i: usize) {
         if self.mobs[i].scale_changed(&self.motion.attributes) {
             self.move_mob_in_world(i, |mob, world| mob.refresh_scale(world));

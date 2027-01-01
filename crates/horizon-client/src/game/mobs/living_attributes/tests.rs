@@ -890,22 +890,28 @@ fn gravity_attributes_do_not_replace_the_squids_own_sinking_step() {
 #[test]
 #[ignore = "daily"]
 fn a_written_scale_sizes_a_mob_and_a_stand_at_their_next_tick() {
+    use horizon_client::chunk::Chunk;
     with_game(|game| {
-        spawn(game);
+        game.build_registries();
+        game.set_allow_commands(true);
+        let chunk = std::sync::Arc::new(Chunk::empty(0, 0));
+        game.world.chunks.insert((0, 0), chunk);
+        let at = horizon_core::position::ChunkPos::new(0, 0);
+        game.block_ticks.add_empty_chunk(at).unwrap();
+        assert!(game.run_command("forceload add 0 0"));
+        assert!(game.run_command("summon cow 4.5 80 4.5 {NoAI:1b}"));
+        assert!(game.run_command("summon armor_stand 10.5 80 10.5 {NoGravity:1b}"));
         let sizes = |game: &Game<'_>| {
+            let cow = game.mobs.iter().next().unwrap().bounds().size();
             let stand = game.armor_stands[0].bounds().size();
-            let zombie = game.mobs[0].bounds().size();
-            [zombie.x, zombie.y, stand.x, stand.y].map(|v| v as f32)
+            [cow.x, cow.y, stand.x, stand.y].map(|v| v as f32)
         };
-        let natural = [0.6, 1.95, 0.5, 1.975];
-        for (write, size) in [
-            (AttributeWrite::Base(2.0), [1.2, 3.9, 1.0, 3.95]),
-            (AttributeWrite::ResetBase, natural),
-        ] {
+        let natural = [0.9, 1.4, 0.5, 1.975];
+        for (change, size) in [("set 2", [1.8, 2.8, 1.0, 3.95]), ("reset", natural)] {
             let before = sizes(game);
-            for target in [Target::Mob(12), Target::Stand(13)] {
-                let written = game.write_attribute(target, "minecraft:scale", write.clone());
-                assert_eq!(written, Some(true));
+            for kind in ["cow", "armor_stand"] {
+                let write = format!("@e[type={kind},limit=1] minecraft:scale base {change}");
+                assert!(game.run_command(&format!("attribute {write}")));
             }
             assert_eq!(sizes(game), before, "the box waits for the tick");
             game.tick_armor_stands().unwrap();
