@@ -13,15 +13,21 @@ use std::borrow::Cow;
 /// The `execute on` relations that survive `Entity.setRemoved`.
 const KEPT_RELATIONS: [&str; 4] = ["owner", "origin", "target", "attacker"];
 
+/// The entities that left, by what named them.
+pub(in crate::game) type LeftEntities = Vec<(Target, Box<LeftEntity>)>;
+
 /// An entity as it left `level`.
 pub(in crate::game) struct LeftEntity {
-    target: Target,
     pub level: Dim,
     /// `getScoreboardName`.
     pub holder: Option<String>,
     pub kind: Cow<'static, str>,
+    /// `Entity.getName`.
     pub name: Text,
-    pub plain_name: String,
+    /// The same without a CustomName.
+    type_name: Text,
+    /// The UUID that the display name of a mob or the dragon carries.
+    pub hover_uuid: Option<[i32; 4]>,
     pub position: [f64; 3],
     pub rotation: [f32; 2],
     pub eye_height: f64,
@@ -34,9 +40,6 @@ pub(in crate::game) struct LeftEntity {
 }
 
 impl LeftEntity {
-    pub fn is(&self, t: Target) -> bool {
-        self.target == t
-    }
     /// What `execute on <relation>` finds.
     pub fn related(&self, relation: &str) -> Vec<Target> {
         KEPT_RELATIONS
@@ -52,7 +55,6 @@ impl LeftEntity {
     /// `Entity.load` of a `/data` write, which keeps the UUID.
     pub fn load(&mut self, tag: Tag) {
         let uuid = self.nbt.get("UUID").cloned();
-        let named = self.nbt.get("CustomName").is_some();
         self.nbt = tag;
         if let Some(uuid) = uuid {
             self.set("UUID", uuid);
@@ -60,14 +62,17 @@ impl LeftEntity {
         if let Some(at) = entity_nbt::position(&self.nbt) {
             self.move_to([at.x, at.y, at.z]);
         }
-        self.rotation = entity_nbt::rotation(&self.nbt);
-        let name = self.nbt.get("CustomName");
-        if name.is_some() || named {
-            self.name = match name {
-                Some(name) => scoreboard::comp_text(&scoreboard::tag_to_json(name)),
-                None => Text::translate(&format!("entity.{}", self.kind.replace(':', ".")), &[]),
-            };
-            self.plain_name = self.name.plain();
+        let [yaw, pitch] = entity_nbt::loaded_rotation_over(&self.nbt, self.rotation);
+        self.turn(yaw, Some(pitch));
+        let name = self.nbt.get("CustomName").map(scoreboard::tag_to_json);
+        self.name = name
+            .as_ref()
+            .map_or_else(|| self.type_name.clone(), scoreboard::comp_text);
+        self.view.custom_name = name;
+        self.view.on_ground = entity_nbt::flag(&self.nbt, "OnGround");
+        if let Some(movement) = &mut self.view.movement {
+            let motion = entity_nbt::motion(&self.nbt);
+            movement.per_tick = [motion.x, motion.y, motion.z];
         }
     }
     fn move_to(&mut self, to: [f64; 3]) {
@@ -92,15 +97,21 @@ impl LeftEntity {
 impl Game<'_> {
     /// The entity `t` named before a running command sent it to another level.
     pub(in crate::game) fn left_entity(&self, t: Target) -> Option<&LeftEntity> {
-        self.left_entities.iter().find(|left| left.is(t))
+        self.left_entities
+            .iter()
+            .find(|(left, _)| *left == t)
+            .map(|(_, left)| &**left)
     }
     pub(in crate::game) fn left_entity_mut(&mut self, t: Target) -> Option<&mut LeftEntity> {
-        self.left_entities.iter_mut().find(|left| left.is(t))
+        self.left_entities
+            .iter_mut()
+            .find(|(left, _)| *left == t)
+            .map(|(_, left)| &mut **left)
     }
     /// The entities `ids` of the level in place, which are about to leave it, for the command
     /// sources that name them. They go to `left_entities` once they left: from then on that list
     /// answers for them.
-    pub(in crate::game) fn leaving_entities(&mut self, ids: &[u32]) -> Vec<LeftEntity> {
+    pub(in crate::game) fn leaving_entities(&mut self, ids: &[u32]) -> LeftEntities {
         if self.exec.source_frames == 0 {
             return Vec::new();
         }
@@ -108,7 +119,10 @@ impl Game<'_> {
             .filter_map(|&id| {
                 // A general entity keeps its id in the other level.
                 let t = self.level_entity(id as i32)?;
-                (!matches!(t, Target::General(_))).then(|| self.leaving_entity(t))?
+                if matches!(t, Target::General(_)) {
+                    return None;
+                }
+                Some((t, Box::new(self.leaving_entity(t)?)))
             })
             .collect()
     }
@@ -138,12 +152,15 @@ impl Game<'_> {
             }
         }
         Some(LeftEntity {
-            target: t,
             level: self.dim,
             holder: self.holder_name(t),
             kind: self.target_type_cow(t),
-            name: self.target_name(t),
-            plain_name: self.target_plain_name(t),
+            name: self.target_bare_name(t),
+            type_name: self.target_type_name(t),
+            hover_uuid: match t {
+                Target::Mob(id) | Target::Dragon(id) => self.persist.uuid_of(id),
+                _ => None,
+            },
             position,
             rotation: self.target_rotation(t),
             eye_height: self.target_eye_height(t),

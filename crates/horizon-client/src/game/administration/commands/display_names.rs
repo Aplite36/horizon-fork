@@ -3,7 +3,7 @@
 //! `show_entity` hover and the UUID insertion) and `Nameable.getPlainTextName`
 //! for the selector's `name=`.
 use super::super::Game;
-use super::Target;
+use super::{Target, left_entities::LeftEntity};
 use horizon_client::text::Text;
 
 impl Game<'_> {
@@ -11,7 +11,7 @@ impl Game<'_> {
     /// the team's prefix and suffix that `getDisplayName` adds.
     pub(in crate::game) fn target_plain_name(&self, t: Target) -> String {
         if let Some(left) = self.left_entity(t) {
-            return left.plain_name.clone();
+            return left.name.plain();
         }
         match t {
             Target::Player => self.acting_player_name().to_owned(),
@@ -55,6 +55,60 @@ impl Game<'_> {
         };
         let kind = horizon_client::command::args::normalize(&m.kind.id);
         with_entity_hover(shown, &kind, uuid, &name)
+    }
+    /// The name of an item or a falling block without a CustomName, and of a mob's type.
+    pub(super) fn target_type_name(&self, t: Target) -> Text {
+        match t {
+            Target::Item(id) => {
+                let stack = self.dropped.iter().find(|i| i.id == id).map(|i| &i.stack);
+                stack.and_then(|s| s.item_name_text()).unwrap_or_else(|| {
+                    // A missing stack is vanilla's `ItemStack.EMPTY`: the air item's name.
+                    let item = stack.map_or("minecraft:air", |s| &*s.item);
+                    Text::translate(&self.item_description_key(item), &[])
+                })
+            }
+            Target::Falling(id) => {
+                let block = self
+                    .falling
+                    .iter()
+                    .find(|f| f.id == id)
+                    .map(|f| self.res.facts().get(f.state).name.replace(':', "."))
+                    .unwrap_or_default();
+                let block = Text::translate(&format!("block.{block}"), &[]);
+                Text::translate("entity.minecraft.falling_block_type", &[block])
+            }
+            Target::Mob(id) if let Some(m) = self.mob_by_id(id) => {
+                let mut unnamed = m.clone();
+                unnamed.custom_name = None;
+                unnamed.custom_name_text = None;
+                unnamed.command_name()
+            }
+            _ => Text::translate(
+                &format!("entity.{}", self.target_type(t).replace(':', ".")),
+                &[],
+            ),
+        }
+    }
+    /// `Entity.getName` of a mob, the dragon or an entity whose name no team formats.
+    pub(super) fn target_bare_name(&self, t: Target) -> Text {
+        match t {
+            Target::Mob(id) => self
+                .mob_by_id(id)
+                .map_or_else(Text::empty, |m| m.command_name()),
+            Target::Dragon(id) => self.dragon_name(id),
+            _ => self.target_name(t),
+        }
+    }
+    /// `Entity.getDisplayName` of an entity that left its level, with the team it is on now.
+    pub(super) fn left_name(&self, left: &LeftEntity) -> Text {
+        let Some(uuid) = left.hover_uuid else {
+            return left.name.clone();
+        };
+        let shown = match self.left_team(left) {
+            Some(team) => team.formatted_name(left.name.clone()),
+            None => left.name.clone(),
+        };
+        with_entity_hover(shown, &left.kind, uuid, &left.name)
     }
     /// `EnderDragon.getName`: its CustomName, else "Ender Dragon".
     fn dragon_name(&self, id: u32) -> Text {

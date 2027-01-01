@@ -576,7 +576,7 @@ impl Game<'_> {
     /// Entity.getDisplayName.
     pub(super) fn target_name(&self, t: Target) -> Text {
         if let Some(left) = self.left_entity(t) {
-            return left.name.clone();
+            return self.left_name(left);
         }
         match t {
             Target::Player => {
@@ -605,16 +605,7 @@ impl Game<'_> {
                         &horizon_client::scoreboard::tag_to_json(c),
                     );
                 }
-                let stack = self.dropped.iter().find(|i| i.id == id).map(|i| &i.stack);
-                match stack.and_then(|s| s.item_name_text()) {
-                    Some(name) => name,
-                    None => {
-                        // A missing stack is vanilla's `ItemStack.EMPTY`:
-                        // the air item's name.
-                        let item = stack.map_or("minecraft:air", |s| &*s.item);
-                        Text::translate(&self.item_description_key(item), &[])
-                    }
-                }
+                self.target_type_name(t)
             }
             // FallingBlockEntity.getTypeName: `entity.minecraft.falling_block_type`
             // with the block's name.
@@ -631,14 +622,7 @@ impl Game<'_> {
                         &horizon_client::scoreboard::tag_to_json(c),
                     );
                 }
-                let block = self
-                    .falling
-                    .iter()
-                    .find(|f| f.id == id)
-                    .map(|f| self.res.facts().get(f.state).name.replace(':', "."))
-                    .unwrap_or_default();
-                let block = Text::translate(&format!("block.{block}"), &[]);
-                Text::translate("entity.minecraft.falling_block_type", &[block])
+                self.target_type_name(t)
             }
             Target::Mob(id) => self.mob_command_name(id),
             // `Entity.getName`: the name the stand has now. A name tag changes
