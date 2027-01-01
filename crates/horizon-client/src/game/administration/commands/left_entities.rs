@@ -350,7 +350,7 @@ impl Game<'_> {
     /// Puts `body` among the entities of the level in place, with what it wore. Returns what it
     /// wears now, for [`Self::take_body`].
     fn lend_body(&mut self, body: Body) -> Equipment {
-        // A new join number keeps the lists sorted by it.
+        // `JoinList::push` gives it a new join number, so the list stays sorted.
         match body {
             Body::Mob(mut mob, worn) => {
                 mob.set_join_seq(JoinSeq::UNJOINED);
