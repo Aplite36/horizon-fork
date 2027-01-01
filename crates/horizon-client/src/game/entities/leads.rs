@@ -517,9 +517,8 @@ impl Game<'_> {
         for mob in on_knot.map(|m| m.id).collect::<Vec<_>>() {
             self.break_leash(mob, drop, false);
         }
-        for i in self.boats_on(Holder::Knot(fence)) {
-            self.release_stored_boat_leash(i, drop);
-        }
+        let boats = self.boats_on(Holder::Knot(fence));
+        self.drop_boat_leashes(&boats, drop);
     }
     /// A summoned knot is not saved with its chunk. The leads on the `unloaded` ones that are still
     /// in the level go on to a knot of the lead's own.
@@ -797,7 +796,7 @@ impl Game<'_> {
             // not a break sound on each leashed entity.
             self.break_leash(id, true, false);
         }
-        self.drop_boat_leashes(&boats);
+        self.drop_boat_leashes(&boats, true);
         let at = self
             .player
             .as_ref()
@@ -1100,7 +1099,7 @@ impl Game<'_> {
             }
             let boats = self.boats_on(Holder::Mob(id));
             dropped |= !boats.is_empty();
-            self.drop_boat_leashes(&boats);
+            self.drop_boat_leashes(&boats, true);
             if dropped {
                 self.lead_game_event("minecraft:shear", at);
                 self.audio
@@ -1225,7 +1224,7 @@ impl Game<'_> {
                 let id = self.mobs[i].id;
                 self.break_leash_used(id, true);
             }
-            self.drop_boat_leashes(&existing_boats);
+            self.drop_boat_leashes(&existing_boats, true);
             // `this.gameEvent(GameEvent.SHEAR, player)`: at the knot's position, from the player.
             self.lead_game_event("minecraft:shear", [knot.x, knot.y - 0.25, knot.z]);
             self.audio

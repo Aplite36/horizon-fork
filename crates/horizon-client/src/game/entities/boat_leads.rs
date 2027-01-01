@@ -501,11 +501,11 @@ impl Game<'_> {
     }
 
     /// `Leashable.dropLeash` for each boat in `list`.
-    pub(super) fn drop_boat_leashes(&mut self, list: &[usize]) {
+    pub(super) fn drop_boat_leashes(&mut self, list: &[usize], drop: bool) {
         let ids: Vec<_> = list.iter().map(|&i| self.boats[i].id).collect();
         for id in ids {
             if let Some(i) = self.boats.iter().position(|boat| boat.id == id) {
-                self.release_stored_boat_leash(i, true);
+                self.release_stored_boat_leash(i, drop);
             }
         }
     }
@@ -544,7 +544,7 @@ impl Game<'_> {
                 for m in held_mobs {
                     self.break_leash(m, true, false);
                 }
-                self.drop_boat_leashes(&held_boats);
+                self.drop_boat_leashes(&held_boats, true);
                 self.lead_game_event("minecraft:shear", at);
                 self.audio
                     .play("minecraft:item.shears.snip", Some(at), 1.0, 1.0);
