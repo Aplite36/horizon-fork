@@ -446,6 +446,7 @@ impl Game<'_> {
     /// TNT, falling blocks, rockets, bobbers) light it in their own tick
     /// ([`Self::body_steps_on_ore`]).
     fn body_redstone_steps(&mut self) {
+        use crate::game::entity::Entity;
         let ticking = self.entity_ticking_area();
         let items = self
             .dropped
@@ -454,7 +455,7 @@ impl Game<'_> {
         // `Entity.isAffectedByBlocks`: a stand without physics steps on nothing.
         let stands = self.armor_stands.iter().map(|a| {
             (
-                a.on_ground && !a.marker && !a.no_gravity,
+                a.on_ground && !Entity::no_physics(a, a.no_physics),
                 a.position,
                 &a.support,
             )
@@ -666,7 +667,10 @@ impl Game<'_> {
             if burst {
                 self.redstone_ore_particles(pos);
             }
-            let _ = self.attack_block(pos);
+            // A lit ore is stepped on every tick and stays as it is.
+            if self.state_property(state, "lit") != Some("true") {
+                let _ = self.attack_block(pos);
+            }
         }
     }
 
