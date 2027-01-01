@@ -143,6 +143,7 @@ impl Game<'_> {
                 // Applied to the credit map after the slot borrow ends.
                 let mut merged_player_hurt: Option<(Option<[i32; 4]>, i32)> = None;
                 let mut was_baby = false;
+                let mut lost_lead = None;
                 if let Some(slot) = self.mobs.iter_mut().find(|m| m.id == id) {
                     was_baby = slot.is_baby();
                     // LivingEntity.readAdditionalSaveData only replaces a decoded
@@ -159,6 +160,10 @@ impl Game<'_> {
                     horizon_client::mobs::armor::ensure_pending(slot, &self.motion.attributes);
                     let old = horizon_client::join_seq::store_back(slot, new);
                     slot.needs_sync = old.needs_sync || old.no_gravity != slot.no_gravity;
+                    // `Leashable.readLeashData`: data without a lead removes the live one.
+                    if slot.extra.leash.is_none() && slot.extra.leash_pending.is_none() {
+                        lost_lead = old.extra.leash;
+                    }
                     // Entity.load does not replace the live passenger graph or
                     // the runtime seating state, even for an off-level vehicle.
                     slot.extra.mount = old.extra.mount;
@@ -285,6 +290,7 @@ impl Game<'_> {
                 } else if merged_player_hurt.is_some() {
                     self.last_hurt_by_player.remove(&id);
                 }
+                self.notify_knot_leashee_removed(lost_lead, id);
                 // `AgeableMob.readAdditionalSaveData` ends in `setAge`.
                 if was_baby {
                     self.leave_outgrown_boat(id);
@@ -308,6 +314,7 @@ impl Game<'_> {
                 if let (Some(new), Some(old)) = (&mut new.interaction, slot.interaction) {
                     new.resized |= old.resized;
                 }
+                let from = slot.position;
                 if new.eye.is_some() {
                     self.clean_saved_stack(&mut tag, "Item");
                 }
@@ -316,6 +323,7 @@ impl Game<'_> {
                     "minecraft:block_display" | "minecraft:item_display" | "minecraft:text_display"
                 );
                 self.others.update(i, |slot| *slot = new);
+                self.summoned_knot_moved(id, from.components().map(|v| v.floor() as i32));
                 // `EntityDataAccessor.setData` keeps the entity's UUID.
                 set_key(&mut tag, "UUID", Tag::IntArray(self.uuid_for(id).to_vec()));
                 if is_display {

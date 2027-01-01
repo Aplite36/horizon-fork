@@ -482,10 +482,10 @@ pub struct Hub {
     pub(super) provenance: Option<Arc<Mutex<super::provenance::ProvenanceHost>>>,
     /// The watchdog's mark of the region this hub is of; None for the server's.
     pub abandoned: Option<Arc<std::sync::atomic::AtomicBool>>,
-    /// The word list behind `text_allowed`, `server.toml`'s `[chat_filter]` (dedicated servers):
-    /// nothing else asks it; chat is the chat-guard mod's. One for the whole server: the server's hub
-    /// and every resident region's hold the same one ([`SharedChatGuard`]).
+    /// A legacy guard installed explicitly by a host. Native mods may declare its types.
     pub chat_filter: Option<SharedChatGuard>,
+    /// Dedicated servers and their regions share an immutable matcher for `text_allowed`.
+    word_list: Option<horizon_server_files::chat_guard::WordList>,
     /// The far ring, when `server.toml`'s `max_view_distance` turns it on (dedicated servers).
     pub far: Option<super::far::Far>,
     /// The `immediate_respawn` game rule, as the players were last told.
@@ -586,8 +586,8 @@ pub struct Hub {
     /// `away_inbox` for it (a resident region, `regions.rs`).
     pub away: std::collections::HashSet<u32>,
     /// Players who logged in again from another place while a region holds them: the server's game asks their
-    /// region to kick them (`Game::kick_away_duplicates`).
-    pub away_duplicates: Vec<u128>,
+    /// region to kick them off the connection they had (`Game::kick_away_duplicates`).
+    pub away_duplicates: Vec<(u128, u32)>,
     /// The events of away players, by connection, shared by the server's hub and every region's
     /// ([`AwayInbox`]).
     pub(crate) away_inbox: Arc<AwayInbox>,
@@ -741,6 +741,7 @@ impl Hub {
             provenance: None,
             abandoned: None,
             chat_filter: None,
+            word_list: None,
             far: None,
             singleplayer_owner: None,
             split_players: Default::default(),
@@ -1440,8 +1441,9 @@ impl Hub {
                 }
                 // The player is away in a region: the server's game asks it to kick them (a task that follows the
                 // player), and the new login waits for the leave as it does here.
-                if self.remote_roster().iter().any(|e| e.uuid == uuid) {
-                    self.away_duplicates.push(uuid);
+                let away = (self.remote_roster().into_iter()).find(|e| e.uuid == uuid);
+                if let Some(conn) = away.map(|e| e.conn) {
+                    self.away_duplicates.push((uuid, conn));
                 }
             }
         }
