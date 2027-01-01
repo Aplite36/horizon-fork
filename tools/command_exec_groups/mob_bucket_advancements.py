@@ -20,6 +20,9 @@ VIEWS = {
     'tagged': {'minecraft:nbt': f'{{Tags:["{SPACE}_seen"]}}'},
     'armed': {'minecraft:equipment': {'mainhand': {'items': 'minecraft:stick'}}},
     'leashed': {'minecraft:nbt': '{leash:[I;%d,%d,%d]}' % FENCE},
+    'waiting': {'minecraft:nbt': '{leash:{}}'},
+    'grounded': {'minecraft:nbt': '{OnGround:1b}'},
+    'still': {'minecraft:nbt': '{Motion:[0.0d,0.0d,0.0d]}'},
     'ridden': {'minecraft:passenger': {}},
 }
 
@@ -62,12 +65,14 @@ def cases(cmd, setup):
     ops += setup(*(f'/scoreboard objectives add {SPACE}_{name} dummy' for name in TRIGGERS))
     n = 0
     # The mobs of the last scenes have an item, a lead and a rider. The trigger gets the mob that was clicked, where it
-    # stood and without lead or rider, also when a reward function took it, or the boat it sits in, to another level.
+    # stood and without its items, lead or rider (a lead whose holder is not there stays), also when a reward function took it, or the boat it sits in, to another level.
     left = []
-    for how in ('scooped', 'whisked', 'whisked boat'):
-        tags = f'"{SPACE}_seen"' + (f',"{SPACE}_whisked"' if how == 'whisked' else '')
+    for how in ('scooped', 'whisked', 'whisked boat', 'scooped waiting', 'whisked waiting'):
+        tags = f'"{SPACE}_seen"' + (f',"{SPACE}_whisked"' if how in ('whisked', 'whisked waiting') else '')
         extra = f'equipment:{{mainhand:{{id:"stick"}}}},Tags:[{tags}]'
-        if how != 'whisked boat':
+        if 'waiting' in how:  # for a holder that is not there
+            extra += ',leash:{UUID:[I;1,2,3,4]},Motion:[0.1d,0.2d,0.3d]'
+        elif how != 'whisked boat':
             extra += ',leash:[I;%d,%d,%d],Passengers:[{id:"silverfish",NoAI:1b,Silent:1b}]' % FENCE
         left += [(mob, ','.join(filter(None, (nbt, extra))), *kinds, how) for mob, nbt, *kinds in (MOBS[0], MOBS[3])]
     ops += setup('/setblock %d %d %d oak_fence' % FENCE)

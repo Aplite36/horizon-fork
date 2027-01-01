@@ -145,6 +145,7 @@ impl Game<'_> {
 
     /// The mob that the click in progress is on, when it leaves this level with `root`: where it
     /// stood, off its vehicle and without riders, lead or items (`Mob.removeAfterChangingDimensions`).
+    /// A lead whose holder is not found yet stays (`Leashable.dropLeash`).
     fn keep_clicked_mob(&mut self, root: u32) {
         let Some((id, _)) = self.clicked_mob else {
             return;
@@ -158,9 +159,31 @@ impl Game<'_> {
         mob.extra.mount = None;
         mob.extra.passenger = false;
         mob.extra.leash = None;
-        mob.extra.leash_pending = None;
         mob.extra.equipment = Default::default();
         self.clicked_mob = Some((id, Some(Box::new(self.removed_mob_entity(&mob)))));
+    }
+
+    /// The end of `TeleportCommand.performTeleport` for a clicked mob it sent to another level: it
+    /// works on the entity that stayed behind (`tp_lands` in the same level).
+    pub(super) fn clicked_mob_lands(&mut self, t: Target) {
+        let Some((id, Some(view))) = &mut self.clicked_mob else {
+            return;
+        };
+        if t != Target::Mob(*id) || view.fall_flying {
+            return;
+        }
+        view.on_ground = true;
+        if let Some(movement) = &mut view.movement {
+            movement.per_tick[1] = 0.0;
+        }
+        if let Some(Tag::Compound(tag)) = &mut view.nbt {
+            tag.insert("OnGround".into(), Tag::Byte(1));
+            if let Some(Tag::List(motion)) = tag.get_mut(&"Motion".into())
+                && let Some(y) = motion.get_mut(1)
+            {
+                *y = Tag::Double(0f64.to_bits());
+            }
+        }
     }
 
     /// `Entity.teleportCrossDimension` retains its ordered passenger list before
