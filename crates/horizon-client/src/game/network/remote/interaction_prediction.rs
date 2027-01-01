@@ -120,13 +120,11 @@ impl Game<'_> {
                 || cart_passes
                 || cushion_passes;
             // An empty frame can pass on the main hand and accept the off-hand item, and so can a
-            // boat (a lead). So can any object while the main hand's item cools down.
-            let boat_passed_main = boat.is_some_and(|i| {
-                self.remote_boat_answer(i, Hand::Main, sneaking) == ClickAnswer::Pass
-            });
+            // boat (a lead). So can any object while the main hand's item cools down. A boat's
+            // off hand gets here only after the main hand's turn passed or a mod failed it.
             if response.is_none()
                 && frame_passes.is_none()
-                && !boat_passed_main
+                && boat.is_none()
                 && hand == Hand::Off
                 && !passes
                 && !self.with_hand(Hand::Main, |g| g.held_on_cooldown())

@@ -299,3 +299,54 @@ fn shears_on_a_boat_see_a_lead_linked_before_the_boat_came() {
         assert_eq!(clicks(&sent(&mut reader)), [("Interact", 0, Some(43))]);
     });
 }
+
+/// A mod that fails the main hand's click on an entity.
+struct FailsMainHand;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for FailsMainHand {
+    fn entity_interact(
+        &self,
+        _: mod_api::HostSide<'_>,
+        event: &mut mod_api::EntityInteractEvent<'_>,
+    ) -> Option<mod_api::InteractionResult> {
+        (event.hand == Hand::Main).then_some(mod_api::InteractionResult::Fail)
+    }
+}
+
+/// `entity_interact` answered `Fail` skips only that hand: the off hand still clicks a boat whose
+/// own answer to the main hand would have ended the click.
+#[test]
+#[ignore = "daily"]
+fn a_main_hand_click_on_a_boat_that_a_mod_fails_goes_on_to_the_off_hand() {
+    use horizon_client::mobs::leash::Holder;
+    let mods = vec![mod_api::ModEntry::new(
+        "fails_main_hand",
+        Box::new(FailsMainHand),
+    )];
+    mod_platform::testing::with_mods(mods.into(), || {
+        with_client_game(|game| {
+            let (mut reader, _server) = scene(game);
+            game.pitch = 40.0;
+            let at = Vec3::new(0.5, 64.0, 2.0);
+            let mut boat = crate::game::boats::Boat::new(43, Arc::from("oak"), at, 0.0);
+            boat.leash = Some(Holder::Knot([3, 64, 3]));
+            game.boats.push(boat);
+            game.crosshair.mob = crate::game::client_targeting::Pick::Live;
+            game.forced_hit = None;
+            game.crosshair.invalidate_block();
+            game.remote.as_mut().unwrap().last_input = super::SHIFT_INPUT;
+            game.inventory[game.selected] = Some(ItemStack::new("minecraft:lead", 1));
+            game.offhand = Some(ItemStack::new("minecraft:shears", 1));
+            game.remote_use(mod_api::InteractionAttempt::Press);
+            assert_eq!(
+                clicks(&sent(&mut reader)),
+                [
+                    ("Interact", 0, Some(43)),
+                    ("UseItem", 0, None),
+                    ("Interact", 1, Some(43))
+                ]
+            );
+        });
+    });
+}
