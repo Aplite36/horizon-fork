@@ -240,7 +240,9 @@ impl Projectile {
         let _ = self.sweep_inside_blocks(from, column, honey, |_, _, _, _| false, columns);
     }
 
-    pub(super) fn sweep_inside_blocks(
+    /// [`bubble_columns_since`](Self::bubble_columns_since) with `stuck_in`
+    /// telling the blocks that hold the projectile, from the fall it has left.
+    pub fn sweep_inside_blocks(
         &mut self,
         from: Vec3,
         column: impl Fn([i32; 3]) -> Option<(bool, bool)>,
@@ -261,6 +263,9 @@ impl Projectile {
                 // Entity.makeStuckInBlock starts with resetFallDistance.
                 reset_at.get_or_insert(p);
                 self.fall_distance = 0.0;
+                if let Some(arrow) = self.arrow.as_mut() {
+                    arrow.fall_distance = 0.0;
+                }
                 continue;
             }
             if honey([p.x, p.y, p.z]) {

@@ -218,18 +218,7 @@ impl Game<'_> {
             }
             _ => None,
         };
-        let falling = match target {
-            MoveWho::Entity(
-                handle @ (EntityHandle::Boat(_)
-                | EntityHandle::Cart(_)
-                | EntityHandle::Projectile(_)
-                | EntityHandle::Trident(_)
-                | EntityHandle::Rocket(_)),
-            ) => Some(PowderSnowSubject::falling(
-                with_entity!(self, handle, entity => entity.current_fall_distance()),
-            )),
-            _ => None,
-        };
+        let falling = self.falling_snow_subject(target);
         let entities = self.pushed_entity_colliders(target);
         let resolved = with_piston_noclip(piston_direction, || {
             pushed_movement(
@@ -440,6 +429,22 @@ impl Game<'_> {
             })
     }
 
+    /// What powder snow reads of a pushed vehicle or projectile: its fall.
+    fn falling_snow_subject(&self, target: MoveWho) -> Option<PowderSnowSubject<'static>> {
+        match target {
+            MoveWho::Entity(
+                handle @ (EntityHandle::Boat(_)
+                | EntityHandle::Cart(_)
+                | EntityHandle::Projectile(_)
+                | EntityHandle::Trident(_)
+                | EntityHandle::Rocket(_)),
+            ) => Some(PowderSnowSubject::falling(
+                with_entity!(self, handle, entity => entity.current_fall_distance()),
+            )),
+            _ => None,
+        }
+    }
+
     /// The end of a block's `Entity.move` push: updates collision flags
     /// (`horizontalCollision`, `verticalCollision`, `verticalCollisionBelow`)
     /// and ground support (`Entity.setOnGroundWithMovement`).
@@ -564,7 +569,7 @@ impl Game<'_> {
                         EntityHandle::Tnt(i) => {
                             Some(self.tnts[i].powder_snow_subject(&self.loop_context))
                         }
-                        _ => None,
+                        _ => self.falling_snow_subject(target),
                     },
                 };
                 with_entity_mut!(self, handle, entity => {
