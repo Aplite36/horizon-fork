@@ -928,9 +928,20 @@ impl Game<'_> {
                 self.note_leave(item.id, mod_api::LeaveReason::Discarded, Some(&item.stack));
             }
         }
+        // One that merged away or ran out of time had its
+        // `applyEffectsFromBlocks` first; a burnt one never moved.
+        let left: Vec<_> = items
+            .iter()
+            .zip(&work.removed)
+            .filter(|(item, gone)| **gone && !item.destroyed)
+            .map(|(item, _)| super::block_ticks::BodyContact::of(item))
+            .collect();
         let mut mask = work.removed.iter();
         items.retain(|_| !mask.next().copied().unwrap_or(false));
         self.put_back_dropped(items);
+        for body in left {
+            self.leaving_body_contacts(body);
+        }
         work.removed.clear();
         work.cells_at = None;
     }
@@ -1230,7 +1241,13 @@ impl Game<'_> {
             let age = self.orbs[j].age;
             self.orbs[i].count = count;
             self.orbs[i].age = self.orbs[i].age.min(age);
+            // An older orb has moved this tick and had its
+            // `applyEffectsFromBlocks`; what it reached last tick is pressed.
+            let body = super::block_ticks::BodyContact::of(&self.orbs[j]);
             self.orbs.remove(j);
+            if !self.entity_joined_this_pass(from) {
+                self.leaving_body_contacts(body);
+            }
         }
     }
     /// `ExperienceOrb.unstuckIfPossible`, which the orb's constructor runs on an

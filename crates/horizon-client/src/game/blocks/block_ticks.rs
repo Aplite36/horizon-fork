@@ -209,6 +209,12 @@ impl Game<'_> {
         // simulation distance presses, burns and slows on nothing, and neither
         // does one that joined during this pass.
         let entity_ticking = self.entity_ticking_area();
+        // A shot that flew out of the ticking chunks still ticked where it
+        // started; one past them keeps no old position (its tick clears it).
+        let ticked = |at: Vec3, from: Vec3, shot: bool| {
+            entity_ticking(at.x.floor_i32(), at.z.floor_i32())
+                || shot && entity_ticking(from.x.floor_i32(), from.z.floor_i32())
+        };
         // Primed TNT and falling blocks that no spawn packet has named yet
         // tick later in this tick (`tick_late_contacts`).
         let announced = self.ordered.announced;
@@ -369,13 +375,13 @@ impl Game<'_> {
                         )
                     {
                         let at = entity.position();
-                        if entity_ticking(at.x.floor_i32(), at.z.floor_i32()) {
+                        let from = entity.previous_position();
+                        if ticked(at, from, entity.moves_by_set_pos()) {
                             let bounds = entity.bounds();
                             touch(bounds);
                             // A body can pass a string within one tick, and the
                             // string counts it then too. A mob's step can be a
                             // teleport, which passes nothing.
-                            let from = entity.previous_position();
                             if !entity.is_living()
                                 && at.subtract(from).length_squared() > PASSING_STEP_SQR
                             {
@@ -400,10 +406,7 @@ impl Game<'_> {
                 }
                 for t in level.entities().tridents {
                     let at = t.position;
-                    if !t.no_physics
-                        && !joined(t.id)
-                        && entity_ticking(at.x.floor_i32(), at.z.floor_i32())
-                    {
+                    if !t.no_physics && !joined(t.id) && ticked(at, t.previous, true) {
                         moved_through(
                             b,
                             level.registry,
@@ -572,7 +575,7 @@ impl Game<'_> {
         self.body_contacts(body, true);
     }
     /// `leaving`: the body is in no list any more.
-    fn body_contacts(&mut self, body: BodyContact, leaving: bool) {
+    pub(super) fn body_contacts(&mut self, body: BodyContact, leaving: bool) {
         let behaviours = self.res.behaviours();
         let mut crossed = Vec::new();
         moved_through(

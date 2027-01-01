@@ -272,3 +272,29 @@ fn a_world_tick_presses_for_what_moved_in_it() {
     assert_eq!(property(&game, [6, 64, 4], "powered"), "true", "the item");
     assert_eq!(property(&game, [6, 64, 8], "powered"), "true", "the TNT");
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_body_that_ends_on_a_plate_still_presses_it() {
+    let mut resources = None;
+    let mut game = floor_game(&mut resources);
+    game.build_registries();
+    game.set_allow_commands(true);
+    assert!(game.run_command("gamerule tnt_explodes false"));
+    let registry = &game.pack.assets.registry;
+    let plate = registry
+        .default_state("minecraft:oak_pressure_plate")
+        .unwrap();
+    for x in [4, 8] {
+        game.world.set(x, 64, 8, plate).unwrap();
+    }
+    // `PrimedTnt.tick` and `ItemEntity.tick` both apply the blocks' effects
+    // before they check the fuse and the age.
+    assert!(game.run_command("summon tnt 4.5 64.3 8.5 {fuse:1}"));
+    let item = "Item:{id:\"minecraft:stone\",count:1},Age:5999";
+    assert!(game.run_command(&format!("summon item 8.5 64.3 8.5 {{{item}}}")));
+    game.tick_world(true).unwrap();
+    assert!(game.tnts.is_empty() && game.dropped.is_empty());
+    assert_eq!(property(&game, [4, 64, 8], "powered"), "true", "the TNT");
+    assert_eq!(property(&game, [8, 64, 8], "powered"), "true", "the item");
+}

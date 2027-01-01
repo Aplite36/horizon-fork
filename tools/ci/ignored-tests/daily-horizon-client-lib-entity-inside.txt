@@ -1,5 +1,6 @@
 # PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
 horizon-client game::block_ticks::entity_inside_tests::a_boat_breaks_a_lily_pad_only_inside_the_simulation_distance lib daily resources
+horizon-client game::block_ticks::entity_inside_tests::a_body_that_ends_on_a_plate_still_presses_it lib daily resources
 horizon-client game::block_ticks::entity_inside_tests::a_cart_sees_a_plate_added_by_the_previous_contact_in_the_same_chunk lib daily resources
 horizon-client game::block_ticks::entity_inside_tests::a_falling_block_tilts_the_leaf_it_drops_on lib daily resources
 horizon-client game::block_ticks::entity_inside_tests::a_projectile_presses_a_plate_in_the_tick_it_breaks_on_it lib daily resources
