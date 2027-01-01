@@ -2,7 +2,7 @@
 
 GROUP = 'creative boat lead'
 
-TAG = 0x0b0a7
+TAG = 0x0c1ead
 # (gamemode, entity, leads in hand, the entity's own lead already hangs on a fence)
 CLICKS = [(mode, kind, count, tied) for mode in ('creative', 'survival') for kind, count, tied in (
     ('oak_boat', 1, False), ('oak_boat', 3, False), ('oak_boat', 1, True),
