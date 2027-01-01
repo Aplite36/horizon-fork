@@ -1,0 +1,3 @@
+# The holder of a mob's lead unties it without using the held item.
+horizon-client game::remote::cooldown_use_tests::untying_a_mob_does_not_use_the_held_item lib daily resources
+horizon-client game::remote::cooldown_use_tests::untying_a_foal_with_wheat_draws_no_growth_particle lib daily resources
