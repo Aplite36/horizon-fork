@@ -22,7 +22,9 @@ pub(super) fn potion_cloud_from_nbt(tag: &Tag) -> Option<(Vec3, Breath)> {
     let (mut hidden, mut ambient) = (Vec::new(), Vec::new());
     if let Some(Tag::List(custom)) = contents.and_then(|c| c.get("custom_effects")) {
         for effect in custom {
-            let Some(def) = text(effect.get("id")).and_then(|id| brewing::effect(&id)) else {
+            let Some(def) = text(effect.get("id"))
+                .and_then(|id| brewing::effect(&horizon_world::datafix::dynamic::namespaced(&id)))
+            else {
                 continue;
             };
             let duration = number(effect.get("duration")).unwrap_or(0) as i32;

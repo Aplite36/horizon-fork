@@ -2,7 +2,7 @@
 
 GROUP = 'potion short names'
 
-CONTENTS = ('"{0}"', '{{potion:"{0}"}}', '{{potion:":{0}"}}', '{{potion:"minecraft:{0}"}}')
+CONTENTS = (('"{0}"', ''), ('{{potion:"{0}"}}', ''), ('{{potion:"{0}"}}', ':'), ('{{potion:"{0}"}}', 'minecraft:'))
 
 
 def cases(cmd, setup):
@@ -14,8 +14,8 @@ def cases(cmd, setup):
     ops = [cmd(f'/forceload add {x} {z}', False), {'op': 'wait_chunks', 'chunks': chunks},
            cmd(f'/fill {x} {y - 1} {z} {x + 15} {y - 1} {z + 15} stone', expect_result=256),
            *setup('/gamemode survival @s', f'/tp @s {x + 8}.5 {y} {z + 10}.5 180 45')]
-    for form in CONTENTS:
-        water, swiftness = form.format('water'), form.format('swiftness')
+    for form, namespace in CONTENTS:
+        water, swiftness = (form.format(namespace + potion) for potion in ('water', 'swiftness'))
         bottle = f'potion[potion_contents={water}]'
 
         def splash(kind, contents, height):
@@ -48,11 +48,13 @@ def cases(cmd, setup):
                     cmd('/data get entity @e[type=blaze,limit=1] Health'),
                     *setup('/kill @e[type=!player]'), {'op': 'tick', 'n': 1}]
         # A cloud's own contents.
-        ops += [*setup(f'/summon cow {x + 8}.5 {y} {z + 8}.5 {{NoAI:1b,Silent:1b}}',
-                       f'/summon area_effect_cloud {x + 8}.5 {y} {z + 8}.5 '
-                       f'{{Radius:3f,Duration:100,WaitTime:0,potion_contents:{swiftness}}}'),
-                {'op': 'tick', 'n': 25}, cmd('/data get entity @e[type=cow,limit=1] active_effects[0].id'),
-                *setup('/kill @e[type=!player]'), {'op': 'tick', 'n': 1}]
+        effect = f'{{custom_effects:[{{id:"{namespace}speed",duration:200}}]}}'
+        for contents in (swiftness, effect):
+            ops += [*setup(f'/summon cow {x + 8}.5 {y} {z + 8}.5 {{NoAI:1b,Silent:1b}}',
+                           f'/summon area_effect_cloud {x + 8}.5 {y} {z + 8}.5 '
+                           f'{{Radius:3f,Duration:100,WaitTime:0,potion_contents:{contents}}}'),
+                    {'op': 'tick', 'n': 25}, cmd('/data get entity @e[type=cow,limit=1] active_effects[0].id'),
+                    *setup('/kill @e[type=!player]'), {'op': 'tick', 'n': 1}]
         # Both spellings are the same item.
         ops += [*setup('/clear @s', f'/give @s splash_potion[potion_contents={swiftness},max_stack_size=16]',
                        '/give @s splash_potion[potion_contents={potion:"minecraft:swiftness"},max_stack_size=16]'),

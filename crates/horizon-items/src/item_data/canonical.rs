@@ -76,7 +76,7 @@ fn canonical_effect_amplifier(effect: &mut Tag) {
 }
 
 /// Where each component's value holds ids: field paths through compounds and lists, "" for the
-/// value itself.
+/// value itself and `*` for every field.
 fn id_paths(component: &str) -> &'static [&'static str] {
     match component {
         "minecraft:break_sound"
@@ -141,6 +141,7 @@ fn id_paths(component: &str) -> &'static [&'static str] {
         "minecraft:kinetic_weapon" | "minecraft:piercing_weapon" => &["hit_sound", "sound"],
         "minecraft:lock" | "minecraft:repairable" => &["items"],
         "minecraft:lodestone_tracker" => &["target.dimension"],
+        "minecraft:map_decorations" => &["*.type"],
         "minecraft:mob_visibility" => &["targeting_entity_types"],
         "minecraft:potion_contents" => &["custom_effects.id", "potion"],
         "minecraft:profile" => &["cape", "elytra", "texture"],
@@ -167,9 +168,11 @@ fn name_ids(tag: &mut Tag, path: &str) {
                 *id = format!("{prefix}{named}").as_str().into();
             }
         }
-        Tag::Compound(_) if !path.is_empty() => {
+        Tag::Compound(fields) if !path.is_empty() => {
             let (field, rest) = path.split_once('.').unwrap_or((path, ""));
-            if let Some(value) = tag.get_mut(field) {
+            if field == "*" {
+                fields.values_mut().for_each(|value| name_ids(value, rest));
+            } else if let Some(value) = fields.get_mut(&JavaString::from(field)) {
                 name_ids(value, rest);
             }
         }
@@ -186,26 +189,11 @@ pub(super) fn with_full_ids(component: &str, value: &Tag) -> Tag {
     value
 }
 
-/// `MapDecorations.Entry.CODEC`: the type is an `Identifier`, so a bare or leading-colon ID
-/// uses the default resource namespace. Keep preserved entry keys and numeric tags intact;
-/// this is not registry validation.
+/// A preserved component as its codec decodes it: full ids, typed numbers and no defaults.
+/// This is not registry validation.
 pub(super) fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
     let mut value = with_full_ids(id, tag);
     canonical_nested_number_tags(id, &mut value);
-    if id == "minecraft:map_decorations"
-        && let Tag::Compound(entries) = &mut value
-    {
-        for entry in entries.values_mut() {
-            if let Some(Tag::String(kind)) = entry.get_mut("type") {
-                let text = kind.to_string_lossy();
-                if !text.is_empty()
-                    && let Ok(id) = horizon_core::identifier::Identifier::parse(&text)
-                {
-                    *kind = id.to_string().as_str().into();
-                }
-            }
-        }
-    }
     // Codec defaults are elided on encode: an empty `death_effects` list
     // and an attribute modifier's default `slot:"any"`.
     match id {
@@ -495,6 +483,13 @@ fn canon_list(map: &mut horizon_core::nbt::Compound, name: &str, f: fn(&Tag) -> 
 /// components and non-compound spellings pass through unchanged.
 pub fn canonical_component_value(key: &str, value: &Tag) -> Tag {
     use horizon_core::nbt::Compound;
+    let named;
+    let value = if id_paths(key).is_empty() {
+        value
+    } else {
+        named = with_full_ids(key, value);
+        &named
+    };
     match key {
         "minecraft:minimum_attack_charge" | "minecraft:potion_duration_scale" => {
             crate::properties::component_float(value)
