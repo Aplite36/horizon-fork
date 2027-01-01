@@ -118,7 +118,7 @@ impl Game<'_> {
         }
         let state = self.world.block(p[0], p[1], p[2]);
         // `EnderChestBlockEntity` is no `Container`: the items are the player's.
-        if &*self.res.facts().get(state).name == "minecraft:ender_chest" {
+        if &*self.res.facts().get(state).name == ENDER_CHEST {
             return None;
         }
         let size = match self.world.block_entities.get(&(p[0], p[1], p[2]))? {

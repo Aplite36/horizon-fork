@@ -293,9 +293,10 @@ impl Containers<'_> {
         // Non-container block entities (signs, banners, beacons, skulls, etc.,
         // or beehives/campfires/brushables) are not `Container`s
         // (HopperBlockEntity.getContainerAt), so a dropper drops in front of
-        // them and a hopper leaves them alone.
+        // them and a hopper leaves them alone. Nor is an ender chest: its
+        // items are the player's.
         let size = entity.slots().len();
-        if size == 0 {
+        if size == 0 || name == ENDER_CHEST {
             return None;
         }
         let kind = match (entity, name) {
@@ -378,13 +379,9 @@ impl Containers<'_> {
             container: None,
         })
     }
-    /// `HopperBlockEntity.getBlockContainer`, for what hoppers, droppers and crafters reach.
+    /// `HopperBlockEntity.getBlockContainer` at its insertion target only.
     /// Pots keep their authoritative slot in the chunk's saved tag.
     fn hopper_insertion_view(&self, pos: Pos) -> Option<View> {
-        // `EnderChestBlockEntity` is no `Container`: the items are the player's.
-        if self.name(self.world.block(pos.0, pos.1, pos.2)) == "minecraft:ender_chest" {
-            return None;
-        }
         self.view(pos, false).or_else(|| self.saved_pot_view(pos))
     }
     /// The `ContainerSingleItem` slot for hopper insertion: only a saved pot
