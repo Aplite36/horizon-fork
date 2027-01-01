@@ -72,7 +72,8 @@ def cases(cmd, setup):
         for how in ('stays', 'leaves', 'leaves beside', *(['back'] if mob in ('wolf', 'cat') else [])):
             n += 1
             uuid = f'{0x0c120:08x}-0000-0000-0000-{n:012x}'
-            tags = f'"{SPACE}_{leaves_on if how != "stays" else "stays"}"' + (f',"{SPACE}_back"' if how == 'back' else '')
+            own = f'{SPACE}_{n}'  # a killed sulfur cube leaves small ones for the next scene
+            tags = f'"{own}","{SPACE}_{leaves_on if how != "stays" else "stays"}"' + (f',"{SPACE}_back"' if how == 'back' else '')
             ops += setup(f'/tp @s {x0 + 8}.5 {y0} {z0 + 11}.0', '/clear @s')
             ops.append({'op': 'sync_randoms', 'uniquifier': 561000 + n, 'entity_id': 56_100_000 + 1000 * n,
                         'level_seed': 561000 + n})
@@ -94,7 +95,7 @@ def cases(cmd, setup):
                     {'op': 'tick', 'n': 4 if gear else 1}]
             if gear:
                 ops += [cmd(f'/data get block {sensor} last_vibration_frequency'), *setup(f'/setblock {sensor} air')]
-            ops += [cmd(f'/execute in the_nether run data get entity @e[type={mob},limit=1] {path}') for path in ('Owner', 'Sitting', 'equipment')]
+            ops += [cmd(f'/execute in the_nether run data get entity @e[tag={own},limit=1] {path}') for path in ('Owner', 'Sitting', 'equipment')]
             ops += setup('/execute as @e[type=!player] run tp @s ~ -200 ~', '/kill @e[type=!player]')
             ops.append({'op': 'tick', 'n': 2})
     ops += setup(*(f'/scoreboard objectives remove {SPACE}_{name}' for name in TRIGGERS),
