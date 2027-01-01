@@ -1225,6 +1225,33 @@ mod tests {
         assert!(!supports_quad_leash(Species::Cow));
     }
     #[test]
+    fn a_boat_without_a_lead_is_boarded_opened_or_passed() {
+        let answer = |chest, sneaking, out_of_control, has_room| {
+            BoatClick {
+                chest,
+                item: LeashItem::Other,
+                holder: None,
+                holds_leads: false,
+                sneaking,
+                out_of_control,
+                has_room,
+            }
+            .client_answer()
+        };
+        use ClickAnswer::{Pass, Success};
+        assert_eq!(answer(false, true, false, true), Pass); // sneaking
+        assert_eq!(answer(false, false, true, true), Pass); // out of control
+        // The client answers SUCCESS, room or not (startRiding is the server's).
+        assert_eq!(answer(false, false, false, true), Success);
+        assert_eq!(answer(false, false, false, false), Success);
+
+        assert_eq!(answer(true, true, false, true), Success); // opens the chest
+        assert_eq!(answer(true, false, false, false), Success); // boards (client)
+        // Out of control: passes with room, else opens the chest.
+        assert_eq!(answer(true, false, true, true), Pass);
+        assert_eq!(answer(true, false, true, false), Success);
+    }
+    #[test]
     fn a_boats_lead_hangs_at_its_front_and_corners() {
         let p = boat_leash_offset();
         assert!((p[1] - 0.88 * 0.5625).abs() < 1e-6 && (p[2] - 0.64 * 1.375).abs() < 1e-6);

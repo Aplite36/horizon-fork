@@ -269,3 +269,33 @@ fn a_lead_on_a_boat_sneaked_at_gives_the_off_hand_no_turn() {
         }
     });
 }
+
+/// `Leashable.getLeashHolder` looks a delayed holder up again: a cow's lead that the server linked
+/// before this client had the boat hangs on the boat, and shears on the boat cut it.
+#[test]
+#[ignore = "daily"]
+fn shears_on_a_boat_see_a_lead_linked_before_the_boat_came() {
+    use horizon_protocol::packets::play::{Clientbound, SetEntityLink};
+    with_client_game(|game| {
+        let (mut reader, _server) = scene(game);
+        game.pitch = 40.0;
+        let cow = cow(game, 42, Vec3::new(4.5, 64.0, 5.0));
+        game.mobs.push(cow);
+        let link = SetEntityLink {
+            source: 42,
+            dest: 43,
+        };
+        game.apply_packet_body(Clientbound::SetEntityLink(link))
+            .unwrap();
+        let at = [0.5, 64.0, 2.0];
+        assert!(game.spawn_remote_object(43, "minecraft:oak_boat", at, (0.0, 0.0, 0.0), 0));
+        game.crosshair.mob = crate::game::client_targeting::Pick::Live;
+        game.forced_hit = None;
+        game.crosshair.invalidate_block();
+        game.remote.as_mut().unwrap().last_input = super::SHIFT_INPUT;
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:shears", 1));
+        game.offhand = None;
+        game.remote_use(mod_api::InteractionAttempt::Press);
+        assert_eq!(clicks(&sent(&mut reader)), [("Interact", 0, Some(43))]);
+    });
+}
