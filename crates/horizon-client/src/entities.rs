@@ -175,7 +175,6 @@ mod item_entity;
 mod lava_cauldron;
 
 #[cfg(test)]
-#[cfg(test)]
 use experience_orb::orb_inside_blocks;
 pub use experience_orb::{ORB_QUAD, ORB_QUAD_SCALE};
 pub use hanging::dye_index;
