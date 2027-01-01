@@ -46,15 +46,21 @@ impl Game<'_> {
         }
         // LeashFenceKnotEntity.interact.
         if let Some(knot) = self.knot_at_id(id) {
+            let summoned = self.summoned_knots().any(|(knot, _)| knot as i32 == id);
             let used = self
                 .as_guest_at(gi, conn, |g| {
                     let swings = g.swings_started;
                     let consumed = g.with_use_animations(|g| {
                         // `Player.interactOn` passes for a spectator.
                         g.with_hand(hand, |g| {
-                            !g.spectator()
-                                && !g.held_on_cooldown()
-                                && g.use_knot_entity(knot, u32::try_from(id).ok())
+                            if g.spectator() {
+                                false
+                            } else if summoned {
+                                let target = InteractTarget { id, location };
+                                g.interact_entity(Some(target)).unwrap_or(false)
+                            } else {
+                                !g.held_on_cooldown() && g.use_knot(knot, true)
+                            }
                         })
                     });
                     reset_use_attack_strength(&mut g.attack_ticks, swings, g.swings_started);

@@ -1178,6 +1178,16 @@ impl Game<'_> {
         let clicked = knot_hit.then(|| self.knot_id(knot_pos));
         self.use_knot_entity(knot_pos, clicked)
     }
+    /// `LeashFenceKnotEntity.interact` on the summoned knot with the entity id `named`.
+    pub(super) fn interact_summoned_knot(&mut self, named: Option<i32>) -> bool {
+        let Some((id, fence)) = self
+            .summoned_knots()
+            .find(|&(id, _)| named == Some(id as i32))
+        else {
+            return false;
+        };
+        self.use_knot_entity(fence, Some(id))
+    }
     /// [`Self::use_knot`], on the knot with the entity id `clicked` when it is the knot's click.
     pub(super) fn use_knot_entity(&mut self, knot_pos: [i32; 3], clicked: Option<u32>) -> bool {
         let knot_hit = clicked.is_some();
