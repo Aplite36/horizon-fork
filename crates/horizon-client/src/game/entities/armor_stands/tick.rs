@@ -438,8 +438,10 @@ impl Game<'_> {
                     a.speed_instance = true;
                 }
             }
-            let a = &self.armor_stands[i];
-            let (id, at) = (a.id, a.position);
+            let at = self.armor_stands[i].position;
+            if self.stand_steps_on_ore(i).is_none() {
+                return Ok(());
+            }
             self.entity_section_step(id, [at.x, at.y, at.z], [at.x, at.y, at.z]);
             self.native_tick_post_one(round, id, "minecraft:armor_stand");
             // The Post hook had `&mut self` and may have added or moved an
@@ -559,6 +561,9 @@ impl Game<'_> {
             self.bubble_column_particles(pos);
         }
         let in_water = in_water || entered;
+        let Some(i) = self.stand_steps_on_ore(i) else {
+            return Ok(());
+        };
         // Entity.applyEffectsFromBlocks (26.4): the blocks the stand is inside
         // run first -- a honey slide, cobweb or powder snow each forget the
         // fall so far -- and only then does updateFallDistanceAndCheckFallDamage
@@ -572,7 +577,8 @@ impl Game<'_> {
         } else {
             a.enchantment_fall_distance += (a.previous.y - a.position.y).max(0.0);
         }
-        let landed = a.on_ground && a.enchantment_fall_distance > 0.0;
+        let fall = a.enchantment_fall_distance;
+        let landed = a.on_ground && fall > 0.0;
         if a.on_ground {
             a.enchantment_fall_distance = 0.0;
         }
@@ -583,6 +589,7 @@ impl Game<'_> {
         }
         self.armor_stand_turtle_eggs(i, landed)?;
         if landed {
+            self.armor_stand_fall_sounds(i, fall);
             let stand = &self.armor_stands[i];
             let (position, bounds) = (stand.position, stand.bounds());
             self.post_landing_event(position, Some(self.landing_pos(position, bounds)), true);
@@ -680,6 +687,22 @@ impl Game<'_> {
             }
         }
         Ok(())
+    }
+    /// The step of `Entity.applyEffectsFromBlocks` on redstone ore for stand `i`. Returns where the
+    /// stand is listed afterwards: a mod's hook on the ore's change may have removed it.
+    fn stand_steps_on_ore(&mut self, i: usize) -> Option<usize> {
+        use crate::game::entity::Entity;
+        let a = &self.armor_stands[i];
+        // `Entity.isAffectedByBlocks`: a stand without physics steps on nothing.
+        if !a.on_ground || Entity::no_physics(a, a.no_physics) {
+            return Some(i);
+        }
+        let (id, position, support) = (a.id, a.position, a.support.supporting_block);
+        self.body_steps_on_ore(position, support);
+        if self.armor_stands.get(i).is_some_and(|a| a.id == id) {
+            return Some(i);
+        }
+        self.armor_stands.iter().position(|a| a.id == id)
     }
     /// A lid's `Entity.move` for armor stand `i`, one with physics (vanilla's
     /// `!noPhysics`: not a marker, not `NoGravity`), from the game's one lid
@@ -908,6 +931,47 @@ impl Game<'_> {
             let stand = &mut self.armor_stands[i];
             stand.velocity.x += stand_x;
             stand.velocity.z += stand_z;
+        }
+    }
+    /// `LivingEntity.causeFallDamage` for a stand: a fall that would hurt a living entity
+    /// is heard, with the block it lands on, though `ArmorStand.hurtServer` takes none of it.
+    fn armor_stand_fall_sounds(&mut self, i: usize, fall: f64) {
+        /// `Attributes.SAFE_FALL_DISTANCE`, which a stand has at its default.
+        const SAFE_FALL_DISTANCE: f64 = 3.0;
+        let stand = &self.armor_stands[i];
+        let (id, at, bounds) = (stand.id, stand.position, stand.bounds());
+        let support = stand.support.supporting_block;
+        // Only the arguments `fallOn` passes on are wanted: the eggs were seen to above, and a
+        // stand is too small to trample farmland.
+        let Some((fall, modifier, _)) = self.non_living_fall_on(id, at, bounds, support, fall)
+        else {
+            return;
+        };
+        let damage = (fall + 1.0e-6 - SAFE_FALL_DISTANCE) * f64::from(modifier);
+        if damage < 1.0 || self.entity_silent(id) {
+            return;
+        }
+        let source = mod_api::SoundSource::Neutral.index();
+        let ears = Some([at.x, at.y, at.z]);
+        self.audio
+            .play_on(source, "minecraft:entity.armor_stand.fall", ears, 1.0, 1.0);
+        // `LivingEntity.playBlockFallSound`.
+        let [x, y, z] = [at.x, at.y - f64::from(0.2_f32), at.z].map(|v| v.floor() as i32);
+        let state = self.world.block(x, y, z);
+        if !self.res.facts().is_air(state) {
+            let sound = self.block_sound_type(
+                [x, y, z],
+                state,
+                Some((id, "minecraft:armor_stand")),
+                mod_api::BlockSoundCause::Fall,
+            );
+            self.audio.play_on(
+                source,
+                &sound.fall,
+                ears,
+                sound.volume * 0.5,
+                sound.pitch * 0.75,
+            );
         }
     }
     /// An armor stand is a `LivingEntity`, so the egg under it

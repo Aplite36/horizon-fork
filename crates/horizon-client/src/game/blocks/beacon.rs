@@ -16,6 +16,7 @@ use horizon_client::{
     mobs::render::{DYE, DYE_NAMES},
     test_instance_block::Status,
     text::Text,
+    widgets::{Narratable, narratable},
 };
 use horizon_core::position::BlockPos;
 use horizon_protocol::packets::play::{self, Serverbound as S};
@@ -88,6 +89,22 @@ fn effect_tooltip(e: usize, upgraded: bool) -> Text {
     } else {
         effect
     }
+}
+/// `BeaconPowerButton` for the narrator: its effect alone, which its tooltip
+/// doesn't repeat (`Tooltip.create(description, null)`).
+fn power_button([x, y]: [f32; 2], e: usize, upgraded: bool, active: bool) -> Narratable {
+    let effect = effect_tooltip(e, upgraded).plain();
+    Narratable::named(effect, [x, y, 22.0, 22.0], active)
+        .without_tooltip()
+        .order(3)
+}
+/// `BeaconSpriteScreenButton` for the narrator: its label, and its tooltip,
+/// which is the label too.
+fn sprite_button([x, y]: [f32; 2], label: &str, active: bool) -> Narratable {
+    let label = Text::translate(label, &[]).plain();
+    Narratable::button(label.clone(), [x, y, 22.0, 22.0], active)
+        .hint(label)
+        .order(7)
 }
 /// `BeaconScreen`: every button's tooltip whichever one the cursor is over
 /// (`BeaconPowerButton`'s its effect, `BeaconSpriteScreenButton`'s its label),
@@ -654,11 +671,13 @@ impl Game<'_> {
             };
             let icon = format!("mob_effect/{}", EFFECTS[e].0);
             button(batch, x, y, active, selected, &icon);
+            narratable(|| power_button([bx + x, by + y], e, false, active));
         }
         if let Some(p) = sel[0] {
             let (x, y) = upgrade_button();
             let icon = format!("mob_effect/{}", EFFECTS[p].0);
             button(batch, x, y, levels >= 4, sel[1] == Some(p), &icon);
+            narratable(|| power_button([bx + x, by + y], p, true, levels >= 4));
         }
         button(
             batch,
@@ -668,6 +687,10 @@ impl Game<'_> {
             false,
             "gui/sprites/container/beacon/confirm",
         );
+        narratable(|| {
+            let active = paid && sel[0].is_some();
+            sprite_button([bx + 164.0, by + 107.0], "gui.done", active)
+        });
         button(
             batch,
             190.0,
@@ -676,6 +699,7 @@ impl Game<'_> {
             false,
             "gui/sprites/container/beacon/cancel",
         );
+        narratable(|| sprite_button([bx + 190.0, by + 107.0], "gui.cancel", true));
         let slots: Vec<usize> = (0..36)
             .chain([INPUT])
             .filter(|&i| !self.screen_slot_hidden(i))
@@ -740,14 +764,19 @@ impl Game<'_> {
         // from another view (its shadow pass), so it gets every beam.
         let frustum =
             frustum.filter(|_| self.pack_ids.is_none() && self.native_shaders.picked.is_empty());
+        // A far beam already kept below may outlive its owner. Only a
+        // live column may contribute fresh beams to either pass.
+        let live = |x: i32, z: i32| self.remote.is_none() || self.streaming.is_lit(x >> 4, z >> 4);
         let mut test_beams: Vec<_> = world
             .block_entities
             .boxes()
+            .filter(|(k, _)| live(k.0, k.2))
             .filter_map(|(k, e)| Some((*k, self.test_instance_beam(e)?)))
             .collect();
         let mut beacons = world
             .block_entities
             .listed(horizon_client::block_entities::Listed::Beacon)
+            .filter(|(k, _)| live(k.0, k.2))
             .filter_map(|(k, e)| Some((k, beam(e)?)));
         if self.lod.is_none() {
             self.far_beacons.clear();
@@ -756,7 +785,8 @@ impl Game<'_> {
             // its block entity decides whether the beam is still there.
             self.far_beacons.retain(|&pos, _| {
                 let (x, _, z) = pos;
-                !world.chunks.contains_key(&(x >> 4, z >> 4))
+                !live(x, z)
+                    || !world.chunks.contains_key(&(x >> 4, z >> 4))
                     || world
                         .block_entities
                         .get(&pos)
@@ -838,6 +868,7 @@ impl Game<'_> {
             // Far terrain may retain a beam after its owner unloads. A test
             // instance's diagnostic beam is not a beacon renderer either.
             if let Some(draws) = &draws
+                && live(k.0, k.2)
                 && world.block_entities.get(k).and_then(beam).is_some()
             {
                 draws.draw([k.0, k.1, k.2], world.block(k.0, k.1, k.2), out, stock);
@@ -963,6 +994,21 @@ mod tests {
             horizon_client::lang::get("gui.cancel")
         );
         assert!(hovered_tooltip((0.0, 0.0), Some(0), &buttons).is_none());
+    }
+    /// `createNarrationMessage`: a power is said by its name alone, and the
+    /// sprite buttons as buttons, with their label as the hint.
+    #[test]
+    fn beacon_buttons_are_narrated() {
+        use horizon_client::{lang::get, widgets::What};
+        let upgrade = power_button([0.0; 2], 0, true, false);
+        let title = format!("{} II", get("effect.minecraft.speed"));
+        let active = false;
+        assert_eq!(upgrade.what, What::Named { title, active });
+        assert_eq!(upgrade.hint.as_deref(), Some(""));
+        let confirm = sprite_button([0.0; 2], "gui.done", true);
+        let (message, active) = (get("gui.done"), true);
+        assert_eq!(confirm.hint.as_ref(), Some(&message));
+        assert_eq!(confirm.what, What::Button { message, active });
     }
     #[test]
     fn only_active_beacons_have_beams() {
