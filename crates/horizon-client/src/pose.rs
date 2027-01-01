@@ -158,6 +158,11 @@ impl Dimensions {
     }
 }
 impl PlayerMotion {
+    /// How far below its vehicle's passenger point a player sits: `Avatar.DEFAULT_VEHICLE_ATTACHMENT`
+    /// at the player's scale (`EntityAttachments.scale`).
+    pub fn vehicle_attachment(&self) -> f64 {
+        0.6 * f64::from(self.scale)
+    }
     /// `LivingEntity.aiStep` counting down `autoSpinAttackTicks` for a
     /// server's copy of a player, which runs no client tick: the spin ends
     /// after its ticks and its damage goes with it, so the pose (and the eye
