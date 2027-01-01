@@ -445,12 +445,11 @@ impl Game<'_> {
                 .entities
                 .get(&id)
                 .map_or(0, |s| s.cooldown);
-            let kept = game.left_entities.len();
-            game.keep_left_entities(&[id]);
+            let left = game.leaving_entities(&[id]);
             let Some((mut tag, state)) = game.take_lone_traveller(id) else {
-                game.left_entities.truncate(kept);
                 return Ok(Some(false));
             };
+            game.left_entities.extend(left);
             game.native_leaves_flush();
             let [yaw, pitch] = horizon_client::entity_nbt::rotation(&tag);
             // PositionMoveRotation.calculateAbsolute: an axis the teleport
@@ -541,7 +540,7 @@ impl Game<'_> {
             game.prepare_vehicle_transition(root);
             game.keep_clicked_mob(root);
             let tree = game.passenger_tree(root);
-            game.keep_left_entities(&tree);
+            let left = game.leaving_entities(&tree);
             let kept = match motion {
                 TeleportMotion::Keep => game.transition_motion(target),
                 TeleportMotion::KeepAxes(relative) => game
@@ -603,6 +602,7 @@ impl Game<'_> {
             // Mobs, boats and carts above, the other riders and every id's
             // container, lead and identity here.
             game.take_passenger_entities(&tree, true);
+            game.left_entities.extend(left);
             game.native_leaves_flush();
             game.enter_level(destination)?;
             // restoreFrom reloads saved state into fresh entities, rather than

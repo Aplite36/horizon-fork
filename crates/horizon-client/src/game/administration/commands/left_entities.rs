@@ -27,6 +27,8 @@ pub(in crate::game) struct LeftEntity {
     pub eye_height: f64,
     pub bounds: Option<Aabb>,
     pub nbt: Tag,
+    /// `TamableAnimal.getRootOwner`.
+    pub root_owner: Option<[i32; 4]>,
     view: EntityView,
     related: [Vec<Target>; KEPT_RELATIONS.len()],
 }
@@ -50,6 +52,7 @@ impl LeftEntity {
     /// `Entity.load` of a `/data` write, which keeps the UUID.
     pub fn load(&mut self, tag: Tag) {
         let uuid = self.nbt.get("UUID").cloned();
+        let named = self.nbt.get("CustomName").is_some();
         self.nbt = tag;
         if let Some(uuid) = uuid {
             self.set("UUID", uuid);
@@ -58,8 +61,12 @@ impl LeftEntity {
             self.move_to([at.x, at.y, at.z]);
         }
         self.rotation = entity_nbt::rotation(&self.nbt);
-        if let Some(name) = self.nbt.get("CustomName") {
-            self.name = scoreboard::comp_text(&scoreboard::tag_to_json(name));
+        let name = self.nbt.get("CustomName");
+        if name.is_some() || named {
+            self.name = match name {
+                Some(name) => scoreboard::comp_text(&scoreboard::tag_to_json(name)),
+                None => Text::translate(&format!("entity.{}", self.kind.replace(':', ".")), &[]),
+            };
             self.plain_name = self.name.plain();
         }
     }
@@ -90,21 +97,20 @@ impl Game<'_> {
     pub(in crate::game) fn left_entity_mut(&mut self, t: Target) -> Option<&mut LeftEntity> {
         self.left_entities.iter_mut().find(|left| left.is(t))
     }
-    /// Keeps the entities `ids` of the level in place, which are about to leave it, for the
-    /// command sources that name them.
-    pub(in crate::game) fn keep_left_entities(&mut self, ids: &[u32]) {
+    /// The entities `ids` of the level in place, which are about to leave it, for the command
+    /// sources that name them. They go to `left_entities` once they left: from then on that list
+    /// answers for them.
+    pub(in crate::game) fn leaving_entities(&mut self, ids: &[u32]) -> Vec<LeftEntity> {
         if self.exec.source_frames == 0 {
-            return;
+            return Vec::new();
         }
-        for &id in ids {
-            // A general entity keeps its id in the other level.
-            if let Some(t) = self.level_entity(id as i32)
-                && !matches!(t, Target::General(_))
-                && let Some(left) = self.leaving_entity(t)
-            {
-                self.left_entities.push(left);
-            }
-        }
+        ids.iter()
+            .filter_map(|&id| {
+                // A general entity keeps its id in the other level.
+                let t = self.level_entity(id as i32)?;
+                (!matches!(t, Target::General(_))).then(|| self.leaving_entity(t))?
+            })
+            .collect()
     }
     /// `t` once `Entity.removeAfterChangingDimensions` took its riders, and a mob's lead and items.
     fn leaving_entity(&mut self, t: Target) -> Option<LeftEntity> {
@@ -143,6 +149,10 @@ impl Game<'_> {
             eye_height: self.target_eye_height(t),
             bounds: self.selector_target_bounds(t),
             related: KEPT_RELATIONS.map(|relation| self.related(relation, t)),
+            root_owner: match t {
+                Target::Mob(id) => self.mob_by_id(id).and_then(|m| self.tame_root_owner(m)),
+                _ => None,
+            },
             view,
             nbt,
         })
@@ -153,6 +163,7 @@ impl Game<'_> {
         let mut view = left.view.clone();
         if let Some(holder) = &left.holder {
             self.refresh_board_view(&mut view, holder);
+            view.team = self.left_team(left).map(|t| t.name.clone());
         }
         view
     }

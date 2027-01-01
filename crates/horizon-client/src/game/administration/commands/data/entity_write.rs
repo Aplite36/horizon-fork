@@ -869,6 +869,10 @@ impl Game<'_> {
     /// Writes `t`'s `Tags`; false when its kind keeps no saved compound to
     /// write them to.
     pub(in crate::game) fn set_entity_tags(&mut self, t: Target, tags: &[String]) -> bool {
+        if let Some(left) = self.left_entity_mut(t) {
+            set_tags(&mut left.nbt, tags);
+            return true;
+        }
         if let Target::Falling(id) = t {
             let uuid = self.uuid_for(id);
             let Some(i) = self.falling.iter().position(|f| f.id == id) else {
@@ -903,25 +907,26 @@ impl Game<'_> {
             });
             return true;
         }
-        let raw = match self.left_entities.iter().position(|left| left.is(t)) {
-            Some(i) => &mut self.left_entities[i].nbt,
-            None => match self.raw_mut(t) {
-                Some(raw) => raw,
-                None => return false,
-            },
+        let Some(raw) = self.raw_mut(t) else {
+            return false;
         };
-        // `Entity.saveWithoutId` writes `Tags` only for a nonempty live set:
-        // removing the last tag leaves no key.
-        if tags.is_empty() {
-            if let Tag::Compound(map) = raw {
-                map.remove(&"Tags".into());
-            }
-            return true;
-        }
-        // `Entity.entityTags` is a HashSet, saved in its iteration order.
-        let list = tags.iter().map(|s| Tag::String(s.as_str().into()));
-        let list = horizon_client::fastutil_order::hash_set_order(list, Tag::string_hash);
-        set_key(raw, "Tags", Tag::List(list));
+        set_tags(raw, tags);
         true
     }
+}
+
+/// Writes the command tags of `Entity.saveWithoutId` into `raw`.
+fn set_tags(raw: &mut Tag, tags: &[String]) {
+    // `Entity.saveWithoutId` writes `Tags` only for a nonempty live set:
+    // removing the last tag leaves no key.
+    if tags.is_empty() {
+        if let Tag::Compound(map) = raw {
+            map.remove(&"Tags".into());
+        }
+        return;
+    }
+    // `Entity.entityTags` is a HashSet, saved in its iteration order.
+    let list = tags.iter().map(|s| Tag::String(s.as_str().into()));
+    let list = horizon_client::fastutil_order::hash_set_order(list, Tag::string_hash);
+    set_key(raw, "Tags", Tag::List(list));
 }

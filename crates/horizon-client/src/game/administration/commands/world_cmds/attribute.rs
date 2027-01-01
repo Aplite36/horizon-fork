@@ -38,6 +38,10 @@ impl Game<'_> {
         let Some(Arg::Resource(attribute)) = ctx.get("attribute").cloned() else {
             return Ok(0);
         };
+        // What stayed of an entity that left its level has no attribute map.
+        if self.left_entity(target).is_some() {
+            return Err(err("argument.entity.notfound.entity", &[]));
+        }
         // An unbounded selector reaches every loaded level, so the target may
         // be in another one than the command's (EntitySelector.findEntities,
         // AttributeCommand acting on the entity itself).

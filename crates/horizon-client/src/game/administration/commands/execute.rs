@@ -1267,7 +1267,11 @@ impl Game<'_> {
         found
             .into_iter()
             // Not Entity.isRemoved: a dead player's body leaves its level.
-            .filter(|t| self.target_position(*t).is_some() && !self.player_body_removed(*t))
+            .filter(|t| {
+                self.left_entity(*t).is_none()
+                    && self.target_position(*t).is_some()
+                    && !self.player_body_removed(*t)
+            })
             .map(|t| Source {
                 entity: Some(t),
                 ..s

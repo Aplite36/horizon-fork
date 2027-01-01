@@ -14,6 +14,8 @@ ENTITIES = [
     ('boat', 'oak_boat', 'NoGravity:1b'),
     ('display', 'block_display', ''),
     ('tnt', 'tnt', 'NoGravity:1b,fuse:2000'),
+    ('falling', 'falling_block', 'NoGravity:1b,Time:1,BlockState:{Name:"minecraft:sand"}'),
+    ('pet', 'wolf', 'NoAI:1b,Owner:[I;1,2,3,4]'),
 ]
 # What runs as the entity after it left. Each result goes to a score of its own.
 AFTER = {
@@ -43,6 +45,9 @@ AFTER = {
     'renamed': 'execute if entity @s[name=New]',
     'turn': 'rotate @s 90 0',
     'turned': 'execute if entity @s[y_rotation=89..91]',
+    'unname': 'data remove entity @s CustomName',
+    'unnamed': 'execute if entity @s[name=!New]',
+    'spread': f'{THERE} spreadplayers 8 8 1 4 false @s',
     'riders': 'execute on passengers if entity @s',
     'clear': f'tag @s remove {SPACE}_late',
     'cleared': f'execute unless entity @s[tag={SPACE}_late]',

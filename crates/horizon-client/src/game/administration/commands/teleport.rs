@@ -957,6 +957,13 @@ impl Game<'_> {
                 turn_riders,
                 TeleportMotion::KeepAxes(relative),
             )? {
+                // LookAt.perform turns the entity that stayed behind, from where it stands.
+                if let Some(from) = self.left_entity(t).map(|left| left.position)
+                    && let Some([yaw, pitch]) = look_at(self, t, from)
+                    && let Some(left) = self.left_entity_mut(t)
+                {
+                    left.turn(yaw, Some(pitch));
+                }
                 self.left_entity_lands(t);
                 continue;
             }
