@@ -412,8 +412,8 @@ impl Game<'_> {
         };
         self.in_target_level(target, |game| {
             let source = game.dim;
-            // Entity.teleportCrossDimension carries the riders; nothing rides
-            // these kinds but a mob a server seats on a primed TNT.
+            // Entity.teleportCrossDimension carries the riders. The players come
+            // along below; with a mob aboard it stays.
             if source == destination
                 || game.lone_traveller_box(id).is_none()
                 || game.mobs.iter().any(|m| m.extra.mount == Some(id))
@@ -433,6 +433,8 @@ impl Game<'_> {
                 .entities
                 .get(&id)
                 .map_or(0, |s| s.cooldown);
+            let from = game.target_position(target);
+            let players = game.players_aboard(&[id]);
             let Some((mut tag, state)) = game.take_lone_traveller(id) else {
                 return Ok(Some(false));
             };
@@ -473,7 +475,28 @@ impl Game<'_> {
             // ServerLevel.addDuringTeleport: a fresh add, not loaded from disk.
             super::persist::mark_fresh(&mut tag);
             game.enter_level(destination)?;
+            let uuid = horizon_client::entity_nbt::uuid(&tag);
             game.spawn_teleported_entity(Self::chunk_of(to), tag.into(), Some(state));
+            let arrived = uuid.and_then(|uuid| game.vehicle_by_uuid(uuid));
+            if let Some(from) = from {
+                for (conn, own, rotation, _) in players {
+                    let own = passenger_destination(
+                        Vec3::new(from[0], from[1], from[2]),
+                        to,
+                        Vec3::new(own[0], own[1], own[2]),
+                    );
+                    game.level_teleports
+                        .push(super::server_travel::LevelTeleport {
+                            conn,
+                            dim: destination,
+                            from: None,
+                            at: [own.x, own.y, own.z],
+                            rotation: Some(rotation),
+                            vehicle: arrived,
+                            hurt: None,
+                        });
+                }
+            }
             game.enter_level(source)?;
             game.teleport_spectators_of(
                 &[id],
@@ -487,6 +510,28 @@ impl Game<'_> {
             Ok(Some(true))
         })
         .unwrap_or(Ok(Some(false)))
+    }
+
+    /// The players riding one of `vehicles`: their connection, position, rotation and mount.
+    fn players_aboard(&self, vehicles: &[u32]) -> Vec<(u32, [f64; 3], [f32; 2], u32)> {
+        let mut players = Vec::new();
+        // A command runs with its source player swapped out of the hub.
+        if let Some(mount) = self.riding.filter(|id| vehicles.contains(id))
+            && let (Some(conn), Some(player)) = (self.lan_acting, self.player.as_ref())
+        {
+            let at = player.position;
+            players.push((conn, [at.x, at.y, at.z], [self.yaw, self.pitch], mount));
+        }
+        if let Some(host) = self.lan.as_ref() {
+            for guest in &host.hub.guests {
+                if Some(guest.conn) != self.lan_acting
+                    && let Some(mount) = guest.vehicle.filter(|id| vehicles.contains(id))
+                {
+                    players.push((guest.conn, guest.position, [guest.yaw, guest.pitch], mount));
+                }
+            }
+        }
+        players
     }
 
     /// `Entity.teleportCrossDimension`: carry a command's entire vehicle tree
@@ -549,32 +594,7 @@ impl Game<'_> {
             let (tag, state) = game
                 .take_vehicle_tree_transfer(root)
                 .ok_or("missing vehicle object tree")?;
-            let mut players = Vec::new();
-            // A command runs with its source player swapped out of the hub.
-            if game.riding.is_some_and(|id| tree.contains(&id))
-                && let (Some(conn), Some(player)) = (game.lan_acting, game.player.as_ref())
-            {
-                players.push((
-                    conn,
-                    [player.position.x, player.position.y, player.position.z],
-                    [game.yaw, game.pitch],
-                    game.riding.unwrap(),
-                ));
-            }
-            if let Some(host) = game.lan.as_ref() {
-                for guest in &host.hub.guests {
-                    if Some(guest.conn) != game.lan_acting
-                        && guest.vehicle.is_some_and(|id| tree.contains(&id))
-                    {
-                        players.push((
-                            guest.conn,
-                            guest.position,
-                            [guest.yaw, guest.pitch],
-                            guest.vehicle.unwrap(),
-                        ));
-                    }
-                }
-            }
+            let players = game.players_aboard(&tree);
             // The tree changes level, as `Entity.changeDimension` does.
             for id in &tree {
                 game.note_leave(*id, mod_api::LeaveReason::ChangedDimension, None);

@@ -415,12 +415,16 @@ impl Game<'_> {
             let (width, height) = (super::boats::WIDTH as f32, super::boats::HEIGHT as f32);
             return Some(self.entity_plan(entry, at(b.position), width, height, true));
         }
-        let c = self.carts.iter().find(|c| c.id == id)?;
-        let (width, height) = (
-            super::minecarts::WIDTH as f32,
-            super::minecarts::HEIGHT as f32,
-        );
-        Some(self.entity_plan(entry, at(c.position), width, height, true))
+        if let Some(c) = self.carts.iter().find(|c| c.id == id) {
+            let (width, height) = (
+                super::minecarts::WIDTH as f32,
+                super::minecarts::HEIGHT as f32,
+            );
+            return Some(self.entity_plan(entry, at(c.position), width, height, true));
+        }
+        let (position, width, height) = self.lone_traveller_box(id)?;
+        let living = self.armor_stands.iter().any(|stand| stand.id == id);
+        Some(self.entity_plan(entry, position, width, height, living))
     }
     /// `NetherPortalBlock.entityInside` and `EndPortalBlock.entityInside`
     /// for the items, mobs, empty boats and minecarts, and arrows that moved

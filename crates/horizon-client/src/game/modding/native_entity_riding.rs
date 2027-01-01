@@ -745,6 +745,7 @@ impl Game<'_> {
         for _ in 0..=self.mobs.len()
             + self.resident_entities.general.rows.len()
             + self.persist.off_level.len()
+            + self.persist.passenger_slots.len()
             + 1
         {
             let Some(id) = current else { break };
@@ -754,7 +755,8 @@ impl Game<'_> {
             current = self
                 .native_vehicle_id(Target::Mob(id))
                 .or_else(|| self.native_vehicle_id(Target::General(id)))
-                .or_else(|| self.native_vehicle_id(Target::Stand(id)));
+                .or_else(|| self.native_vehicle_id(Target::Stand(id)))
+                .or_else(|| self.passenger_vehicle(id));
         }
         if current.is_some() || self.general_stack_too_deep(rider, vehicle) {
             return None;
@@ -877,8 +879,8 @@ impl Game<'_> {
 
     /// Attempts to board a vehicle through the shared server mount path.
     ///
-    /// Players and mobs can ride any entity but a player, a marker and the kinds that are never saved.
-    /// General entities can board a mob, boat, minecart or general entity. Returns false for
+    /// Players and mobs can ride any entity but a player, a marker, an ominous item
+    /// spawner and the kinds that are never saved. General entities can board a mob, boat, minecart or general entity. Returns false for
     /// unsupported entity pairs, stale or held-out handles, a full stored
     /// vehicle, a cycle, or a canceled mount or dismount. Normal mob capacity
     /// follows its species and is bypassed by force; minecarts store one passenger and boats store one

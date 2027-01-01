@@ -532,7 +532,10 @@ impl Game<'_> {
                     .resident
                     .get(&target)
                     .is_some_and(|set| !set.games.is_empty());
-            if regions_take && target != self.dim {
+            // An item, a projectile and the like are made again over there, under a new id, so their riders find
+            // them by UUID as well.
+            let remade = self.lone_traveller_box(vehicle).is_some();
+            if (regions_take || remade) && target != self.dim {
                 self.hand_off_ridden_vehicle(vehicle, entry, plan, &riders);
                 continue;
             }
@@ -554,7 +557,7 @@ impl Game<'_> {
         }
     }
 
-    /// The vehicle `vehicle` that server players `riders` ride, in a region's game, through the portal at `entry`
+    /// The vehicle `vehicle` that server players `riders` ride, in a region's game or made again on arrival, through the portal at `entry`
     /// along `plan`: it leaves as an arrival (the whole tree, with its saved data, UUIDs and portal state), and
     /// each rider begins their trip as any player's, handed off with the UUID of the mount they sat on in
     /// `Guest::saved_vehicle`. Wherever each lands, a game that holds both the rider and the mount puts them

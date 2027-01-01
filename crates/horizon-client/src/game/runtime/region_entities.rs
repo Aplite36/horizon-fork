@@ -1229,6 +1229,9 @@ impl Game<'_> {
             owner,
             dests: RefCell::new(Vec::new()),
         };
+        // A vehicle with a player aboard waits for them to go.
+        let aboard =
+            |id: u32, place: Option<(f64, f64)>| place.filter(|_| !pinned_vehicles.contains(&id));
         // Mobs, boats and their passengers go by the root's place.
         let mobs = take_from(&mut self.mobs, &route, |m| {
             if gateway_waiting.contains(&m.id) {
@@ -1240,18 +1243,22 @@ impl Game<'_> {
             }
         });
         let dropped = take_from(&mut self.dropped, &route, |d| {
-            (!gateway_waiting.contains(&d.id))
+            (!pinned_vehicles.contains(&d.id) && !gateway_waiting.contains(&d.id))
                 .then_some(())
                 .and_then(|()| v3(&d.position))
         });
-        let orbs = take_from(&mut self.orbs, &route, |o| v3(&o.position));
-        let projectiles = take_from(&mut self.creatures.projectiles, &route, |p| v3(&p.position));
+        let orbs = take_from(&mut self.orbs, &route, |o| aboard(o.id, v3(&o.position)));
+        let projectiles = take_from(&mut self.creatures.projectiles, &route, |p| {
+            aboard(p.id, v3(&p.position))
+        });
         // A pearl's ticket goes where the pearl goes: the game that takes it in places its own.
         self.tickets
             .retain_ender_pearls(|c| held(c) || owner(c).is_none());
-        let falling = take_from(&mut self.falling, &route, |f| v3(&f.position));
+        let falling = take_from(&mut self.falling, &route, |f| aboard(f.id, v3(&f.position)));
         let armor_stands = take_from(&mut self.armor_stands, &route, |s| v3(&s.position));
-        let cushions = take_from(&mut self.cushions, &route, |c| v3(&c.position));
+        let cushions = take_from(&mut self.cushions, &route, |c| {
+            aboard(c.id, v3(&c.position))
+        });
         let others = take_resident(&mut self.others, &route, |o| v3(&o.position));
         let general = take_from(&mut self.resident_entities.general.rows, &route, |g| {
             (!pinned_vehicles.contains(&g.id))
@@ -1272,10 +1279,12 @@ impl Game<'_> {
                 .then_some(())
                 .and_then(|()| v3(&c.position))
         });
-        let crystals = take_from(&mut self.crystals, &route, |c| v3(&c.position));
+        let crystals = take_from(&mut self.crystals, &route, |c| {
+            aboard(c.id, v3(&c.position))
+        });
         let mut places = Vec::new();
         let dragons = self.dragon.extract_if(|d| {
-            if Some(d.id) == fight_dragon {
+            if Some(d.id) == fight_dragon || pinned_vehicles.contains(&d.id) {
                 return false;
             }
             let place = route.of_block(d.position.x, d.position.z);
@@ -1283,12 +1292,15 @@ impl Game<'_> {
             place.is_some()
         });
         let dragons: Vec<_> = places.into_iter().zip(dragons).collect();
-        let breath_clouds = take_resident(&mut self.breath_clouds, &route, |b| a3(&b.at));
-        let tridents = take_from(&mut self.tridents, &route, |t| v3(&t.position));
-        let rockets = take_from(&mut self.rockets, &route, |r| v3(&r.position));
+        let breath_clouds =
+            take_resident(&mut self.breath_clouds, &route, |b| aboard(b.id, a3(&b.at)));
+        let tridents = take_from(&mut self.tridents, &route, |t| {
+            aboard(t.id, v3(&t.position))
+        });
+        let rockets = take_from(&mut self.rockets, &route, |r| aboard(r.id, v3(&r.position)));
         let ominous_spawners =
             take_resident(&mut self.ominous_spawners, &route, |o| a3(&o.position));
-        let tnts = take_from(&mut self.tnts, &route, |t| v3(&t.position));
+        let tnts = take_from(&mut self.tnts, &route, |t| aboard(t.id, v3(&t.position)));
         let dests = route.dests.into_inner();
         if dests.is_empty() {
             return Vec::new();

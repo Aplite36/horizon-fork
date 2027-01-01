@@ -24,12 +24,9 @@ impl Game<'_> {
                 return;
             };
             travellers = self.portal_travellers(id);
-            let tnt_used_portal = self.tnts.iter().any(|t| t.id == id);
-            let Some((tag, state)) = self.take_lone_traveller(id) else {
+            if !self.queue_lone_arrival(id, plan, cooldown) {
                 return;
-            };
-            let state = TransferredArrivalState::Entity(state);
-            self.queue_arrival(plan, tag, Some(state), Some(cooldown), tnt_used_portal);
+            }
         } else if let Some(i) = self.mobs.iter().position(|m| m.id == id) {
             let m = &self.mobs[i];
             let plan = self.entity_plan(entry, m.position, m.width(), m.height(), true);
@@ -61,6 +58,17 @@ impl Game<'_> {
             self.queue_vehicle_arrival(id, plan, cooldown);
         }
         self.finish_portal_departure(arrivals, id, entry, &travellers);
+    }
+
+    /// The same for an entity that [`Self::take_lone_traveller`] takes.
+    fn queue_lone_arrival(&mut self, id: u32, plan: Plan, cooldown: i32) -> bool {
+        let tnt_used_portal = self.tnts.iter().any(|t| t.id == id);
+        let Some((tag, state)) = self.take_lone_traveller(id) else {
+            return false;
+        };
+        let state = TransferredArrivalState::Entity(state);
+        self.queue_arrival(plan, tag, Some(state), Some(cooldown), tnt_used_portal);
+        true
     }
 
     /// A vehicle (a mob, a boat or a minecart) with its passengers, taken out of the level as one more waiting
@@ -181,7 +189,11 @@ impl Game<'_> {
     ) -> bool {
         let arrivals = self.portals.arrivals.len();
         let cooldown = self.dimension_changing_delay(id);
-        self.queue_vehicle_arrival(id, plan, cooldown);
+        if self.lone_traveller_box(id).is_some() {
+            self.queue_lone_arrival(id, plan, cooldown);
+        } else {
+            self.queue_vehicle_arrival(id, plan, cooldown);
+        }
         self.finish_portal_departure(arrivals, id, entry, &[]);
         self.portals.carried_cooldown.remove(&id);
         self.portals.carried_motion.remove(&id);

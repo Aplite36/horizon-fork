@@ -40,6 +40,13 @@ def cases(cmd, setup):
         ops += setup('/summon pig 12.5 220 20.5 {NoAI:1b,Silent:1b,Tags:["ra_m"]}')
         ops += [cmd(f'/ride {mob} mount {vehicle}', expect_result=1), {'op': 'tick', 'n': 2},
                 cmd(f'/data get entity {mob} Pos')] + clear
+    # A mob that has a vehicle attachment of its own gets off on top, not where it sat.
+    for kind in ('cushion', 'tnt', 'item'):
+        ops += setup(f'/summon {kind} 8.5 220 20.5 {{NoGravity:1b,Tags:["ra_v"],{dict(KINDS)[kind]}}}'.replace(',}', '}'),
+                     '/summon zombie 12.5 220 20.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Tags:["ra_m"]}')
+        ops += [cmd(f'/ride {mob} mount {vehicle}', expect_result=1), {'op': 'tick', 'n': 2},
+                cmd(f'/data get entity {mob} Pos'), cmd(f'/ride {mob} dismount', expect_result=1),
+                cmd(f'/data get entity {mob} Pos')] + clear
     # A vehicle that goes away sets its rider down: a seat on a flat one is below the floor.
     for kind in ('item', 'arrow', 'firework_rocket', 'end_crystal', 'cushion'):
         ops += board(kind, dict(KINDS)[kind])

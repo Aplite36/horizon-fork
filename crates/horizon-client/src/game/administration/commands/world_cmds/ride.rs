@@ -349,6 +349,9 @@ impl Game<'_> {
         if let Some(cart) = self.cart_object(v) {
             return self.cart_dismount_point_from(cart, mob);
         }
+        if let Some(at) = self.plain_vehicle_dismount(v) {
+            return Some((at, None));
+        }
         let vehicle = self.mob_object(v)?;
         Some(self.mount_mob_dismount(vehicle, mob))
     }

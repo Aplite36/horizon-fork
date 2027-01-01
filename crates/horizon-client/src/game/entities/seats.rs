@@ -4,6 +4,7 @@
 //! (`startRiding(vehicle, true, true)`), so any of them takes a rider; the rider then sits at the vehicle's
 //! default passenger attachment and gets off on sneak, as vanilla's `Entity` does for a vehicle that
 //! overrides neither.
+use super::entity::{Entity, with_entity};
 use super::{Game, Keys, commands::Target};
 use horizon_core::geometry::Vec3;
 use horizon_core::nbt::Tag;
@@ -122,12 +123,23 @@ impl Game<'_> {
         self.seat(id).or_else(|| self.plain_vehicle_seat(id))
     }
 
-    /// The seat on a [`Self::plain_vehicle`]: its type's height above its position, wherever its box is.
+    /// The seat on a [`Self::plain_vehicle`]: its height above its position, wherever its box is.
     pub(super) fn plain_vehicle_seat(&self, id: u32) -> Option<Seat> {
         let target = self.plain_vehicle(id)?;
         let [x, y, z] = self.target_position(target)?;
         let kind = self.target_type(target);
-        let [width, height] = self.registered_entity_dimensions(&kind)?;
+        // A mod can resize the entity itself (`entity_size`). The size of a hanging entity's type is
+        // not its box's.
+        let (width, height) = match target {
+            Target::Frame(_) | Target::Painting(_) => None,
+            _ => self
+                .native_walk_entity(id)
+                .and_then(|handle| with_entity!(self, handle, e => e.portal_size())),
+        }
+        .or_else(|| {
+            self.registered_entity_dimensions(&kind)
+                .map(|[width, height]| (width, height))
+        })?;
         Some(Seat {
             position: Vec3::new(x, y, z),
             height: passenger_height(&kind, f64::from(height)),
@@ -162,14 +174,17 @@ impl Game<'_> {
         })
     }
 
-    /// `getBoundingBox().maxY` of a [`Self::plain_vehicle`]. A hanging entity's position is the middle
-    /// of its box, so its top is not its passenger point.
-    fn plain_vehicle_top(&self, id: u32) -> Option<f64> {
-        match self.plain_vehicle(id)? {
-            Target::Frame(id) => Some(self.item_frames.iter().find(|f| f.id == id)?.bounds().1[1]),
-            Target::Painting(id) => Some(self.paintings.iter().find(|p| p.id == id)?.bounds().1[1]),
-            _ => Some(self.local_passenger_vehicle_bounds(id)?.max_position().y),
-        }
+    /// `Entity.getDismountLocationForPassenger` of a [`Self::plain_vehicle`]: on top of its box. A hanging
+    /// entity's position is the middle of its box, so that is not its passenger point.
+    pub(super) fn plain_vehicle_dismount(&self, id: u32) -> Option<Vec3> {
+        let target = self.plain_vehicle(id)?;
+        let [x, _, z] = self.target_position(target)?;
+        let top = match target {
+            Target::Frame(id) => self.item_frames.iter().find(|f| f.id == id)?.bounds().1[1],
+            Target::Painting(id) => self.paintings.iter().find(|p| p.id == id)?.bounds().1[1],
+            _ => self.local_passenger_vehicle_bounds(id)?.max_position().y,
+        };
+        Some(Vec3::new(x, top, z))
     }
 
     /// Keeps the height of the acting player's vehicle, for when it is gone at their next tick.
@@ -185,10 +200,8 @@ impl Game<'_> {
             return;
         };
         for i in 0..host.hub.guests.len() {
-            if host.hub.guests[i]
-                .seat_y
-                .is_some_and(|(id, _)| id == vehicle)
-            {
+            let guest = &host.hub.guests[i];
+            if guest.vehicle == Some(vehicle) || guest.seat_y.is_some_and(|(id, _)| id == vehicle) {
                 host.hub.guests.update(i, |g| g.seat_y = Some((vehicle, y)));
             }
         }
@@ -227,10 +240,9 @@ impl Game<'_> {
         let Some(seat) = self.player_vehicle_seat(id) else {
             return;
         };
-        let mut at = seat.dismount();
-        if let Some(top) = self.plain_vehicle_top(id) {
-            at.y = top;
-        }
+        let at = self
+            .plain_vehicle_dismount(id)
+            .unwrap_or_else(|| seat.dismount());
         if let Some(p) = self.player.as_mut() {
             self.previous_position = p.position;
             p.position = at;

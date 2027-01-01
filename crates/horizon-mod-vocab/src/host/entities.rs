@@ -1390,8 +1390,8 @@ pub trait EntitiesBackendMut {
     /// Side: server.
     /// Attempts to board a vehicle through the shared server mount path.
     ///
-    /// Players and mobs can ride any entity but a player, a marker and the
-    /// kinds that are never saved. General entities
+    /// Players and mobs can ride any entity but a player, a marker, an ominous
+    /// item spawner and the kinds that are never saved. General entities
     /// can ride a mob, boat, minecart or another general entity, stacked at
     /// most 16 riders deep (what a save can hold). Returns false for
     /// unsupported entity pairs, stale or held-out handles, a full stored
