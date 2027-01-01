@@ -93,13 +93,16 @@ def cases(cmd, setup):
         pos(uuid)
         clear()
 
-    # A camel's rider sits on the scaled back.
+    # A camel's rider, a mob or not, sits on the scaled back.
     for nbt in (f'{still},{scale(1.7)}', f'{still},{scale(3)}', f'{still},Age:-24000,{scale(2)}'):
-        rider = f'{ID:08x}-0000-0000-0001-{count:012x}'
-        summon('camel', f'{nbt},Passengers:[{{id:"minecraft:zombie",{still},UUID:[I;{ID},0,1,{count}]}}]')
-        tick(3)
-        pos(rider)
-        clear()
+        for kind in ('zombie', 'armor_stand'):
+            camel = summon('camel', nbt)
+            rider = summon(kind, still if kind == 'zombie' else 'Silent:1b', (4.5, 0.0, 4.5))
+            tick(2)
+            ops.append(cmd(f'/ride {rider} mount {camel}'))
+            tick(2)
+            pos(rider)
+            clear()
 
     # A merge keeps the box, so the next tick does not see it grow and move the mob.
     for kind, nbt in (('cow', still), ('armor_stand', 'Silent:1b')):
