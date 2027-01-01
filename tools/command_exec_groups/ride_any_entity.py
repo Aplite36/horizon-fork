@@ -22,21 +22,24 @@ def cases(cmd, setup):
     ops = setup('/fill 0 219 12 16 232 28 minecraft:air', floor + 'stone', '/gamemode creative @s')
 
     def board(kind, nbt):
+        # An orb drifts to the player, by a little more or less from run to run.
+        seat = setup('/data get entity @s Pos') if kind == 'experience_orb' else [pos]
         extra = f',{nbt}' if nbt else ''
         return setup('/tp @s 4.5 220 20.5',
                      f'/summon {kind} 8.5 220 20.5 {{NoGravity:1b,NoAI:1b,Tags:["ra_v"]{extra}}}') + [
-            cmd(f'/ride @s mount {vehicle}', expect_result=1), {'op': 'tick', 'n': 2}, pos]
+            cmd(f'/ride @s mount {vehicle}', expect_result=1), {'op': 'tick', 'n': 2}, *seat]
 
     clear = setup('/kill @e[type=!player]') + [{'op': 'tick', 'n': 2}]
     for kind, nbt in KINDS:
         ops += board(kind, nbt)
         ops += [cmd(f'/ride @s mount {vehicle}'),
                 cmd(f'/execute as {vehicle} on passengers if entity @s[type=player]', expect_result=1),
-                cmd('/ride @s dismount', expect_result=1), pos]
+                cmd('/ride @s dismount', expect_result=1)]
         if kind == 'experience_orb':
-            # It flies on, and a mob that ticks before its vehicle follows a tick late.
+            # A mob that ticks before its vehicle follows a tick late.
             ops += clear
             continue
+        ops += [pos]
         ops += setup('/summon pig 12.5 220 20.5 {NoAI:1b,Silent:1b,Tags:["ra_m"]}')
         ops += [cmd(f'/ride {mob} mount {vehicle}', expect_result=1), {'op': 'tick', 'n': 2},
                 cmd(f'/data get entity {mob} Pos')] + clear
@@ -54,4 +57,21 @@ def cases(cmd, setup):
     for kind in ('marker', 'ominous_item_spawner'):
         ops += setup(f'/summon {kind} 8.5 220 20.5 {{Tags:["ra_v"]}}')
         ops += [cmd(f'/ride @s mount {vehicle}')] + clear
-    return ops + setup('/tp @s 4.5 220 20.5', floor + 'air')
+    # A vehicle that changes level takes its rider along.
+    home, nether = '/execute in overworld run tp @s 4.5 220 25.5', '/execute in the_nether run '
+    settle, level = {'op': 'settle'}, cmd('/data get entity @s Dimension')
+    ops += setup(nether + 'tp @s 4.5 101 20.5') + [settle] + setup(
+        nether + 'fill 6 99 18 11 99 23 stone', nether + 'fill 6 100 18 11 104 23 air', nether + 'forceload add 0 16')
+    for kind in ('item', 'arrow', 'end_crystal', 'cushion', 'evoker_fangs', 'area_effect_cloud'):
+        ops += setup(home) + [settle] + board(kind, dict(KINDS)[kind])
+        ops += [cmd(nether + f'tp {vehicle} 8.5 100 20.5', expect_result=1), settle, {'op': 'tick', 'n': 1}, level, pos,
+                cmd('/ride @s dismount', expect_result=1)] + clear
+    ops += setup(nether + 'forceload remove all', home) + [settle]
+    ops += setup('/fill 7 219 20 11 224 20 obsidian', '/fill 8 220 20 10 223 20 nether_portal[axis=x]')
+    for kind in ('item', 'end_crystal'):
+        ops += setup(home) + [settle] + setup(
+            f'/summon {kind} 9.5 220 23.5 {{NoGravity:1b,Tags:["ra_v"],{dict(KINDS)[kind]}}}'.replace(',}', '}'))
+        ops += [cmd(f'/ride @s mount {vehicle}', expect_result=1), cmd(f'/tp {vehicle} 9.5 220.2 20.5'),
+                {'op': 'tick', 'n': 2}, settle, {'op': 'tick', 'n': 2}, level, pos,
+                cmd('/ride @s dismount', expect_result=1)] + clear
+    return ops + setup(home) + [settle] + setup('/fill 0 219 12 16 224 28 air')

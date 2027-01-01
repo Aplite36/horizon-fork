@@ -142,34 +142,38 @@ impl Game<'_> {
             }
         }
         for (id, entry) in leaving {
-            // `Entity.teleportCrossDimension` carries the passengers: a
-            // vehicle server players ride takes them along.
-            if self.lan.as_ref().is_some_and(|host| {
-                host.hub.guests.iter().any(|guest| {
-                    guest
-                        .vehicle
-                        .is_some_and(|mount| self.vehicle_tree_contains_mount(id, mount))
-                })
-            }) {
-                let cooldown = self
-                    .portals
-                    .level
-                    .entities
-                    .get(&id)
-                    .map_or(0, |s| s.cooldown);
-                self.portals.carried_cooldown.insert(id, cooldown);
-                if let Some(c) = self.carts.iter().find(|c| c.id == id) {
-                    self.portals.carried_motion.insert(id, c.velocity);
-                    self.portals.carried_at.insert(id, c.position);
-                } else if let Some(b) = self.boats.iter().find(|b| b.id == id) {
-                    self.portals.carried_at.insert(id, b.position);
-                } else if let Some(m) = self.mobs.iter().find(|m| m.id == id) {
-                    self.portals.carried_at.insert(id, m.position);
-                }
-                self.portals.carrying.push((self.dim, id, entry));
-            } else {
-                self.send_through_portal(id, entry);
+            self.leave_through_portal(id, entry);
+        }
+    }
+    /// Entity `id` goes through the portal at `entry`, at once or, with server players on it, with their trip.
+    pub(super) fn leave_through_portal(&mut self, id: u32, entry: BlockPos) {
+        // `Entity.teleportCrossDimension` carries the passengers: a
+        // vehicle server players ride takes them along.
+        if self.lan.as_ref().is_some_and(|host| {
+            host.hub.guests.iter().any(|guest| {
+                guest
+                    .vehicle
+                    .is_some_and(|mount| self.vehicle_tree_contains_mount(id, mount))
+            })
+        }) {
+            let cooldown = self
+                .portals
+                .level
+                .entities
+                .get(&id)
+                .map_or(0, |s| s.cooldown);
+            self.portals.carried_cooldown.insert(id, cooldown);
+            if let Some(c) = self.carts.iter().find(|c| c.id == id) {
+                self.portals.carried_motion.insert(id, c.velocity);
+                self.portals.carried_at.insert(id, c.position);
+            } else if let Some(b) = self.boats.iter().find(|b| b.id == id) {
+                self.portals.carried_at.insert(id, b.position);
+            } else if let Some(m) = self.mobs.iter().find(|m| m.id == id) {
+                self.portals.carried_at.insert(id, m.position);
             }
+            self.portals.carrying.push((self.dim, id, entry));
+        } else {
+            self.send_through_portal(id, entry);
         }
     }
     /// `Entity.load`: the saved `PortalCooldown` (an entity that just came
@@ -821,8 +825,16 @@ impl Game<'_> {
                 | super::commands::Target::Cloud(_)
         ) {
             let at = self.target_position(target)?;
-            let [width, height] = self.entity_dimensions(entity)?;
-            return Some((Vec3::new(at[0], at[1], at[2]), width as f32, height as f32));
+            let (width, height) = match self.entity_dimensions(entity) {
+                Some([width, height]) => (width as f32, height as f32),
+                // A cushion is in none of the lists that a box is read from.
+                None => {
+                    let [width, height] =
+                        self.registered_entity_dimensions(&self.target_type(target))?;
+                    (width, height)
+                }
+            };
+            return Some((Vec3::new(at[0], at[1], at[2]), width, height));
         }
         let p = self
             .creatures
