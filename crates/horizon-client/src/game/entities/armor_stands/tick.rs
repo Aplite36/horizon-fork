@@ -438,6 +438,7 @@ impl Game<'_> {
                     a.speed_instance = true;
                 }
             }
+            self.refresh_stand_scale(i);
             let a = &self.armor_stands[i];
             let (id, at) = (a.id, a.position);
             self.entity_section_step(id, [at.x, at.y, at.z], [at.x, at.y, at.z]);
@@ -662,6 +663,7 @@ impl Game<'_> {
         } else {
             None
         };
+        self.refresh_stand_scale(i);
         if self.armor_stands[i].previous != self.armor_stands[i].position {
             pass.moved.push(self.armor_stands[i].id);
         }
@@ -680,6 +682,32 @@ impl Game<'_> {
             }
         }
         Ok(())
+    }
+    /// `LivingEntity.onAttributeUpdated(SCALE)`, at the end of the stand's tick: a changed
+    /// `minecraft:scale` rebuilds its box. `ArmorStand.refreshDimensions` keeps its position.
+    fn refresh_stand_scale(&mut self, i: usize) {
+        const SCALE: &str = "minecraft:scale";
+        const STAND: &str = "minecraft:armor_stand";
+        if self.remote.is_some() || self.options.execution_role.is_client() {
+            return;
+        }
+        let (catalog, a) = (&self.motion.attributes, &self.armor_stands[i]);
+        let scale = if a.live.built().is_some() || a.live.unbuilt_names(SCALE) {
+            let kind = horizon_world::attribute_map::ValueKind::Computed;
+            a.live.read(catalog, STAND, SCALE, kind, Vec::new)
+        } else {
+            catalog
+                .id(SCALE)
+                .and_then(|id| catalog.default_base(STAND, id))
+        }
+        .unwrap_or(1.0) as f32;
+        // Looked at without a `&mut`, which the list counts as a touch.
+        if a.scale != scale {
+            let a = &mut self.armor_stands[i];
+            a.scale = scale;
+            // The key of a resting stand does not hold its box.
+            a.rest = None;
+        }
     }
     /// A lid's `Entity.move` for armor stand `i`, one with physics (vanilla's
     /// `!noPhysics`: not a marker, not `NoGravity`), from the game's one lid

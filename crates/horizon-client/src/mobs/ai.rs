@@ -664,6 +664,7 @@ pub fn finish_tick(
 ) -> bool {
     count_fall_fly_ticks(m);
     super::finalize::refresh_dirty_attributes(m); // LivingEntity.tick: refreshDirtyAttributes
+    m.refresh_scale(w);
     extinguish_if_wet(m, w, was_on_fire, events);
     m.reset_unlit_fire();
     if m.species() == Species::SulfurCube && m.alive() {

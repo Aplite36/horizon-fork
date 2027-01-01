@@ -365,29 +365,19 @@ pub fn finish_load(m: &mut Mob, game_time: i64) {
     m.extra.egg_time = (i64::from(m.age) - since) as i32;
     note_tick(m, game_time);
 }
-/// `Camel.getDefaultDimensions`: the standing box, the type's or a baby's
-/// `BABY_STANDING_DIMENSIONS` (width and height).
-fn standing_dims(m: &Mob) -> (f32, f32) {
-    if m.is_baby() {
-        (0.95, 1.4)
-    } else {
-        (m.kind.width as f32, m.kind.height as f32)
-    }
-}
 /// `Camel.canCamelChangePose`: the box of the other pose fits where the camel
 /// is (`wouldNotSuffocateAtTargetPose`: no block in the way).
 pub fn can_change_pose(m: &Mob, w: &MobWorld) -> bool {
-    let (width, height) = if sitting(m) {
-        standing_dims(m)
+    let (width, height, _) = m.dims_in_pose(if sitting(m) {
+        mod_api::Pose::Standing
     } else {
-        let (width, height, _) = sitting_dims(m.is_baby());
-        (width, height)
-    };
-    let half = f64::from(width) / 2.0;
+        mod_api::Pose::Sitting
+    });
+    let half = width / 2.0;
     let at = m.position;
     w.no_collision(Aabb::new(
         Vec3::new(at.x - half, at.y, at.z - half),
-        Vec3::new(at.x + half, at.y + f64::from(height), at.z + half),
+        Vec3::new(at.x + half, at.y + height, at.z + half),
     ))
 }
 /// `Camel.onElasticLeashPull`: a taut lead stands a sitting camel up, once it

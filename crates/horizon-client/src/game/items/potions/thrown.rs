@@ -245,12 +245,13 @@ impl Game<'_> {
                     self.world
                         .block(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
                 let mob = self.mobs.iter().find(|m| {
+                    let (width, height, _) = m.dims();
                     m.alive()
                         && (t.left_owner || !ridden.contains(&Who::Mob(m.id)))
-                        && (m.position.x - p.x).abs() < m.kind.width / 2.0 + 0.125
-                        && (m.position.z - p.z).abs() < m.kind.width / 2.0 + 0.125
+                        && (m.position.x - p.x).abs() < width / 2.0 + 0.125
+                        && (m.position.z - p.z).abs() < width / 2.0 + 0.125
                         && p.y >= m.position.y
-                        && p.y <= m.position.y + m.kind.height
+                        && p.y <= m.position.y + height
                 });
                 // A player (`canHitEntity`: not the thrower before it has left
                 // them), the box grown by the 0.3 pick margin.

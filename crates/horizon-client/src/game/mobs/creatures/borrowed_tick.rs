@@ -595,6 +595,8 @@ impl Game<'_> {
                 // tells it once per tick as `Entity.tick` would.
                 && !template_ticks.hears(&m.kind)
                 && m.position.y >= f64::from(base.world.bottom_y() - 64)
+                // The full tick rebuilds the box of a changed scale.
+                && !m.scale_changed(base.attributes)
             {
                 m.despawn = mod_api::Despawn::default();
                 super::super::inventory_tick::equipment_inventory_tick(

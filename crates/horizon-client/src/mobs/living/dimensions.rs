@@ -6,16 +6,49 @@ impl Mob {
     /// `entity_size` hook answers for the new size, then, past its first tick,
     /// a small mob whose box grew is moved to a free spot
     /// ([`fudge_position_after_size_change`](Self::fudge_position_after_size_change)).
+    /// `AbstractCubeMob.refreshDimensions` puts a cube back where it was.
     pub fn refresh_dimensions_after(&mut self, w: &MobWorld, old_w: f64, old_h: f64) {
         if let Some(host) = w.goal_host {
             host.mob_resized_in_tick(self, w);
         }
         let (new_w, new_h, _) = self.dims();
         let small = new_w <= 4.0 && new_h <= 4.0;
-        if self.age == 0 || self.no_physics() || !small || !(new_w > old_w || new_h > old_h) {
+        let cube = matches!(
+            self.species(),
+            super::super::Species::Slime
+                | super::super::Species::MagmaCube
+                | super::super::Species::SulfurCube
+        );
+        if self.age == 0 || self.no_physics() || cube || !small || !(new_w > old_w || new_h > old_h)
+        {
             return;
         }
         self.fudge_position_after_size_change(w, old_w, old_h);
+    }
+    /// `getAttributeValue(SCALE)`: the live map's value, with the worn items' modifiers.
+    fn scale_attribute(&self, catalog: &Arc<Catalog>) -> f32 {
+        const SCALE: &str = "minecraft:scale";
+        let default = self.kind.attributes.get(SCALE).copied().unwrap_or(1.0);
+        self.live_attribute(catalog, SCALE, default) as f32
+    }
+    /// Whether `minecraft:scale` is no longer the one the box was last built with.
+    pub fn scale_changed(&self, catalog: &Arc<Catalog>) -> bool {
+        let built = if self.extra.model_scale > 0.0 {
+            self.extra.model_scale
+        } else {
+            1.0
+        };
+        self.scale_attribute(catalog) != built
+    }
+    /// `LivingEntity.onAttributeUpdated(SCALE)`, from the tick's `refreshDirtyAttributes`:
+    /// a changed `minecraft:scale` rebuilds the box (`refreshDimensions`).
+    pub fn refresh_scale(&mut self, w: &MobWorld) {
+        if self.client_copy || !self.scale_changed(w.attributes) {
+            return;
+        }
+        let (old_w, old_h, _) = self.dims();
+        self.extra.model_scale = self.scale_attribute(w.attributes);
+        self.refresh_dimensions_after(w, old_w, old_h);
     }
     /// `Entity.fudgePositionAfterSizeChange` from an `old_w` by `old_h` box:
     /// moves the mob to the free spot nearest its old centre where its box
@@ -63,8 +96,9 @@ impl Mob {
     pub fn eye_y(&self) -> f64 {
         self.position.y + self.eye_height()
     }
-    /// `LivingEntity.getScale`: the `minecraft:scale` the server sent on this
-    /// living entity (`extra.model_scale`, 0 when none came), through the
+    /// `LivingEntity.getScale`: this living entity's `minecraft:scale`
+    /// (`extra.model_scale`, 0 when never set: a client copy takes what the server
+    /// sent, a server's mob [`refresh_scale`](Self::refresh_scale)), through the
     /// species' `sanitizeScale` override. Every box, eye height, seat and
     /// shadow radius takes it.
     pub fn model_scale(&self) -> f32 {

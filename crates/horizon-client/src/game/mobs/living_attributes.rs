@@ -265,6 +265,12 @@ impl Game<'_> {
             );
             warn_failed(d.id, "minecraft:ender_dragon", changed);
         }
+        for i in 0..self.mobs.len() {
+            let m = &self.mobs[i];
+            if !m.removed && m.extra.live.built().is_some() {
+                self.refresh_mob_scale(i);
+            }
+        }
     }
 
     /// Builds the live map of every stand with a saved or written attribute of

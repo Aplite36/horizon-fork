@@ -16,6 +16,7 @@
 use super::Game;
 use super::commands::Target;
 use horizon_client::entities::ArmorStand;
+use horizon_client::mobs::{Mob, MobWorld};
 use horizon_client::motion::PlayerMotion;
 use horizon_client::pose::{Dimensions, SizeAnswer};
 use horizon_client::projectiles::{Projectile, ProjectileKind};
@@ -399,15 +400,30 @@ impl Game<'_> {
     }
 
     /// Vanilla's `fudgePositionAfterSizeChange` for the mob at `i`, which just grew from
-    /// `old_w` by `old_h`. `mob_world_base` borrows the game, so the list is set aside for the
-    /// move; it keeps its identity (a `JoinList` moved out and back).
+    /// `old_w` by `old_h`.
     fn fudge_grown_mob(&mut self, i: usize, old_w: f64, old_h: f64) {
+        self.move_mob_in_world(i, |mob, world| {
+            mob.refresh_dimensions_after(world, old_w, old_h);
+        });
+    }
+
+    /// `Mob::refresh_scale` outside the mob's own tick: for worn items whose modifiers the
+    /// equipment pass has just collected.
+    pub(in crate::game) fn refresh_mob_scale(&mut self, i: usize) {
+        if self.mobs[i].scale_changed(&self.motion.attributes) {
+            self.move_mob_in_world(i, |mob, world| mob.refresh_scale(world));
+        }
+    }
+
+    /// Runs `change`, which may move the mob at `i`. `mob_world_base` borrows the game, so the
+    /// list is set aside for it; it keeps its identity (a `JoinList` moved out and back).
+    fn move_mob_in_world(&mut self, i: usize, change: impl FnOnce(&mut Mob, &MobWorld<'_>)) {
         let id = self.mobs[i].id;
         let from = self.mobs[i].position;
         let mut mobs = std::mem::take(&mut self.mobs);
         let to = {
             let world = self.mob_world_base(&[]);
-            mobs[i].refresh_dimensions_after(&world, old_w, old_h);
+            change(&mut mobs[i], &world);
             mobs[i].position
         };
         self.mobs = mobs;

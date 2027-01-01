@@ -884,3 +884,35 @@ fn gravity_attributes_do_not_replace_the_squids_own_sinking_step() {
         }
     });
 }
+
+/// `minecraft:scale` sizes a server's mob and armor stand from the end of their next tick
+/// (`LivingEntity.onAttributeUpdated`), and a reset puts the type's size back.
+#[test]
+#[ignore = "daily"]
+fn a_written_scale_sizes_a_mob_and_a_stand_at_their_next_tick() {
+    with_game(|game| {
+        spawn(game);
+        let sizes = |game: &Game<'_>| {
+            let stand = game.armor_stands[0].bounds().size();
+            let zombie = game.mobs[0].bounds().size();
+            [zombie.x, zombie.y, stand.x, stand.y].map(|v| v as f32)
+        };
+        let natural = [0.6, 1.95, 0.5, 1.975];
+        for (write, size) in [
+            (AttributeWrite::Base(2.0), [1.2, 3.9, 1.0, 3.95]),
+            (AttributeWrite::ResetBase, natural),
+        ] {
+            let before = sizes(game);
+            for target in [Target::Mob(12), Target::Stand(13)] {
+                let written = game.write_attribute(target, "minecraft:scale", write.clone());
+                assert_eq!(written, Some(true));
+            }
+            assert_eq!(sizes(game), before, "the box waits for the tick");
+            game.tick_armor_stands().unwrap();
+            game.tick_mobs().unwrap();
+            for (now, want) in sizes(game).into_iter().zip(size) {
+                assert!((now - want).abs() < 1e-5, "{now} is not {want}");
+            }
+        }
+    });
+}
