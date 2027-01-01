@@ -626,7 +626,8 @@ fn a_hopper_and_a_capability_insert_in_one_tick_keep_every_item() {
     });
 }
 
-/// `EnderChestBlockEntity` is no `Container`: a pipe finds no slots in the block, as a hopper does.
+/// `EnderChestBlockEntity` is no `Container`: a pipe finds no slots in the block, as a hopper does,
+/// and a jukebox below takes it for no playlist (`JukeboxBlockEntity.isInPlaylistMode`).
 #[test]
 #[ignore = "daily"]
 fn items_finds_nothing_in_an_ender_chest() {
@@ -638,7 +639,16 @@ fn items_finds_nothing_in_an_ender_chest() {
             for side in [None, Some(Direction::Down)] {
                 let items = level.capability(game, &mod_api::ITEMS, POS, side);
                 assert_eq!(items.is_some(), answers, "{block} on {side:?}");
+                assert_eq!(
+                    game.level_has_item_capability(level, POS, side),
+                    Some(answers),
+                    "{block} on {side:?}"
+                );
             }
+            let container = game.with_level(|_, level, _| {
+                level.block_entity_is_container(BlockPos::new(POS[0], POS[1], POS[2]))
+            });
+            assert_eq!(container, answers, "{block} on a jukebox");
         }
     });
 }
