@@ -550,7 +550,7 @@ fn what_a_players_mount_rides_stays_until_the_player_goes() {
             let cow = a.res.mob_types().get("minecraft:cow").unwrap().clone();
             let at = Vec3::new(FAR + 2.5, 64.0, 5.5);
             a.spawn_primed_tnt(
-                horizon_core::geometry::BlockPos::new(at.x as i32, 64, 5),
+                horizon_core::position::BlockPos::new(at.x as i32, 64, 5),
                 false,
                 None,
                 None,

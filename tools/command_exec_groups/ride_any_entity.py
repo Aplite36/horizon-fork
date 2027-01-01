@@ -86,11 +86,12 @@ def cases(cmd, setup):
     stone = 'summon item 8.5 200 20.5 {NoGravity:1b,PickupDelay:9999s,Item:{id:"stone",count:%d},Tags:["%s"]}'
     for riders in ((), (mob,), ('@s',), (mob, '@s')):
         ops += setup(home) + [settle] + setup(
-            nether + stone % (40, 'ra_i'), '/' + (stone % (3, 'ra_v')).replace(' 200 ', ' 220 '), stack)
+            nether + stone % (40, 'ra_i'), '/' + (stone % (3, 'ra_v')).replace(' 200 ', ' 220 '), *[stack] * (mob in riders))
         ops += [cmd(f'/ride {rider} mount {vehicle}', expect_result=1) for rider in riders]
+        where = [level, pos] + [cmd(f'/data get entity {mob} Pos')] * (mob in riders)
         ops += [cmd(nether + f'tp {vehicle} 8.5 200 20.5', expect_result=1),
                 cmd('/execute if entity @e[tag=ra_v]'), cmd('/data get entity @e[tag=ra_i,limit=1] Item.count'),
-                level, pos, {'op': 'tick', 'n': 2}, cmd('/execute if entity @e[type=item]'), level, pos] + clear
+                *where, {'op': 'tick', 'n': 2}, cmd('/execute if entity @e[type=item]'), *where] + clear
     ops += setup(nether + 'forceload remove all', home) + [settle]
     ops += setup('/fill 7 219 20 11 224 20 obsidian', '/fill 8 220 20 10 223 20 nether_portal[axis=x]')
     for kind in ('item', 'end_crystal'):
