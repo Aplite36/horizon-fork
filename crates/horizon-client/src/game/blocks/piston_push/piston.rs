@@ -240,16 +240,29 @@ impl Game<'_> {
             for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
                 for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
                     let name = &self.res.facts().get(self.world.block(x, y, z)).name;
-                    if let Some(s) = horizon_client::projectiles::stuck_speed_of(name) {
+                    if let Some(s) = horizon_client::projectiles::stuck_speed_of(name)
+                        && (&**name != "minecraft:powder_snow"
+                            || horizon_client::falling_block::enters_powder_snow(
+                                BlockPos::new(x, y, z),
+                                p.fall_distance,
+                                start,
+                                end.min_position().subtract(start.min_position()),
+                            ))
+                    {
                         stuck = Some(s);
                     }
                 }
             }
         }
         if let Some(stuck) = stuck {
-            self.creatures
-                .projectiles
-                .update(i, |p| p.stuck_speed = stuck);
+            self.creatures.projectiles.update(i, |p| {
+                p.stuck_speed = stuck;
+                // Entity.makeStuckInBlock forgets the fall.
+                p.fall_distance = 0.0;
+                if let Some(arrow) = p.arrow.as_mut() {
+                    arrow.fall_distance = 0.0;
+                }
+            });
         }
         // The honey (`HoneyBlock.entityInside`) and bubble columns
         // (`Projectile.onInsideBubbleColumn` / `onAboveBubbleColumn`) it went

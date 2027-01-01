@@ -218,6 +218,18 @@ impl Game<'_> {
             }
             _ => None,
         };
+        let falling = match target {
+            MoveWho::Entity(
+                handle @ (EntityHandle::Boat(_)
+                | EntityHandle::Cart(_)
+                | EntityHandle::Projectile(_)
+                | EntityHandle::Trident(_)
+                | EntityHandle::Rocket(_)),
+            ) => Some(PowderSnowSubject::falling(
+                with_entity!(self, handle, entity => entity.current_fall_distance()),
+            )),
+            _ => None,
+        };
         let entities = self.pushed_entity_colliders(target);
         let resolved = with_piston_noclip(piston_direction, || {
             pushed_movement(
@@ -225,7 +237,7 @@ impl Game<'_> {
                 SceneCollisions {
                     world: &self.world,
                     binding: self.collision,
-                    subject: tnt.as_ref().map(|t| t.2),
+                    subject: tnt.as_ref().map(|t| t.2).or(falling),
                 },
                 self.border.geometry(),
                 at,
@@ -233,7 +245,10 @@ impl Game<'_> {
                 limited,
                 step_height,
                 on_ground,
-                tnt.as_ref().map(|t| t.3),
+                tnt.as_ref().map(|t| t.3).or_else(|| {
+                    falling
+                        .map(|_| SceneCollisions::subject_context(falling, before.min_position().y))
+                }),
                 &entities,
             )
             .unwrap_or(Vec3::ZERO)
