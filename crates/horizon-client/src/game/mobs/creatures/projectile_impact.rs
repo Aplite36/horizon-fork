@@ -52,7 +52,7 @@ impl Game<'_> {
             && p.kind != ProjectileKind::EnderPearl
             && self.lan_projectile_hit(p, id, at)
         {
-            return Ok(());
+            return self.shot_explodes(p, [at.x, at.y, at.z]);
         }
         // AbstractArrow.onHitEntity and AbstractWindCharge.onHitEntity
         // record contact before asking the victim to take damage. A trident
@@ -531,14 +531,7 @@ impl Game<'_> {
                 }
                 Hit::None => {}
             },
-            (ProjectileKind::LargeFireball { power }, hit) => {
-                // Fireball explosions are caused by the shooter. A direct hit
-                // on the player takes `projectile_owner`, so read the owner
-                // from the fireball.
-                let owner = match p.owner {
-                    Some(Who::Mob(id)) => Some(id),
-                    _ => None,
-                };
+            (ProjectileKind::LargeFireball { .. }, hit) => {
                 if let Hit::Entity { who, .. } = hit {
                     match who {
                         Who::Player => {
@@ -574,34 +567,9 @@ impl Game<'_> {
                         }
                     }
                 }
-                self.combat.explosion_owner = owner;
-                self.combat.explosion_in_water = p.touching_water;
-                // The blast's source names the owner, so a dragon it kills
-                // remembers the player who shot it.
-                self.set_blast_by_player(p.owner == Some(Who::Player));
-                // LargeFireball.onHit: the fire follows
-                // `EventHooks.canEntityGrief(level, getOwner())`, so a mod's
-                // answer for whoever owns the fireball decides: the ghast that
-                // shot it, or the player who sent it back.
-                let fire = self.large_fireball_fire(p.owner, p.guest);
-                self.combat.explosion_direct = Some(p.id);
-                // The ghast that shot it, or the player who sent it back,
-                // hears from the blast's vibration (`VibrationInfo`).
-                let event = self.projectile_blast_event(p.id, p.owner, p.guest);
-                let result = self.explode_mob(
-                    atp,
-                    *power as f32,
-                    fire,
-                    crate::game::explosion::ExplosionSource::default()
-                        .with_silence(self.entity_silent(p.id))
-                        .with_entity(p.id, "minecraft:fireball")
-                        .with_event(event),
-                );
-                self.combat.explosion_direct = None;
-                self.set_blast_by_player(false);
-                self.combat.explosion_owner = None;
-                self.combat.explosion_in_water = false;
-                result?;
+                if !self.in_victims_turn(hit) {
+                    self.shot_explodes(p, atp)?;
+                }
             }
             // AbstractThrownPotion.onHit, then onHitAsPotion from the stack it
             // flies as: the splash happens where the hit was, a lingering
@@ -729,7 +697,10 @@ impl Game<'_> {
                     Hit::Entity { who, .. } => Some(who),
                     _ => None,
                 };
-                self.wither_skull_hit(p, who, atp)?;
+                self.wither_skull_hit(p, who)?;
+                if !self.in_victims_turn(hit) {
+                    self.shot_explodes(p, atp)?;
+                }
             }
             // ShulkerBullet.onHitBlock: `ServerLevel.sendParticles(EXPLOSION, x, y, z,
             // 2, 0.2, 0.2, 0.2, 0)` reaches the players, then the hit sound.
@@ -1157,5 +1128,62 @@ impl Game<'_> {
         if let Some(Who::Mob(id)) = p.owner {
             self.mob_pearl_teleport(p, id, hit, pearl_impact);
         }
+    }
+    /// Whether `hit` landed on the guest whose turn this is. Their death is settled only after
+    /// the turn (`lan_projectile_hit`), so a shot that explodes waits for that.
+    fn in_victims_turn(&self, hit: Hit) -> bool {
+        self.lan_acting.is_some()
+            && matches!(
+                hit,
+                Hit::Entity {
+                    who: Who::Player,
+                    ..
+                }
+            )
+    }
+    /// What follows `super.onHit` in `LargeFireball.onHit` and `WitherSkull.onHit`: the
+    /// explosion. Nothing for any other projectile.
+    fn shot_explodes(&mut self, p: &Projectile, at: [f64; 3]) -> Result<()> {
+        match p.kind {
+            ProjectileKind::LargeFireball { power } => self.large_fireball_explodes(p, power, at),
+            ProjectileKind::WitherSkull { .. } => self.wither_skull_explodes(p, at),
+            _ => Ok(()),
+        }
+    }
+    fn large_fireball_explodes(&mut self, p: &Projectile, power: i32, atp: [f64; 3]) -> Result<()> {
+        // Fireball explosions are caused by the shooter. A direct hit
+        // on the player takes `projectile_owner`, so read the owner
+        // from the fireball.
+        self.combat.explosion_owner = match p.owner {
+            Some(Who::Mob(id)) => Some(id),
+            _ => None,
+        };
+        self.combat.explosion_in_water = p.touching_water;
+        // The blast's source names the owner, so a dragon it kills
+        // remembers the player who shot it.
+        self.set_blast_by_player(p.owner == Some(Who::Player));
+        // LargeFireball.onHit: the fire follows
+        // `EventHooks.canEntityGrief(level, getOwner())`, so a mod's
+        // answer for whoever owns the fireball decides: the ghast that
+        // shot it, or the player who sent it back.
+        let fire = self.large_fireball_fire(p.owner, p.guest);
+        self.combat.explosion_direct = Some(p.id);
+        // The ghast that shot it, or the player who sent it back,
+        // hears from the blast's vibration (`VibrationInfo`).
+        let event = self.projectile_blast_event(p.id, p.owner, p.guest);
+        let result = self.explode_mob(
+            atp,
+            power as f32,
+            fire,
+            crate::game::explosion::ExplosionSource::default()
+                .with_silence(self.entity_silent(p.id))
+                .with_entity(p.id, "minecraft:fireball")
+                .with_event(event),
+        );
+        self.combat.explosion_direct = None;
+        self.set_blast_by_player(false);
+        self.combat.explosion_owner = None;
+        self.combat.explosion_in_water = false;
+        result
     }
 }

@@ -140,15 +140,14 @@ impl Game<'_> {
         self.trigger_summoned(id, 50.0);
         self.update_pattern_blocks(&cells)
     }
-    /// `WitherSkull.onHitEntity` / `onHit`: 8 `wither_skull` damage from a
+    /// `WitherSkull.onHitEntity`: 8 `wither_skull` damage from a
     /// skull with an owner (healing a wither owner 5 when it kills), else 5
     /// `magic`, withering on a living target that took it (10 seconds on
-    /// Normal, 40 on Hard, none on Easy), then a power 1 blast.
+    /// Normal, 40 on Hard, none on Easy).
     pub(super) fn wither_skull_hit(
         &mut self,
         p: &Projectile,
         who: Option<Who>,
-        at: [f64; 3],
     ) -> horizon_client::Result<()> {
         let live_owner = self.live_owner(p);
         let owner = match live_owner {
@@ -257,7 +256,19 @@ impl Game<'_> {
             }
             None => {}
         }
-        self.combat.explosion_owner = owner;
+        Ok(())
+    }
+    /// The power 1 blast that ends `WitherSkull.onHit`.
+    pub(super) fn wither_skull_explodes(
+        &mut self,
+        p: &Projectile,
+        at: [f64; 3],
+    ) -> horizon_client::Result<()> {
+        let live_owner = self.live_owner(p);
+        self.combat.explosion_owner = match live_owner {
+            Some(Who::Mob(id)) => Some(id),
+            _ => None,
+        };
         self.combat.explosion_in_water = p.touching_water;
         // The blast's source names a player owner, for the dragon's kill credit.
         self.set_blast_by_player(live_owner == Some(Who::Player));

@@ -525,3 +525,53 @@ fn a_shield_blocks_by_where_the_arrow_hit() {
         });
     }
 }
+
+/// `LargeFireball.onHit` and `WitherSkull.onHit` hurt the player before they explode, and
+/// `ServerPlayer.die` runs inside that hurt: the explosion finds the inventory on the ground.
+/// A player whom only the explosion kills drops it after that, and it stays.
+#[test]
+#[ignore = "daily"]
+fn an_exploding_shot_destroys_the_items_of_the_player_it_killed() {
+    for kind in [
+        ProjectileKind::LargeFireball { power: 1 },
+        ProjectileKind::WitherSkull { dangerous: false },
+    ] {
+        for (health, kept) in [(1.0, 0), (7.0, 1)] {
+            with_guests(|game| {
+                game.world.chunks.insert(
+                    (0, 0),
+                    std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+                );
+                place_guest_victim(game);
+                game.as_guest(13, |g| {
+                    g.inventory[0] =
+                        Some(horizon_client::items::ItemStack::new("minecraft:dirt", 8));
+                    g.player
+                        .as_mut()
+                        .unwrap()
+                        .set_health(health, false)
+                        .unwrap();
+                })
+                .unwrap();
+                let at = Vec3::new(7.7, 64.5, 5.0);
+                let mut shot = Projectile::new(kind.clone(), at, None);
+                shot.id = 101;
+                shot.previous = Vec3::new(6.0, 64.5, 5.0);
+                shot.velocity = Vec3::new(1.5, 0.0, 0.0);
+                game.projectile_hit(
+                    &shot,
+                    horizon_client::projectiles::Hit::Entity {
+                        who: Who::Mob(13),
+                        at,
+                    },
+                )
+                .unwrap();
+                game.tick_guests();
+                let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
+                assert!(guest.dead, "{kind:?} at {health} health");
+                assert!(guest.inventory[0].is_none());
+                assert_eq!(game.dropped.len(), kept, "{kind:?} at {health} health");
+            });
+        }
+    }
+}
