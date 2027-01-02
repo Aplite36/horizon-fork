@@ -237,6 +237,10 @@ impl Game<'_> {
                     None => false,
                 };
                 self.settle_creaking_hurt(id);
+                if killed {
+                    self.settle_direct_kill(id)?;
+                }
+                let broken = self.direct_hit_breaks(p, id, amount, kind);
                 if survived_hit && live_owner.is_some() {
                     self.mob_post_attack(
                         id,
@@ -254,7 +258,7 @@ impl Game<'_> {
                 {
                     m.add_effect("minecraft:wither", wither_ticks, 1);
                 }
-                if killed {
+                if killed || broken {
                     self.heal_skull_owner(p, live_owner);
                 }
             }
