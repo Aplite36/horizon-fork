@@ -66,6 +66,9 @@ impl Game<'_> {
                 let rides = if acting == Some(g.conn) {
                     acting_listed = true;
                     self.riding
+                } else if self.lan_guest_swaps.contains(&g.conn) {
+                    // Their turn is open around this one, so their record is not written yet.
+                    self.guest_current_vehicle(g.conn)
                 } else {
                     g.vehicle
                 };

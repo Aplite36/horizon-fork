@@ -684,6 +684,14 @@ impl Hub {
         use play::relative::{DELTA_X, DELTA_Y, DELTA_Z};
         self.teleport_relative(i, Some(position), DELTA_X | DELTA_Y | DELTA_Z);
     }
+    /// `ServerPlayer.startRiding`'s teleport to the seat: the player keeps the look their client has
+    /// by now (`Relative.ROTATION`) and stands still.
+    pub fn teleport_boarded(&mut self, i: usize, position: [f64; 3]) {
+        self.reset_flying_ticks(i);
+        self.anticheat_grace(i, horizon_anticheat::GraceReason::Teleport);
+        use play::relative::{X_ROT, Y_ROT};
+        self.teleport_relative(i, Some(position), Y_ROT | X_ROT);
+    }
     /// Relative axes stay put on a teleport without an explicit offset.
     pub(super) fn teleport_relative(
         &mut self,

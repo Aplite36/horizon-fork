@@ -43,6 +43,18 @@ def cases(cmd, setup):
     ops += place + summon('oak_boat', 'rp_v', 8) + summon('zombie', 'rp_m', 12)
     ops += [cmd(f'/ride {mob} mount {vehicle}', expect_result=1), cmd(f'/ride @s mount {vehicle}', expect_result=1), pos,
             *root, cmd('/data get entity @s RootVehicle.Entity.Passengers[0].id'), {'op': 'tick', 'n': 2}, pos] + clear
+    # One command boards two players, and the second sits behind the first. A rider's saved X and Z are the vehicle's,
+    # so a marker shows the seat.
+    ops += [{'op': 'second_join'}]
+    for kind in ('oak_boat', 'bamboo_raft'):
+        ops += place + setup('/tp Second 4.5 220 22.5 0 0') + summon(kind, 'rp_v', 8)
+        ops += [cmd(f'/execute as @a run ride @s mount {vehicle}')]
+        for player in ('@s', 'Second'):
+            ops += [cmd(f'/execute at {player} run summon marker ~ ~ ~ {{Tags:["rp_at"]}}', expect_result=1),
+                    cmd('/data get entity @e[tag=rp_at,limit=1] Pos'), cmd(f'/data get entity {player} Pos'),
+                    cmd(f'/data get entity {player} RootVehicle')] + setup('/kill @e[tag=rp_at]')
+        ops += clear
+    ops += [{'op': 'second_leave'}]
     # The next group starts once the last mobs have finished dying, without what they and the vehicles dropped.
     return ops + [{'op': 'tick', 'n': 25}] + clear + setup(
         '/tp @s 8.5 230 8.5 0 0', '/fill 0 219 12 16 219 28 minecraft:air') + [{'op': 'settle'}, {'op': 'tick', 'n': 2}]
