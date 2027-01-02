@@ -21,9 +21,11 @@ FALLS = [
     ('nothing', (), .5, STONE, ''),
     ('two cactuses, then moved', ('cactus', 'cactus'), 1.07, STONE, ''),
     ('two cactuses, then edited', ('cactus', 'cactus'), 1.07, STONE, ''),
+    ('a cactus, then edited after each tick', ('cactus',), 1.07, STONE, ''),
 ]
-# What a command does to the items of the last two falls right after they land.
-LANDED = {len(FALLS) - 2: 'tp @s ~1 ~ ~2', len(FALLS) - 1: 'data merge entity @s {PickupDelay:32766s}'}
+# What a command does to the items of the last three falls, by fall and tick.
+EDITS = {(12, 0): 'tp @s ~1 ~ ~2', (13, 0): 'data merge entity @s {PickupDelay:32766s}'}
+EDITS |= {(14, tick): f'data merge entity @s {{PickupDelay:{32000 - 100 * tick}s}}' for tick in range(6)}
 
 
 def cases(cmd, setup):
@@ -35,7 +37,7 @@ def cases(cmd, setup):
     ops = [cmd(f'/forceload add {x0} {z0} {x0 + 47} {z0 + 15}', False),
            {'op': 'wait_chunks', 'chunks': [[(x0 >> 4) + n, z0 >> 4] for n in range(3)]},
            cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 47} {y0 - 1} {z0 + 15} stone', False)]
-    spots = [(x0 + 2 + n % 7 * 6, z0 + 3 + n // 7 * 8) for n in range(len(FALLS))]
+    spots = [(x0 + 2 + n % 8 * 6, z0 + 3 + n // 8 * 8) for n in range(len(FALLS))]
     for (_, blocks, across, item, more), (x, z) in zip(FALLS, spots):
         for up, block in enumerate(blocks, 1):
             ops.append(cmd(f'/setblock {x} {y0 + up} {z} {block} strict', False))
@@ -44,8 +46,8 @@ def cases(cmd, setup):
                     False)] * 4
     for tick in range(6):
         ops.append({'op': 'tick', 'n': 1})
-        if tick == 0:
-            for n, command in LANDED.items():
+        for (n, at), command in EDITS.items():
+            if at == tick:
                 x, z = spots[n]
                 ops.append(cmd(f'/execute as @e[type=item,x={x},y={y0},z={z},distance=..3] at @s run {command}', False))
         for x, z in spots:
