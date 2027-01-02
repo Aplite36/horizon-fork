@@ -3,7 +3,7 @@
 //! stops the fall, cancels its damage and knocks the creatures around the
 //! target away. The rest of a weapon hit (`Player.itemAttackInteraction`)
 //! is here too: `hurtEnemy`, the post-attack enchantments and `postHurtEnemy`.
-use super::Game;
+use super::{Game, commands::Target};
 use horizon_client::{
     enchant::EffectContext,
     health::ArmorWeapon,
@@ -818,6 +818,9 @@ impl Game<'_> {
         if self.res.items().weapon_damage(&stack).is_some() {
             self.award_stat("used", &stack.item, 1);
         }
+        if let Spared::Stand(id) = target {
+            self.weapon_ignites(&stack, Target::Stand(id), kind, center);
+        }
         self.post_attack_bursts(
             &stack,
             kind,
@@ -1095,43 +1098,9 @@ impl Game<'_> {
                 if !self.punch_armor_stand(i) {
                     continue;
                 }
-                let mut knock = horizon_client::health::Knock {
-                    strength: f64::from(0.4_f32),
-                    x: xd,
-                    z: zd,
-                };
-                let source = mod_api::entity::health::HurtSource {
-                    damage_type: "minecraft:player_attack",
-                    causing: attack.attacker,
-                    direct: attack.attacker,
-                    position: None,
-                };
-                let level = crate::game::entity::damage_level_of!(self, &attack);
-                let pushed = horizon_client::health::Hurting::ArmorStand(id as i32, source);
-                // The smash pushes the armor stand through the short entry, as it pushes the mobs
-                // below (`knockback(power, x, z)`).
-                let canceled = level
-                    .through_short_knockback(|level| level.knockback_canceled(pushed, &mut knock));
-                if canceled || knock.strength <= 0.0 {
-                    continue;
-                }
-                let (mut kx, mut kz) = (knock.x, knock.z);
-                while kx * kx + kz * kz < f64::from(1.0e-5_f32) {
-                    let r = &mut self.world.random;
-                    kx = (r.next_double() - r.next_double()) * 0.01;
-                    kz = (r.next_double() - r.next_double()) * 0.01;
-                }
-                let len = (kx * kx + kz * kz).sqrt();
-                if let Some(s) = self.armor_stands.iter_mut().find(|s| s.id == id) {
-                    s.velocity = Vec3::new(
-                        s.velocity.x / 2.0 - kx / len * knock.strength,
-                        if s.on_ground {
-                            (s.velocity.y / 2.0 + knock.strength).min(0.4)
-                        } else {
-                            s.velocity.y
-                        },
-                        s.velocity.z / 2.0 - kz / len * knock.strength,
-                    );
+                self.player_knocks_stand(id, f64::from(0.4_f32), (xd, zd), false);
+                if let Some(weapon) = &weapon {
+                    self.weapon_ignites(weapon, Target::Stand(id), "minecraft:armor_stand", at);
                 }
                 continue;
             }

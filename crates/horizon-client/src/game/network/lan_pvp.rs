@@ -373,10 +373,20 @@ impl Game<'_> {
         let Some(held) = self.held().cloned() else {
             return 0.0;
         };
+        self.ignite_seconds_on(&held, "minecraft:player", origin)
+    }
+
+    /// [`Self::weapon_ignite_seconds`] of the weapon `held` on a victim of type `kind`.
+    pub(super) fn ignite_seconds_on(
+        &mut self,
+        held: &horizon_client::items::ItemStack,
+        kind: &str,
+        origin: Option<[f64; 3]>,
+    ) -> f32 {
         let place = self.hit_place(origin);
         let ctx = EffectContext {
             place: Some(&place),
-            this: Some("minecraft:player"),
+            this: Some(kind),
             attacker: Some("minecraft:player"),
             direct_attacker: Some("minecraft:player"),
             is_direct: true,

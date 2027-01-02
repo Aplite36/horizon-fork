@@ -5,3 +5,4 @@ horizon-client game::armor_stands::living_counters_tests::a_stand_advances_its_l
 horizon-client game::armor_stands::living_counters_tests::a_stand_freezes_before_the_effect_expires_then_thaws lib daily resources
 horizon-client game::armor_stands::living_counters_tests::a_stand_portal_cooldown_ticks_in_the_portal_pass lib daily resources
 horizon-client game::armor_stands::living_counters_tests::a_stand_thaws_when_its_type_becomes_immune_to_freezing lib daily resources
+horizon-client game::armor_stands::living_counters_tests::a_sweep_pushes_a_stand_by_its_resistance_and_lights_it lib daily resources

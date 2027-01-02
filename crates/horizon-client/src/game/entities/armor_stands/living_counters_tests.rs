@@ -285,3 +285,30 @@ fn a_stand_thaws_when_its_type_becomes_immune_to_freezing() {
         2
     );
 }
+
+/// `Player.doSweepAttack`: what the sweep hurts is knocked back 0.4, less its
+/// `knockback_resistance` (a netherite chestplate and leggings: 0.2), and burns with Fire Aspect.
+#[test]
+#[ignore = "daily"]
+fn a_sweep_pushes_a_stand_by_its_resistance_and_lights_it() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    for stand in [
+        "summon armor_stand 13.5 200 15.5",
+        r#"summon armor_stand 15.5 200 15.5 {equipment:{chest:{id:"netherite_chestplate",count:1},legs:{id:"netherite_leggings",count:1}}}"#,
+    ] {
+        assert!(game.run_command(stand));
+    }
+    game.tick_armor_stands().unwrap();
+    let mut sword = horizon_client::items::ItemStack::new("minecraft:netherite_sword", 1);
+    sword.enchant("minecraft:fire_aspect", 2);
+    game.inventory[game.selected] = Some(sword);
+    let target = Aabb::new(Vec3::new(14.0, 200.0, 15.0), Vec3::new(15.0, 202.0, 16.0));
+    game.sweep_damage(target, crate::game::mace::Spared::Nothing, 1.0);
+    let pushes: Vec<f64> = game.armor_stands.iter().map(|a| a.velocity.z).collect();
+    assert!((pushes[0] - 0.4).abs() < 1e-6, "{pushes:?}");
+    assert!((pushes[1] - 0.32).abs() < 1e-6, "{pushes:?}");
+    for a in game.armor_stands.iter() {
+        assert_eq!(a.fire_ticks, 160);
+    }
+}

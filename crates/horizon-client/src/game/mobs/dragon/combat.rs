@@ -702,7 +702,8 @@ impl Game<'_> {
         if hurt == Hurt::Shrugged
             && let Some(direct) = by
         {
-            self.ignite_dragon_source(direct);
+            // `AbstractDragonSittingPhase.onHurt`: `igniteForSeconds(1.0F)`.
+            self.ignite_target(direct, 20);
         }
         matches!(hurt, Hurt::Landed { .. })
     }
@@ -721,28 +722,35 @@ impl Game<'_> {
         }
     }
 
-    /// `AbstractDragonSittingPhase.onHurt`: ignite the direct entity for a second.
-    /// `Entity.igniteForTicks` clears freezing even when a longer burn wins.
-    fn ignite_dragon_source(&mut self, direct: Target) {
+    /// `Entity.igniteForTicks`, which clears freezing even when a longer burn wins. A living
+    /// target's `burning_time` (Fire Protection it wears) scales `ticks`.
+    pub(in crate::game) fn ignite_target(&mut self, direct: Target, ticks: i16) {
         match direct {
             Target::Player | Target::Guest(_) => {
                 if let Some(player) = self.native_player_body_mut(direct) {
-                    let _ = player.ignite_for_ticks(20);
+                    let _ = player.ignite_for_ticks(i32::from(ticks));
                 }
             }
             Target::Mob(id) => {
                 if let Some(mob) = self.mobs.iter_mut().find(|m| m.id == id) {
-                    mob.ignite_for_ticks(20);
+                    mob.ignite_for_ticks(i32::from(ticks));
                     mob.needs_sync = true;
                 }
             }
             Target::Cart(id) => {
                 if let Some(i) = self.carts.iter().position(|c| c.id == id) {
-                    self.ignite_cart(id, i, 20);
+                    self.ignite_cart(id, i, ticks);
                 }
             }
             _ => {
-                if !self.update_entity_base(direct, |s| s.fire_ticks = s.fire_ticks.max(20)) {
+                let ticks = match direct {
+                    Target::Stand(id) => {
+                        let scale = self.stand_attribute(id, "minecraft:burning_time");
+                        (f64::from(ticks) * scale.unwrap_or(1.0)).ceil() as i32
+                    }
+                    _ => i32::from(ticks),
+                };
+                if !self.update_entity_base(direct, |s| s.fire_ticks = s.fire_ticks.max(ticks)) {
                     return;
                 }
                 if let Target::Boat(id) = direct
@@ -863,7 +871,7 @@ impl Game<'_> {
             && super::creatures::melee(kind)
             && by.is_some()
         {
-            self.ignite_dragon_source(Target::Player);
+            self.ignite_target(Target::Player, 20);
         }
         // The end of `LivingEntity.hurtServer`: PLAYER_HURT_ENTITY with the part's
         // damage, whole also when the damage cooldown let only its excess through.

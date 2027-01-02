@@ -1856,14 +1856,15 @@ impl Game<'_> {
                 // Player.causeExtraKnockback uses Entity.push for a boat,
                 // not LivingEntity.knockback (no resistance or velocity halving).
                 if !destroyed {
-                    let (x, z) = self.extra_knockback_direction();
+                    let push = self.extra_push(knockback);
                     self.boats
-                        .update(i, |b| b.velocity.x += f64::from(-(x as f32) * knockback));
-                    self.boats.update(i, |b| b.velocity.y += 0.1);
-                    self.boats
-                        .update(i, |b| b.velocity.z += f64::from(-(z as f32) * knockback));
+                        .update(i, |b| b.velocity = b.velocity.add_vector(push));
                 }
                 self.special_attack_slowdown(knockback);
+            }
+            if let Some(weapon) = self.held().cloned() {
+                let boat = super::commands::Target::Boat(id as u32);
+                self.weapon_ignites(&weapon, boat, &kind, victim);
             }
             self.special_attack_exhaustion();
         }

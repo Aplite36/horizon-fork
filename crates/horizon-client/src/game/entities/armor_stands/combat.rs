@@ -464,6 +464,10 @@ impl Game<'_> {
             } else {
                 0.0
             };
+            if knockback > 0.0 {
+                let direction = g.extra_knockback_direction();
+                g.player_knocks_stand(id, f64::from(knockback), direction, true);
+            }
             g.attack_effects(
                 area,
                 sweep,
@@ -1039,6 +1043,45 @@ impl Game<'_> {
             })
             .collect()
     }
+    /// `LivingEntity.getAttributeValue` of armor stand `id`.
+    pub(in crate::game) fn stand_attribute(&self, id: u32, name: &str) -> Option<f64> {
+        let stand = self.armor_stands.iter().find(|a| a.id == id)?;
+        stand.live.read(
+            &self.motion.attributes,
+            "minecraft:armor_stand",
+            name,
+            horizon_world::attribute_map::ValueKind::Computed,
+            Vec::new,
+        )
+    }
+    /// `LivingEntity.knockback` for armor stand `id` after a player's hit: the full entry for
+    /// the weapon's own push (`from_effect`), the short one for a sweep's.
+    pub(in crate::game) fn player_knocks_stand(
+        &mut self,
+        id: u32,
+        strength: f64,
+        (x, z): (f64, f64),
+        from_effect: bool,
+    ) {
+        let attack = self.attack_of(self.own_entity_id());
+        let source = horizon_client::health::HurtSource {
+            damage_type: "minecraft:player_attack",
+            causing: attack.attacker,
+            direct: attack.attacker,
+            position: None,
+        };
+        let pushed = horizon_client::health::Hurting::ArmorStand(id as i32, source);
+        let mut knock = horizon_client::health::Knock { strength, x, z };
+        let level = crate::game::entity::damage_level_of!(self, &attack);
+        let canceled = if from_effect {
+            level.knockback_canceled(pushed, &mut knock)
+        } else {
+            level.through_short_knockback(|level| level.knockback_canceled(pushed, &mut knock))
+        };
+        if !canceled {
+            self.knock_armor_stand(id, knock);
+        }
+    }
     /// The end of `LivingEntity.knockback` for armor stand `id`, with what the native hook
     /// left of the push: its `knockback_resistance` (netherite it wears) scales the strength,
     /// then the stand keeps half its motion and takes the push, upward too when on the ground.
@@ -1047,19 +1090,8 @@ impl Game<'_> {
         id: u32,
         knock: horizon_client::health::Knock,
     ) {
-        let catalog = self.motion.attributes.clone();
-        let Some(a) = self.armor_stands.iter().find(|a| a.id == id) else {
-            return;
-        };
-        let resistance = a
-            .live
-            .read(
-                &catalog,
-                "minecraft:armor_stand",
-                "minecraft:knockback_resistance",
-                horizon_world::attribute_map::ValueKind::Computed,
-                Vec::new,
-            )
+        let resistance = self
+            .stand_attribute(id, "minecraft:knockback_resistance")
             .unwrap_or(0.0);
         let power = knock.strength * (1.0 - resistance);
         if power <= 0.0 {
