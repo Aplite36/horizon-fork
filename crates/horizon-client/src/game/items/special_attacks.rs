@@ -43,7 +43,9 @@ impl Game<'_> {
         if self.legacy_rules() {
             return;
         }
-        let seconds = self.ignite_seconds_on(weapon, kind, Some([at.x, at.y, at.z]));
+        let mut random = self.world.random.clone();
+        let seconds = self.ignite_seconds_on(weapon, kind, Some([at.x, at.y, at.z]), &mut random);
+        self.world.random = random;
         if seconds > 0.0 {
             self.ignite_target(target, (seconds * 20.0) as i16);
         }
@@ -136,6 +138,8 @@ impl Game<'_> {
             self.swing_arm();
             return true;
         }
+        // `Player.attack` takes `getWeaponItem()` before the hurt, whose hooks may change the hand.
+        let weapon = self.held().cloned();
         let sweep = self.sweep_before_hit(kind, false);
         let attacker = self.own_entity_id();
         let source = horizon_client::health::HurtSource {
@@ -163,8 +167,8 @@ impl Game<'_> {
                     .update(i, |c| c.velocity = c.velocity.add_vector(push));
             }
             self.special_attack_slowdown(knockback);
-            if let Some(weapon) = self.held().cloned() {
-                self.weapon_ignites(&weapon, Target::Cart(id as u32), kind, victim);
+            if let Some(weapon) = &weapon {
+                self.weapon_ignites(weapon, Target::Cart(id as u32), kind, victim);
             }
             self.special_attack_exhaustion();
         }

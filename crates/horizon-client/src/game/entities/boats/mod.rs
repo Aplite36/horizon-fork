@@ -1805,6 +1805,8 @@ impl Game<'_> {
             self.attack_ticks = 0;
             return;
         }
+        // `Player.attack` takes `getWeaponItem()` before the hurt, whose hooks may change the hand.
+        let weapon = self.held().cloned();
         let sweep = self.sweep_before_hit(&kind, false);
         let chest = self.boats[i].chest;
         let victim = self.boats[i].position;
@@ -1860,9 +1862,9 @@ impl Game<'_> {
                 }
                 self.special_attack_slowdown(knockback);
             }
-            if let Some(weapon) = self.held().cloned() {
+            if let Some(weapon) = &weapon {
                 let boat = super::commands::Target::Boat(id as u32);
-                self.weapon_ignites(&weapon, boat, &kind, victim);
+                self.weapon_ignites(weapon, boat, &kind, victim);
             }
             self.special_attack_exhaustion();
         }

@@ -373,7 +373,8 @@ impl Game<'_> {
         let Some(held) = self.held().cloned() else {
             return 0.0;
         };
-        self.ignite_seconds_on(&held, "minecraft:player", origin)
+        let mut random = self.world.random.clone();
+        self.ignite_seconds_on(&held, "minecraft:player", origin, &mut random)
     }
 
     /// [`Self::weapon_ignite_seconds`] of the weapon `held` on a victim of type `kind`.
@@ -382,6 +383,7 @@ impl Game<'_> {
         held: &horizon_client::items::ItemStack,
         kind: &str,
         origin: Option<[f64; 3]>,
+        random: &mut horizon_core::random::LevelRandom,
     ) -> f32 {
         let place = self.hit_place(origin);
         let ctx = EffectContext {
@@ -395,12 +397,9 @@ impl Game<'_> {
             origin,
             ..Default::default()
         };
-        let mut random = self.world.random.clone();
-        world_stations!(self).enchantments.ignite_seconds(
-            &held.all_enchantments(),
-            &ctx,
-            &mut random,
-        )
+        world_stations!(self)
+            .enchantments
+            .ignite_seconds(&held.all_enchantments(), &ctx, random)
     }
 
     /// The guests by connection, with their entity ids.
