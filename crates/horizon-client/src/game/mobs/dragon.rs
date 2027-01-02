@@ -1033,8 +1033,9 @@ impl Dragon {
         d.read_plain_fields(tag);
         Some(d)
     }
-    /// The saved fields a load and a `/data` write set the same way. Vanilla's
-    /// getFloatOr/getIntOr accept any numeric tag type.
+    /// The saved fields that `EnderDragon.readAdditionalSaveData` sets the same
+    /// way for a load and a `/data` write. Vanilla's getFloatOr/getIntOr accept
+    /// any numeric tag type.
     fn read_plain_fields(&mut self, tag: &Tag) {
         self.sitting_damage =
             nbt_value::float(tag.get("sitting_damage_received")).unwrap_or(0.0) as f32;
