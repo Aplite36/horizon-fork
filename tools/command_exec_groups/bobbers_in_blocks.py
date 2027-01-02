@@ -1,4 +1,4 @@
-"""`bobbers in blocks`: cobwebs and powder snow hold a fishing bobber, bubble columns push it and honey slows its slide."""
+"""`bobbers in blocks`: cobwebs and powder snow hold a fishing bobber and honey slows its slide."""
 
 GROUP = 'bobbers in blocks'
 
@@ -9,9 +9,6 @@ POOLS = [
     ('powder snow', 'powder_snow', 'powder_snow', 1),
     ('powder snow after a long fall', 'powder_snow', 'powder_snow', 8),
     ('cobweb over powder snow', 'powder_snow', 'cobweb', 8),
-    ('rising bubbles', 'bubble_column[drag=false]', 'bubble_column[drag=false]', 1),
-    ('sinking bubbles', 'bubble_column[drag=true]', 'bubble_column[drag=true]', 1),
-    ('shallow water', 'stone', 'water', 1),
     ('soul sand', 'soul_sand', 'soul_sand', 1),
 ]
 
@@ -19,9 +16,8 @@ POOLS = [
 def cases(cmd, setup):
     """`FishingHook.tick` runs `Entity.move` and `applyEffectsFromBlocks`. `WebBlock` and `PowderSnowBlock.entityInside`
     make the bobber stuck for its next move, after a fall over 2.5 blocks powder snow stops it like a floor,
-    `Projectile.onInsideBubbleColumn` and `onAboveBubbleColumn` push it, `HoneyBlock.doSlideMovement` slows it along a
-    wall, and a collision stops a floating bobber on that axis. Each cast starts from the same seeds. A marker reads
-    where the bobber is, every second tick."""
+    and `HoneyBlock.doSlideMovement` slows it along a wall. Each cast starts from the same seeds. A marker reads where the
+    bobber is, every second tick."""
     x0, y0, z0 = 11392, 250, 2752
     x, z, y = x0 + 12, z0 + 4, y0 + 2
     chunks = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-1, 3) for dz in range(-1, 4)]
