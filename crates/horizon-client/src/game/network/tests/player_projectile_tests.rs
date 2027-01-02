@@ -3,7 +3,7 @@ use horizon_client::{
     command::args::GameMode,
     mobs::Who,
     motion::PlayerMotion,
-    projectiles::{Projectile, ProjectileKind},
+    projectiles::{Hit, Projectile, ProjectileKind},
 };
 use horizon_core::geometry::Vec3;
 
