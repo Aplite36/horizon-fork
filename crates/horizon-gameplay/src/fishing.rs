@@ -865,14 +865,8 @@ pub trait FishingHost {
     fn fishing_impact(&mut self, h: Hook, hit: Hit) -> Option<(Hook, bool)>;
     fn projectile_landed_event(&mut self, id: u32, owner: Option<Who>, at: [f64; 3]);
     fn handle_fishing_block_impact(&mut self, hook: &Hook, pos: [i32; 3], at: Vec3, face: [i32; 3]);
-    fn entity_powder_snow_particles(
-        &mut self,
-        previous: Vec3,
-        position: Vec3,
-        bounds: Aabb,
-        velocity: Vec3,
-        burning: bool,
-    );
+    /// `PowderSnowBlock.entityInside`'s snowflake.
+    fn powder_snow_particle(&mut self, block: BlockPos, position: Vec3, velocity: Vec3);
     /// `Entity.sendBubbleColumnParticles`.
     fn bubble_column_particles(&mut self, top: BlockPos);
     /// `Entity.updateFallDistanceAndCheckFallDamage` for a bobber still in the air.

@@ -11,10 +11,11 @@ use horizon_client::{
     motion::{block_speed_factor_at, bubble_column_at},
     projectiles::{honey_slide, projectile_bubble_push, stuck_speed_of},
 };
-use horizon_core::geometry::Vec3;
+use horizon_core::{geometry::Vec3, position::BlockPos};
 use horizon_world::{
     entity_move::{MovementRecord, MoverType, horizontal_axis_blocked, scale_by_block_speed},
     ground_support::GroundState,
+    move_gate::MoveGate,
 };
 
 /// What `Entity.move` reads and writes of a bobber.
@@ -64,6 +65,45 @@ pub fn move_hook<H: FishingHost + ?Sized>(h: &mut H, id: u32, flying: bool, m: &
         MoverType::SelfMovement,
         m.velocity,
     );
+    let from = m.position;
+    let (original, horizontal) = if gate.skipped() {
+        (None, false)
+    } else {
+        entity_move(h, &mut gate, m)
+    };
+    let record = MovementRecord {
+        from,
+        to: m.position,
+        original,
+    };
+    let known = m.velocity;
+    let (surfaces, snow) = block_effects(h, m, record);
+    if !h.is_remote() {
+        for block in snow {
+            h.powder_snow_particle(block, m.position, known);
+        }
+        for top in surfaces {
+            h.bubble_column_particles(top);
+        }
+        m.fall_distance = if m.on_ground {
+            0.0
+        } else {
+            h.hook_fall_after_move(m.fall_distance, record)
+        };
+    }
+    if flying && (m.on_ground || horizontal) {
+        m.velocity = Vec3::ZERO;
+    }
+    m.velocity = m.velocity.scale(0.92);
+}
+
+/// `Entity.move` of a bobber. Returns the move it asked for, if it moved, and whether something
+/// stopped it sideways.
+fn entity_move<H: FishingHost + ?Sized>(
+    h: &H,
+    gate: &mut MoveGate,
+    m: &mut HookMotion,
+) -> (Option<Vec3>, bool) {
     let mut wanted = gate.delta();
     if m.stuck.length_squared() > 1.0e-7 {
         wanted = wanted.multiply(m.stuck);
@@ -76,15 +116,16 @@ pub fn move_hook<H: FishingHost + ?Sized>(h: &mut H, id: u32, flying: bool, m: &
         subject: Some(PowderSnowSubject::falling(m.fall_distance)),
     };
     let from = m.position;
-    let moved = horizon_client::move_gate::scene_resolve(
-        &mut gate,
+    let Ok(moved) = horizon_client::move_gate::scene_resolve(
+        gate,
         &mut scene,
         bounds(from),
         wanted,
         0.0,
         m.on_ground,
-    )
-    .unwrap_or(Vec3::ZERO);
+    ) else {
+        return (None, false);
+    };
     let applied = move_applies(wanted, moved);
     if applied {
         m.position = from.add_vector(moved);
@@ -127,39 +168,18 @@ pub fn move_hook<H: FishingHost + ?Sized>(h: &mut H, id: u32, flying: bool, m: &
     );
     m.velocity = scale_by_block_speed(m.velocity, factor);
     m.velocity = on_blocks.slime_step(m.on_ground, m.velocity);
-    let record = MovementRecord {
-        from,
-        to: m.position,
-        original: applied.then_some(wanted),
-    };
-    let known = m.velocity;
-    let surfaces = block_effects(h, m, record);
-    h.entity_powder_snow_particles(from, m.position, bounds(m.position), known, false);
-    if !h.is_remote() {
-        for top in surfaces {
-            h.bubble_column_particles(top);
-        }
-        m.fall_distance = if m.on_ground {
-            0.0
-        } else {
-            h.hook_fall_after_move(m.fall_distance, record)
-        };
-    }
-    if flying && (m.on_ground || horizontal) {
-        m.velocity = Vec3::ZERO;
-    }
-    m.velocity = m.velocity.scale(0.92);
+    (applied.then_some(wanted), horizontal)
 }
 
 /// `Entity.checkInsideBlocks` of a bobber: the blocks its move went through hold it, slide it
-/// or push it. Returns the bubble columns it is at the top of.
+/// or push it. Returns the bubble columns it is at the top of, and the powder snow it is in.
 fn block_effects<H: FishingHost + ?Sized>(
     h: &H,
     m: &mut HookMotion,
     record: MovementRecord,
-) -> Vec<horizon_core::position::BlockPos> {
+) -> (Vec<BlockPos>, Vec<BlockPos>) {
     let (world, facts) = (h.world(), h.facts());
-    let mut surfaces = Vec::new();
+    let (mut surfaces, mut snow) = (Vec::new(), Vec::new());
     inside_blocks(
         bounds,
         record.from,
@@ -172,11 +192,15 @@ fn block_effects<H: FishingHost + ?Sized>(
             }
             let name = &*facts.get(state).name;
             if let Some(stuck) = stuck_speed_of(name) {
-                let held = name != "minecraft:powder_snow"
+                let is_snow = name == "minecraft:powder_snow";
+                let held = !is_snow
                     || enters_powder_snow(p, m.fall_distance, bounds(start), end.subtract(start));
                 if held {
                     m.stuck = stuck;
                     m.fall_distance = 0.0;
+                    if is_snow {
+                        snow.push(p);
+                    }
                 }
                 return held;
             }
@@ -200,5 +224,5 @@ fn block_effects<H: FishingHost + ?Sized>(
             true
         },
     );
-    surfaces
+    (surfaces, snow)
 }

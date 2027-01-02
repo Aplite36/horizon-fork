@@ -1,4 +1,5 @@
-# Prepared-resource tests for what cobwebs and bubble columns do to a client's fishing bobber.
+# Prepared-resource tests for how a fishing bobber moves through cobwebs and bubble columns.
 
 horizon-client game::fishing::block_effects_tests::a_clients_bobber_hangs_in_a_cobweb lib daily resources
 horizon-client game::fishing::block_effects_tests::a_clients_bobber_is_pushed_by_a_bubble_column lib daily resources
+horizon-client game::fishing::block_effects_tests::a_cancelled_move_keeps_a_held_bobbers_speed lib daily resources

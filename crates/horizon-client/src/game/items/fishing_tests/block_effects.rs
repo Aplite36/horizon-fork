@@ -72,3 +72,40 @@ fn a_clients_bobber_is_pushed_by_a_bubble_column() {
     assert!((up - still - 0.092).abs() < 1.0e-6, "{up} {still}");
     assert!((down - still + 0.0276).abs() < 1.0e-6, "{down} {still}");
 }
+
+/// A mod that cancels every move.
+struct CancelAll;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for CancelAll {
+    fn entity_move(
+        &self,
+        _: &dyn mod_api::LoopContext,
+        _: &mut mod_api::EntityMoveEvent<'_>,
+    ) -> mod_api::Flow {
+        mod_api::Flow::Cancel
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_cancelled_move_keeps_a_held_bobbers_speed() {
+    let mods = vec![mod_api::ModEntry::new("still", Box::new(CancelAll))].into();
+    let held = HookMotion {
+        position: Vec3::new(2.5, 64.5, 2.5),
+        velocity: Vec3::new(0.1, 0.0, 0.0),
+        stuck: Vec3::new(0.25, 0.05, 0.25),
+        ..Default::default()
+    };
+    let mut motion = held;
+    mod_platform::testing::with_mods(mods, || {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.native_level_opened(crate::game::Dim::Overworld);
+            game.build_registries();
+            let _world = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+            gp::move_hook(game, 1, false, &mut motion);
+        });
+    });
+    assert_eq!((motion.position, motion.stuck), (held.position, held.stuck));
+    assert!((motion.velocity.x - 0.092).abs() < 1.0e-9, "{motion:?}");
+}

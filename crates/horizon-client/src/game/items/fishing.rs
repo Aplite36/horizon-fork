@@ -458,15 +458,8 @@ impl FishingHost for Game<'_> {
         }
         self.target_block_hit(&projectile, |g| Some(gp::hook_nbt(g, hook)), pos, at, face);
     }
-    fn entity_powder_snow_particles(
-        &mut self,
-        previous: Vec3,
-        position: Vec3,
-        bounds: Aabb,
-        velocity: Vec3,
-        burning: bool,
-    ) {
-        self.entity_powder_snow_particles(previous, position, bounds, velocity, burning);
+    fn powder_snow_particle(&mut self, block: BlockPos, position: Vec3, velocity: Vec3) {
+        self.powder_snow_particle(block, position, velocity);
     }
     fn bubble_column_particles(&mut self, top: BlockPos) {
         self.bubble_column_particles(top);
