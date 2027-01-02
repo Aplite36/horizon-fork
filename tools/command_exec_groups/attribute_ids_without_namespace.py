@@ -58,6 +58,18 @@ def cases(cmd, setup):
                     cmd(f'/data get entity {uuid} attributes[{{id:"{second[0][0]}"}}]'),
                     *setup(f'/tp {uuid} {x + 8} -200 {z + 8}', f'/kill {uuid}', '/kill @e[type=item]'),
                     {'op': 'tick', 'n': 22}]
+    # Two spellings of one id: a later change outlasts both.
+    for kind in ('cow', 'armor_stand'):
+        count += 1
+        uuid = f'{ID:08x}-0000-0000-0000-{count:012x}'
+        ops += [cmd(f'/summon {kind} {x + 8}.5 {y} {z + 8}.5 {{UUID:[I;{ID},0,0,{count}],NoAI:1b,Silent:1b,'
+                    'PersistenceRequired:1b,attributes:[{id:"scale",base:2d},{id:"minecraft:scale",base:3d}]}',
+                    expect_result=1),
+                cmd(f'/attribute {uuid} scale get 1000', expect_result=3000),
+                cmd(f'/attribute {uuid} scale base set 5'), cmd(f'/data merge entity {uuid} {{Silent:0b}}'),
+                cmd(f'/attribute {uuid} scale get 1000', expect_result=5000),
+                cmd(f'/data get entity {uuid} attributes', expect_result=1),
+                *setup(f'/tp {uuid} {x + 8} -200 {z + 8}', f'/kill {uuid}'), {'op': 'tick', 'n': 22}]
     return ops + setup('/kill @e[type=item]', '/kill @e[type=experience_orb]',
                        f'/fill {x} {y - 1} {z} {x + 15} {y - 1} {z + 15} air', '/tp @s 8.5 230 8.5 0 0',
                        f'/forceload remove {x} {z}')

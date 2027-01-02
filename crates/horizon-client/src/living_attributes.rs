@@ -913,10 +913,15 @@ impl LivingAttributes {
     pub fn save_into(&self, list: &mut Vec<Tag>) {
         let mut put = |entry: Tag| {
             let id = text(entry.get("id"));
-            match list.iter_mut().find(|t| text(t.get("id")) == id) {
-                Some(t) => *t = entry,
-                None => list.push(entry),
-            }
+            let mut entry = Some(entry);
+            // A load applies the last entry of an id, so a loaded duplicate cannot stay.
+            list.retain_mut(|t| {
+                if text(t.get("id")) != id {
+                    return true;
+                }
+                entry.take().map(|entry| *t = entry).is_some()
+            });
+            list.extend(entry);
         };
         for entry in self.saved.iter().flat_map(|s| s.iter()) {
             put(entry.tag.clone());
