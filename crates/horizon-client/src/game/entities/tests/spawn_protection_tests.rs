@@ -420,3 +420,45 @@ fn a_guest_landing_inside_spawn_protection_neither_tramples_farmland_nor_breaks_
         "the pig tramples farmland inside the spawn square"
     );
 }
+
+/// `PowderSnowBlock.entityInside` melts only where `Projectile.mayInteract` allows it: a guest's burning
+/// snowball breaks on the protected snow, and an ownerless one of the same tick melts it and flies on.
+#[test]
+#[ignore = "daily"]
+fn a_guests_burning_snowball_leaves_protected_snow_for_the_next_one_to_melt() {
+    use horizon_client::mobs::Who;
+    use horizon_client::projectiles::{Projectile, ProjectileKind};
+    let mut resources = None;
+    let mut game = server(&mut resources);
+    game.level.world_spawn = Some(SPAWN);
+    game.tickets.update(None);
+    let registry = &game.pack.assets.registry;
+    let snow = registry.default_state("minecraft:powder_snow").unwrap();
+    let web = registry.default_state("minecraft:cobweb").unwrap();
+    for with_ownerless in [false, true] {
+        game.world.set(12, 200, 10, snow).unwrap();
+        game.world.set(12, 201, 10, web).unwrap();
+        game.creatures.projectiles.retain(|_| false);
+        for guest in [true, false] {
+            if !guest && !with_ownerless {
+                continue;
+            }
+            let at = Vec3::new(12.5, 202.5, 10.5);
+            let mut shot = Projectile::new(ProjectileKind::Snowball, at, None);
+            if guest {
+                (shot.owner, shot.guest) = (Some(Who::Player), Some(CONN));
+                shot.owner_uuid = Some(horizon_client::lan::playerdata::uuid_ints(GUEST_UUID));
+            }
+            shot.velocity = Vec3::new(0.0, -3.0, 0.0);
+            (shot.fall_distance, shot.fire_ticks) = (3.0, 200);
+            game.add_projectile(shot);
+        }
+        game.tick_projectiles().unwrap();
+        let melted = game.world.block(12, 200, 10) != snow;
+        assert_eq!(melted, with_ownerless, "the snow");
+        let left: Vec<_> = (game.creatures.projectiles.iter())
+            .map(|p| p.owner.is_none())
+            .collect();
+        assert_eq!(left, vec![true; usize::from(with_ownerless)]);
+    }
+}

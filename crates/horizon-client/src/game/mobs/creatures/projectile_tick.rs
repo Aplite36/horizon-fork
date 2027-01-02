@@ -484,8 +484,15 @@ impl Game<'_> {
                         // that meets it breaks on it, as it would on the block below.
                         let melting = |pos: [i32; 3]| {
                             arrow_events.iter().any(|(_, event)| {
-                                matches!(event, ArrowEvent::Block { pos: at, reaction: BlockReaction::PutOut, .. }
-                                    if [at.x, at.y, at.z] == pos)
+                                matches!(*event, ArrowEvent::Block {
+                                    pos: at,
+                                    reaction: BlockReaction::PutOut,
+                                    owner,
+                                    guest,
+                                    owner_uuid,
+                                } if [at.x, at.y, at.z] == pos
+                                    && self.player_shot_may_interact(owner, guest, owner_uuid, at)
+                                        != Some(false))
                             })
                         };
                         match p.tick(&world) {
