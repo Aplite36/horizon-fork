@@ -854,7 +854,7 @@ pub trait EntitiesBackendMut {
     /// Merges `nbt` into the entity's data and loads the entity from it, as
     /// `/data merge entity` does (`EntityDataAccessor.setData`): true when it
     /// changed. False for a player (vanilla refuses them too), a kind Horizon
-    /// cannot reload (leash knots, dragon parts and entities a mod adds),
+    /// cannot reload (natural leash knots, dragon parts and entities a mod adds),
     /// data nested too deep, or data that changes nothing. API
     /// 386.
     #[access(WorldOnly)]

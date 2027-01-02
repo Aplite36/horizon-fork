@@ -54,6 +54,7 @@ def later_cases(cmd, setup, at):
     ops.append({'op': 'tick', 'n': 2})
     merge(dragon, '{Health:300f}', 'Health')
     merge(dragon, '{Silent:1b}', 'Health')
+    merge(dragon, '{HurtTime:40000f}', 'HurtTime')
     remove(dragon)
 
     crystal = spawn('end_crystal', 'beam_target:[8,190,8]')
@@ -61,6 +62,7 @@ def later_cases(cmd, setup, at):
     merge(crystal, '{Fire:40s}', 'Fire')
     ops.append({'op': 'tick', 'n': 3})
     read(crystal, 'Fire')
+    merge(crystal, '{Fire:40000f}', 'Fire')
     remove(crystal)
     cushion = spawn('cushion', 'color:"red"')
     merge(cushion, f'{{block_pos:[{at + 1},200,{at}]}}', 'block_pos')

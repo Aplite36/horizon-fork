@@ -1039,7 +1039,10 @@ impl Dragon {
         self.sitting_damage =
             nbt_value::float(tag.get("sitting_damage_received")).unwrap_or(0.0) as f32;
         self.death_time = nbt_value::number(tag.get("DragonDeathTime")).unwrap_or(0) as i32;
-        self.hurt_time = nbt_value::number(tag.get("HurtTime")).unwrap_or(0) as i16 as i32;
+        self.hurt_time = tag
+            .get("HurtTime")
+            .and_then(horizon_client::nbt_path::short_value)
+            .map_or(0, i32::from);
         self.persistent = horizon_client::entity_nbt::flag(tag, "PersistenceRequired");
         self.equipment = tag
             .get("equipment")

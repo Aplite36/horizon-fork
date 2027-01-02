@@ -66,7 +66,10 @@ impl Crystal {
             time,
             beam: horizon_client::entity_nbt::home_block_pos(tag.get("beam_target")),
             invulnerable: horizon_client::entity_nbt::flag(tag, "Invulnerable"),
-            fire_ticks: horizon_client::save::number(tag.get("Fire")).unwrap_or(0) as i16 as i32,
+            fire_ticks: tag
+                .get("Fire")
+                .and_then(horizon_client::nbt_path::short_value)
+                .map_or(0, i32::from),
             fall: horizon_client::entity_nbt::ground_from_nbt(tag),
             motion,
             rotation,
