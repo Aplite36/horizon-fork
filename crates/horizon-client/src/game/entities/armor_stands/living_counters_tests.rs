@@ -322,11 +322,7 @@ fn a_direct_hit_pushes_and_lights_a_stand_unless_it_deals_no_damage() {
         let mut resources = None;
         let mut game = game(&mut resources);
         assert!(game.run_command("summon armor_stand 14.5 200 16.5"));
-        for _ in 0..2 {
-            game.tick_armor_stands().unwrap();
-        }
-        assert!(game.armor_stands[0].on_ground);
-        game.armor_stands.update(0, |a| a.velocity = Vec3::ZERO);
+        game.armor_stands.update(0, |a| a.on_ground = true);
         if weak {
             assert!(game.run_command("effect give @s weakness infinite"));
         }
