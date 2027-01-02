@@ -743,8 +743,17 @@ impl Game<'_> {
             .flatten();
         self.end.gateway_sections = sections;
         let (gateway, exit) = way?;
-        self.shot_through_gateway(t.id, gateway, exit?);
-        exit
+        let exit = exit?;
+        let mut flown = t.clone();
+        (flown.previous, flown.position) = (from, to);
+        self.with_entity_held_out(t.id, |game| {
+            let move_there = crate::game::block_ticks::BodyContact {
+                arrow: true,
+                ..crate::game::block_ticks::BodyContact::of(&flown)
+            };
+            game.shot_through_gateway(Target::Trident(t.id), move_there, gateway, exit);
+        });
+        Some(exit)
     }
     /// `Entity.applyEffectsFromBlocks`: apply movement effects before impact callbacks run.
     fn trident_block_effects(

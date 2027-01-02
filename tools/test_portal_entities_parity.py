@@ -13,6 +13,8 @@ time. After each tick the harness asks the console which level each entity is in
   chunks that tick.
 - gateway: both again through an End gateway of the Overworld with an exact exit in the same chunks, and two entities
   in one gateway, which takes only the one that joined first.
+- at a gateway: where a shot's blast or cloud is when it hits behind one, a tripwire before it, and the edge of the
+  chunks that tick.
 
   test_portal_entities_parity.py [--binary HORIZON] [--out DIR] [--only KIND,KIND]
 """
@@ -67,6 +69,12 @@ FAST = {
     'small_fireball': 'acceleration_power:0.0d,', 'fireball': 'acceleration_power:0.0d,',
     'wind_charge': 'acceleration_power:0.0d,', 'shulker_bullet': 'NoGravity:1b,Steps:20,',
     'firework_rocket': 'LifeTime:100,ShotAtAngle:1b,',
+}
+IMPACTS = {
+    'fireball': 'acceleration_power:0.0d,', 'wither_skull': 'acceleration_power:0.0d,',
+    'dragon_fireball': 'acceleration_power:0.0d,', 'wind_charge': 'acceleration_power:0.0d,', 'snowball': '',
+    'splash_potion': 'Item:{id:"splash_potion",count:1,components:{potion_contents:{potion:"strong_healing"}}},',
+    'lingering_potion': 'Item:{id:"lingering_potion",count:1,components:{potion_contents:{potion:"poison"}}},',
 }
 # Not a zombie, which burns in the sun.
 HUSK = '{NoAI:1b,Silent:1b,NoGravity:1b,PortalCooldown:1000,Tags:["%s"]}'
@@ -298,6 +306,7 @@ def through_gateways(world, slowly, fast):
                 world.summon(OVERWORLD, kind, at(lane, 0.3, -2.0 if before else -1.0), nbt)
                 lanes.append(f'{kind} at 2.6 blocks a tick into a gateway, {scene}')
             seen.update(world.follow(lanes, 3))
+    seen.update(at_gateways(world, slowly, fast, at))
     pairs = [pair for pair in (('arrow', 'tnt'), ('tnt', 'arrow'), ('experience_orb', 'snowball'),
                                ('falling_block', 'item'), ('chicken', 'experience_orb'), ('end_crystal', 'chicken'))
              if all(kind in slowly for kind in pair)]
@@ -316,6 +325,97 @@ def through_gateways(world, slowly, fast):
                 pair_seen[name].append(dict(entity=entities[f't{lane}'], other=entities[f'h{lane}']))
         world.clear()
         seen.update(pair_seen)
+    return seen
+
+
+def at_gateways(world, slowly, fast, at):
+    """What a shot does on its way through a gateway and as it hits behind it, and who a gateway takes."""
+    def there(command):
+        return any('Test passed' in line for line in world(f'execute in {OVERWORLD} {command}'))
+
+    def block(lane, dy, dz):
+        x, y, z = (a + b for a, b in zip(CORNER[OVERWORLD](lane), GATEWAY, strict=True))
+        return f'{x} {y + dy} {z + dz}'
+
+    seen = {}
+    shots = {kind: nbt for kind, nbt in IMPACTS.items() if kind in slowly}
+    for kinds in groups(shots):
+        # A husk behind the gateway and one at its exit.
+        world.gateways(len(kinds))
+        for lane, kind in enumerate(kinds):
+            world.summon(OVERWORLD, 'husk', at(lane, -1.0, 1.6), HUSK % f'h{lane}')
+            x, y, z = (a + b for a, b in zip(CORNER[OVERWORLD](lane), GATEWAY_EXIT, strict=True))
+            world.summon(OVERWORLD, 'husk', (x + 2.0, y, z + 0.5), HUSK % f'e{lane}')
+            nbt = f'{{{shots[kind]}Motion:[0.0d,0.0d,2.6d],Tags:["t{lane}"]}}'
+            world.summon(OVERWORLD, kind, at(lane, 0.3, -1.0), nbt)
+        world.step(2)
+        husks = world.read([f'{tag}{lane}' for lane in range(len(kinds)) for tag in 'he'])
+        for lane, kind in enumerate(kinds):
+            x, y, z = (a + b for a, b in zip(CORNER[OVERWORLD](lane), GATEWAY_EXIT, strict=True))
+            near = 'run execute if entity @e[type=area_effect_cloud,distance=..4]'
+            seen[f'{kind} hits a husk behind a gateway'] = [dict(
+                behind=husks[f'h{lane}'] and husks[f'h{lane}']['Health'],
+                at_exit=husks[f'e{lane}'] and husks[f'e{lane}']['Health'],
+                cloud_at_exit=there(f'positioned {x} {y} {z} {near}'),
+                cloud_behind=there(f'positioned {block(lane, 0, 1)} {near}'))]
+        world('kill @e[type=area_effect_cloud]')
+        world.clear()
+    wired = [kind for kind in ('arrow', 'snowball', 'trident') if kind in fast]
+    if wired:
+        world.gateways(len(wired), 'obsidian')
+        for lane, kind in enumerate(wired):
+            world(f'execute in {OVERWORLD} run setblock {block(lane, 0, -1)} tripwire')
+            nbt = f'{{NoGravity:1b,Motion:[0.0d,0.0d,2.9d],Tags:["t{lane}"]}}'
+            world.summon(OVERWORLD, kind, at(lane, 0.05, -1.3), nbt)
+        world.step()
+        for lane, kind in enumerate(wired):
+            seen[f'{kind} over a tripwire into a gateway, a wall behind'] = [
+                dict(powered=there(f'if block {block(lane, 0, -1)} tripwire[powered=true]'))]
+            world(f'execute in {OVERWORLD} run setblock {block(lane, 0, -1)} air')
+        world.clear()
+    pairs = [pair for pair in (('arrow', 'arrow'), ('tnt', 'arrow'), ('arrow', 'snowball'), ('trident', 'snowball'),
+                               ('chicken', 'trident')) if all(kind in slowly for kind in pair)]
+    if pairs:
+        world.gateways(len(pairs), 'obsidian')
+        for lane, pair in enumerate(pairs):
+            for tag, kind, dx in zip('th', pair, (-0.35, 0.35), strict=True):
+                x, y, z = at(lane, 0.3, -1.0 if kind in fast else 0.5)
+                nbt = 'NoGravity:1b,Motion:[0.0d,0.0d,2.6d]' if kind in fast else slowly[kind]
+                world.summon(OVERWORLD, kind, (x + dx, y, z), f'{{{nbt},Tags:["{tag}{lane}"]}}')
+        names = [f'{a} and a younger {b} at one gateway, a wall behind' for a, b in pairs]
+        pair_seen = {name: [] for name in names}
+        for _ in range(4):
+            world.step()
+            entities = world.read([f'{tag}{lane}' for lane in range(len(pairs)) for tag in 'th'])
+            for lane, name in enumerate(names):
+                pair_seen[name].append(dict(entity=entities[f't{lane}'], other=entities[f'h{lane}']))
+        world.clear()
+        seen.update(pair_seen)
+    if 'falling_block' in slowly:
+        world.gateways(2)
+        sand = 'NoGravity:1b,BlockState:{Name:"minecraft:sand"}'
+        world.summon(OVERWORLD, 'falling_block', at(0, 0.2, 0.5), f'{{{sand},Time:1,PortalCooldown:1,Tags:["t0"]}}')
+        world.summon(OVERWORLD, 'falling_block', at(1, 0.2, 0.5), f'{{{sand},Time:600,Tags:["t1"]}}')
+        x, y, z = (a + b for a, b in zip(CORNER[OVERWORLD](1), GATEWAY_EXIT, strict=True))
+        world.step()
+        seen['falling_block that times out in a gateway'] = [
+            dict(item_at_exit=there(f'positioned {x} {y} {z} if entity @e[type=item,distance=..3]'))]
+        seen.update(world.follow(['falling_block with a portal cooldown of 1 in a gateway'], 3))
+    edge = [kind for kind in ('arrow', 'snowball', 'trident', 'ender_pearl') if kind in fast]
+    if edge:
+        # Each corner is at a chunk border, and the chunks before it do not tick.
+        world.front_row('remove')
+        for lane, kind in enumerate(edge):
+            x, y, z = CORNER[OVERWORLD](lane)
+            world(f'execute in {OVERWORLD} run setblock {x + 4} {y + 1} {z} '
+                  f'end_gateway{{Age:300L,ExactTeleport:1b,exit_portal:[I;{x + 5},{y + 9},{z + 5}]}}')
+            nbt = f'{{NoGravity:1b,Motion:[0.0d,0.0d,-2.6d],Tags:["t{lane}"]}}'
+            world.summon(OVERWORLD, kind, (x + 4.5, y + 1.3, z + 1.5), nbt)
+        seen.update(world.follow([f'{kind} through a gateway, out of the chunks that tick' for kind in edge], 3))
+        for lane in range(len(edge)):
+            x, y, z = CORNER[OVERWORLD](lane)
+            world(f'execute in {OVERWORLD} run setblock {x + 4} {y + 1} {z} air')
+        world.front_row('add')
     return seen
 
 

@@ -1,6 +1,14 @@
 // Included in creatures/mod.rs to preserve its existing module scope.
 // Projectile spawning, arrow pickup, pickable hitboxes, and per-tick projectile stepping.
 
+/// A shot that went through an End gateway before it hit something.
+struct GatewayTrip {
+    gateway: horizon_core::position::BlockPos,
+    exit: Vec3,
+    /// The shot at the end of its move, before the gateway took it.
+    flown: Projectile,
+}
+
 impl Game<'_> {
     /// Adds a projectile, giving it an id from the entity counter
     /// (`Entity.id`, the same counter as the rest) when it has none. Its id.
@@ -256,7 +264,9 @@ impl Game<'_> {
             self.remote.is_none() && self.level_may_hold_gateway(&mut gateway_sections);
         let gateway_sections = std::cell::RefCell::new(gateway_sections);
         // The shots that come out of an End gateway and hit something there.
-        let mut came_out = Vec::new();
+        let mut came_out: Vec<GatewayTrip> = Vec::new();
+        // The gateways that took a shot of this pass: they let no other through.
+        let gateways_taken = std::cell::RefCell::new(Vec::new());
         let mut i = 0;
         while i < projectiles.len() {
             if projectiles[i].join < lo || projectiles[i].join >= hi {
@@ -383,7 +393,7 @@ impl Game<'_> {
                 .then(|| Self::chunk_of(at));
             let mut redirect = None;
             let met = std::cell::Cell::new(None);
-            let gateway_met = std::cell::Cell::new(None);
+            let gateway_met = std::cell::RefCell::new(None);
             let to_ask = has_portals && travel_asked && answer.is_none();
             let unflown = to_ask.then(|| projectiles[i].clone());
             {
@@ -391,6 +401,17 @@ impl Game<'_> {
                 // every entity ran once per projectile (`mob_teams`).
                 let w = self.mob_world_base_without_teams(&[]);
                 let rain = self.arrow_rain();
+                let through = |p: &Projectile, from: Vec3| {
+                    let sections = &mut gateway_sections.borrow_mut();
+                    let (gateway, exit) = has_gateways
+                        .then(|| self.gateway_in_flight(p, from, p.position, sections))
+                        .flatten()?;
+                    if gateways_taken.borrow().contains(&gateway) {
+                        return None;
+                    }
+                    gateways_taken.borrow_mut().push(gateway);
+                    Some((gateway, exit?))
+                };
                 let trip = |p: &Projectile, from: Vec3| {
                     use horizon_client::arrows::PortalTrip;
                     let owner = super::nether_portal::pearl_owner(p);
@@ -401,20 +422,14 @@ impl Game<'_> {
                     if met.get().is_some() {
                         return Some(PortalTrip::LeavesLevel);
                     }
-                    let (gateway, exit) = has_gateways
-                        .then(|| {
-                            self.gateway_in_flight(
-                                p,
-                                from,
-                                p.position,
-                                &mut gateway_sections.borrow_mut(),
-                            )
-                        })
-                        .flatten()?;
-                    let Some(exit) = exit else {
-                        return Some(PortalTrip::Waits);
-                    };
-                    gateway_met.set(Some((gateway, exit)));
+                    let (gateway, exit) = through(p, from)?;
+                    let mut flown = p.clone();
+                    flown.previous = from;
+                    *gateway_met.borrow_mut() = Some(GatewayTrip {
+                        gateway,
+                        exit,
+                        flown,
+                    });
                     Some(PortalTrip::ComesOut(exit))
                 };
                 let mut scene = self.arrow_scene(&rain);
@@ -539,7 +554,7 @@ impl Game<'_> {
                             p.position = p.previous.add_vector(p.velocity);
                         }
                         match trip(p, p.previous) {
-                            Some(PortalTrip::LeavesLevel | PortalTrip::Waits) => {
+                            Some(PortalTrip::LeavesLevel) => {
                                 (keep, hit) = (true, Hit::None);
                             }
                             Some(PortalTrip::ComesOut(exit)) => {
@@ -552,11 +567,16 @@ impl Game<'_> {
                             None => p.position = hit_at,
                         }
                     }
-                    if hit != Hit::None
-                        && let Some((gateway, exit)) = gateway_met.get()
-                    {
+                    // The move whose blocks it touched.
+                    let (mut from, mut to) = (p.previous, p.position);
+                    if hit == Hit::None {
+                        if p.arrow.is_none() {
+                            through(p, p.previous);
+                        }
+                    } else if let Some(trip) = gateway_met.take() {
                         p.needs_sync = true;
-                        came_out.push((p.id, gateway, exit));
+                        (from, to) = (trip.flown.previous, trip.flown.position);
+                        came_out.push(trip);
                     }
                     if shooter.is_some() {
                         p.owner = Some(Who::Player);
@@ -573,13 +593,13 @@ impl Game<'_> {
                             || p.is_arrow() && p.arrow.as_ref().is_none_or(|a| !a.no_physics))
                     {
                         for block in horizon_client::powder_snow::contacts(
-                            p.previous,
-                            p.position,
-                            p.bounds(),
+                            from,
+                            to,
+                            p.bounds().move_by(to.subtract(p.position)),
                             false,
                             |at| w.block_name(at.x, at.y, at.z) == "minecraft:powder_snow",
                         ) {
-                            snow_contacts.push((block, p.position, p.velocity));
+                            snow_contacts.push((block, to, p.velocity));
                         }
                     }
                     if let Some(at) = p.take_shoot_event() {
@@ -918,17 +938,36 @@ impl Game<'_> {
             if round.canceled(projectiles[i].id) {
                 continue;
             }
-            projectiles.update(i, |p| self.sweep_projectile_inside(p));
+            projectiles.update(i, |p| {
+                let trip = came_out.iter().find(|trip| trip.flown.id == p.id);
+                let Some(trip) = trip.filter(|trip| p.previous == trip.exit) else {
+                    self.sweep_projectile_inside(p);
+                    return;
+                };
+                let at_exit = (p.previous, p.position);
+                (p.previous, p.position) = (trip.flown.previous, trip.flown.position);
+                self.sweep_projectile_inside(p);
+                (p.previous, p.position) = at_exit;
+            });
         }
         self.creatures.projectiles.restore(
             projectiles,
             horizon_client::join_seq::RestoreOrder::SpawnsFirst,
         );
         section_steps::finish(self, section_steps);
-        for (id, gateway, exit) in came_out {
+        for trip in came_out {
+            let (id, shot) = (trip.flown.id, &trip.flown);
             // One whose impact a mod canceled flew on without it, from before the gateway.
             if !judged.contains(&id) || hits.iter().any(|(p, _)| p.id == id) {
-                self.shot_through_gateway(id, gateway, exit);
+                if let Some(guest) = crate::game::end::pearl_thrower(shot) {
+                    self.pearl_owner_in_gateway(guest, trip.gateway);
+                }
+                let target = super::commands::Target::Projectile(id);
+                let move_there = crate::game::block_ticks::BodyContact {
+                    arrow: shot.is_arrow(),
+                    ..crate::game::block_ticks::BodyContact::of(shot)
+                };
+                self.shot_through_gateway(target, move_there, trip.gateway, trip.exit);
             }
         }
         for mut p in burned {

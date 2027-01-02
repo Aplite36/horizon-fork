@@ -842,6 +842,7 @@ impl Game<'_> {
         }
         // FallingBlockEntity.tick handles its portal after the move's block
         // effects, before placing/dropping on the floor under an End portal.
+        let cooldown = f.portal.cooldown;
         let teleported = self.falling_through_portal(f);
         // FallingBlockEntity.forceTickAfterTeleportToDuplicate: crossing
         // either way through the End deliberately keeps the source's final
@@ -853,10 +854,10 @@ impl Game<'_> {
         {
             return Ok(FallStep::Gone);
         }
-        if teleported.is_none() && self.falling_through_gateway(f) {
+        if teleported.is_none() && self.falling_through_gateway(f, cooldown) {
             return Ok(FallStep::Falling);
         }
-        let y = next.y.floor() as i32;
+        let y = f.position.y.floor() as i32;
         let outside = y <= self.world.bottom_y() || y >= self.world.top_y();
         // isStuckInWater: concrete powder in water lands there like on the
         // ground (only the server runs this branch).
@@ -878,7 +879,7 @@ impl Game<'_> {
         }
         if !on_ground && !stuck_in_water && (f.age > 100 && outside || f.age > 600) {
             return Ok(if f.drop_item && entity_drops {
-                FallStep::Dropped(next)
+                FallStep::Dropped(f.position)
             } else {
                 FallStep::Gone
             });

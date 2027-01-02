@@ -519,8 +519,6 @@ pub struct ArrowScene<'a> {
 pub enum PortalTrip {
     /// It leaves the level, so what it hit comes to nothing.
     LeavesLevel,
-    /// Its End gateway's exit is not known or loaded yet: it hits nothing, and waits.
-    Waits,
     /// It comes out of an End gateway here, and then hits what it met.
     ComesOut(Vec3),
 }
@@ -1314,7 +1312,7 @@ impl Ticker<'_, '_, '_> {
             .filter(|_| !self.st.removed)
             .and_then(|trip| trip(self.p, from));
         self.left_level = trip == Some(PortalTrip::LeavesLevel);
-        if matches!(trip, Some(PortalTrip::LeavesLevel | PortalTrip::Waits)) {
+        if self.left_level {
             return Hit::None;
         }
         if let Some((who, at, _)) = best {
