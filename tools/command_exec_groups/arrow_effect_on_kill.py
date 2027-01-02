@@ -52,12 +52,14 @@ def cases(cmd, setup):
     chunks = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-1, 2) for dz in range(-1, 2)]
     ops = [*setup(f'/forceload add {x0 - 16} {z0 - 16} {x0 + 16} {z0 + 16}'),
            {'op': 'wait_chunks', 'chunks': chunks},
-           {'op': 'sync_randoms', 'uniquifier': 71, 'entity_id': 20004000, 'level_seed': 71, 'player_seed': 71},
            *setup(f'/fill {x0 - 5} {y - 1} {z0 - 5} {x0 + 5} {y - 1} {z0 + 5} obsidian',
                   # Near enough that the monsters do not despawn.
                   '/gamemode creative @s', f'/tp @s {x0 + 0.5} {y + 30} {z0 + 0.5}')]
-    for victim, nbt, (arrow, data) in SHOTS:
-        ops += [*setup(*(f'/advancement revoke @s only {name}' for name in ADVANCEMENTS),
+    for n, (victim, nbt, (arrow, data)) in enumerate(SHOTS):
+        # Before each one: after a few shots the victims' randoms differ run to run, and so does the cobweb count.
+        ops += [{'op': 'sync_randoms', 'uniquifier': 71 + n, 'entity_id': 20004000 + 100 * n,
+                 'level_seed': 71 + n, 'player_seed': 71 + n},
+                *setup(*(f'/advancement revoke @s only {name}' for name in ADVANCEMENTS),
                        f'/summon {victim} {x0 + 0.5} {y} {z0 + 0.5} {{NoAI:1b,Tags:["shot"],{nbt}}}'),
                 {'op': 'tick', 'n': 2},
                 *setup(f'/summon {arrow} {x0 - 1.5} {y + 0.4} {z0 + 0.5} '
@@ -75,4 +77,7 @@ def cases(cmd, setup):
                 # Size 1, or the dying slimes split in the next group.
                 *setup('/execute as @e[type=slime] run data merge entity @s {Size:0}', '/kill @e[type=!player]')]
     return [*ops, *setup(f'/fill {x0 - 5} {y - 1} {z0 - 5} {x0 + 5} {y - 1} {z0 + 5} air',
-                         f'/forceload remove {x0 - 16} {z0 - 16} {x0 + 16} {z0 + 16}')]
+                         f'/forceload remove {x0 - 16} {z0 - 16} {x0 + 16} {z0 + 16}',
+                         # Back to where `group_setup` put the player: the next group's mobs must tick there.
+                         '/tp @s 8.5 230 8.5 0 0'),
+            {'op': 'settle'}, {'op': 'tick', 'n': 2}]
