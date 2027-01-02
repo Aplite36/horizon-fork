@@ -5,7 +5,7 @@ use horizon_client::{
     chunk_map::ChunkMap,
     command::{
         Arg, CommandError, Context,
-        args::{slot_id_name, slot_range_ids},
+        args::{SLOT_IDS_END, slot_id_name, slot_range_ids},
     },
     items::{ItemStack, Items},
     scoreboard_cmd::{Holder, Tracker},
@@ -336,13 +336,17 @@ pub fn loot(host: &mut dyn LootHost, id: &str, ctx: &Context) -> R<i32> {
                 ));
             }
             let Some(start) = start else { continue };
-            for i in 0..count {
-                // LootCommand.setSlots and blockReplace advance the slot id
-                // (`slot + i`), not the name: `armor.chest` goes on to
-                // `armor.head`. An entity skips an id it has no slot for.
-                let Some(id) = i32::try_from(i).ok().and_then(|i| start.checked_add(i)) else {
-                    break;
-                };
+            let end = start.saturating_add(i32::try_from(count).unwrap_or(i32::MAX));
+            // No entity has a slot past the named ones.
+            let end = if block.is_none() {
+                end.min(SLOT_IDS_END)
+            } else {
+                end
+            };
+            // LootCommand.setSlots and blockReplace advance the slot id
+            // (`slot + i`), not the name: `armor.chest` goes on to
+            // `armor.head`. An entity skips an id it has no slot for.
+            for (i, id) in (start..end).enumerate() {
                 let name = match block {
                     Some(_) => Some(format!("container.{id}")),
                     None => slot_id_name(id),

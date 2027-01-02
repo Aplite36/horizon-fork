@@ -317,6 +317,8 @@ pub fn slot_range_ids(name: &str) -> Option<Vec<i32>> {
     }
 }
 
+/// One past the last slot id a `SlotRanges` name reaches (`horse.14`).
+pub const SLOT_IDS_END: i32 = 515;
 /// The single-slot name that reaches slot `id`, the inverse of [`slot_range_ids`]. Where names
 /// share an id, such as `hotbar.0` and `container.0`, it is the one an entity of any kind takes.
 pub fn slot_id_name(id: i32) -> Option<String> {
