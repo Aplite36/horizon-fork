@@ -453,3 +453,74 @@ fn a_damage_command_wears_an_orb_down() {
         assert_eq!(orb(game, id).health, 4);
     });
 }
+
+/// What a mod hears of each dismount: the rider, the vehicle, its kind, and whether
+/// the vehicle can still be found.
+type Dismounts = Arc<std::sync::Mutex<Vec<(u32, u32, String, bool)>>>;
+
+struct HearDismounts(Dismounts);
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for HearDismounts {
+    fn entity_mount(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::EntityMountEvent<'_>,
+    ) -> mod_api::Flow {
+        if !event.mounting {
+            let found = host.entity(event.vehicle).is_some();
+            self.0.lock().unwrap().push((
+                event.entity,
+                event.vehicle,
+                event.vehicle_kind.into(),
+                found,
+            ));
+        }
+        mod_api::Flow::Continue
+    }
+}
+
+/// `Entity.setRemoved` of an orb that `/damage` destroys: a mod hears that its riders got off an
+/// experience orb, which is already gone for lookups.
+#[test]
+#[ignore = "daily"]
+fn riders_of_a_destroyed_orb_leave_an_experience_orb() {
+    let heard = Dismounts::default();
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+        "hear_dismounts",
+        Box::new(HearDismounts(heard.clone())),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        for rider in ["minecraft:pig", "minecraft:armor_stand"] {
+            game(|game| {
+                game.options.dedicated = Some(Vec::new());
+                let orb = load(game, "{Pos:[4.5d,100d,4.5d],Value:3s,Health:5s}", 1);
+                assert!(
+                    run(
+                        game,
+                        &format!("summon {rider} 4.5 100 4.5 {{Tags:[\"up\"],NoGravity:1b}}")
+                    )
+                    .0
+                );
+                let up = "@e[tag=up,limit=1]";
+                assert!(run(game, &format!("ride {up} mount {ORB}")).0);
+                let id = match rider {
+                    "minecraft:pig" => game.mobs.iter().next().unwrap().id,
+                    _ => game.armor_stands.iter().next().unwrap().id,
+                };
+                assert!(run(game, &format!("damage {ORB} 5")).0);
+                assert!(game.orbs.is_empty());
+                let vehicle = match rider {
+                    "minecraft:pig" => game.mobs.iter().next().unwrap().extra.mount,
+                    _ => game.armor_stands.iter().next().unwrap().vehicle,
+                };
+                assert_eq!(vehicle, None, "{rider}");
+                assert_eq!(
+                    std::mem::take(&mut *heard.lock().unwrap()),
+                    [(id, orb, "minecraft:experience_orb".to_owned(), false)],
+                    "{rider}"
+                );
+            });
+        }
+    });
+}

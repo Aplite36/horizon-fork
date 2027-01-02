@@ -102,9 +102,13 @@ impl Game<'_> {
             return false;
         };
         if self.orbs[index].hurt(amount) {
-            let gone = self.orbs.remove(index);
+            let y = self.orbs[index].position.y;
             self.score_destroyed_vehicle_once(id);
-            self.dismount_removed_passengers(id, Some(gone.position.y));
+            // The orb stays listed until its riders are off, so that mods hear what they rode.
+            self.with_destroying_vehicle(Target::Orb(id), |game| {
+                game.dismount_removed_passengers(id, Some(y));
+            });
+            self.orbs.retain(|orb| orb.id != id);
         }
         true
     }

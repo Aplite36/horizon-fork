@@ -4,7 +4,7 @@ GROUP = 'orb command damage'
 
 X, Y, Z = 9904, 250, 3424
 TAG = 'orb_hurt'
-ME, COW = '@s', f'@e[type=cow,tag={TAG}]'
+ME, COW = '@s', f'@e[type=cow,tag={TAG},limit=1]'
 
 # (summon NBT, hits in order), each hit what follows the orb in `/damage`.
 ORBS = [
@@ -40,7 +40,9 @@ def cases(cmd, setup):
         ops.extend([cmd(f'/summon experience_orb {X + 8}.5 {Y} {Z + 8}.5 {{{nbt}}}', expect_result=1),
                     cmd(f'/scoreboard players set {uuid} {TAG} 7', False)])
         for hit in hits:
-            ops.extend([cmd(f'/damage {uuid} {hit}'), cmd(f'/data get entity {uuid} Health'),
+            # A hit that names an attacker or a place must land, or a typing error in it would pass as a match.
+            lands = {'expect_result': 1} if 'Invulnerable' not in nbt and (' by ' in hit or ' at ' in hit) else {}
+            ops.extend([cmd(f'/damage {uuid} {hit}', **lands), cmd(f'/data get entity {uuid} Health'),
                         cmd(f'/data get entity {uuid} Count'), cmd(f'/scoreboard players get {uuid} {TAG}')])
         ops.extend(setup(f'/kill {uuid}', f'/scoreboard players reset {uuid}'))
 
