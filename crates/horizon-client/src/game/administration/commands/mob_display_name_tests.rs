@@ -85,6 +85,24 @@ fn a_dropped_items_name_shows_its_team_and_the_entity_on_hover() {
     );
 }
 
+/// `getDisplayName` puts the entity's hover and insertion over those of its CustomName, which the
+/// hover still shows whole.
+#[test]
+#[ignore = "daily"]
+fn a_custom_names_own_hover_and_insertion_give_way_to_the_entitys() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    assert!(game.run_command(
+        r#"summon armor_stand 4.5 64 4.5 {UUID:[I;1,2,3,4],CustomName:{text:"X",insertion:"own",hover_event:{action:"show_text",value:"tip"}}}"#
+    ));
+    let stand = Target::Stand(game.armor_stands.last().expect("a stand").id);
+    let name = game.target_name(stand).component();
+    assert_eq!(name["text"], "X");
+    assert_eq!(name["insertion"], "00000001-0000-0002-0000-000300000004");
+    assert_eq!(name["hover_event"]["action"], "show_entity");
+    assert_eq!(name["hover_event"]["name"]["insertion"], "own");
+}
+
 /// A hit takes the projectile off the level's list before the death message names it. The hover
 /// of that name must keep its entity type, or a Java client refuses the message.
 #[test]

@@ -36,9 +36,9 @@ def cases(cmd, setup):
         for m, hurt in ((0, 'damage {} 0.5 out_of_world'), (1, 'damage {} 1000 out_of_world')):
             ops += [cmd(f'/team join shown 00000009-0000-0009-0000-{m:04x}{n:08x}', False), summons[m],
                     cmd('/' + hurt.format(target)), *setup('/kill @e[tag=shown]'), {'op': 'tick', 'n': 1}]
-    for kind in ('ender_dragon', 'lightning_bolt'):
-        ops += [*setup('/team join shown 00000009-0000-0009-0000-000200000001'),
-                cmd(f'/summon {kind} {x} {y + 40} {z} {{UUID:[I;9,9,2,1]}}')]
+    for n, kind in enumerate(('ender_dragon', 'lightning_bolt'), 1):
+        ops += [*setup(f'/team join shown 00000009-0000-0009-0000-00020000000{n}'),
+                cmd(f'/summon {kind} {x} {y + 40} {z} {{UUID:[I;9,9,2,{n}]}}', expect_result=1)]
     ops += [cmd('/kill @e[type=ender_dragon]')]
     # `/waypoint list` puts the waypoint's colour over the team's.
     ops += [*setup(f'/summon armor_stand {x}.5 {y} {z}.5 {{Tags:["shown"],NoGravity:1b,'

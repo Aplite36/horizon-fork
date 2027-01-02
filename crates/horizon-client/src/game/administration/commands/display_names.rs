@@ -203,6 +203,16 @@ fn display_name(name: &Text, team: Option<&Team>, kind: &str, uuid: Option<[i32;
 /// `ShowEntity` of the type, UUID and name) and `withInsertion(getStringUUID())`.
 fn with_entity_hover(shown: Text, kind: &str, uuid: [i32; 4], name: &Text) -> Text {
     let uuid = horizon_client::save::uuid_text(uuid);
+    // `withStyle` replaces the hover and insertion that a CustomName brings.
+    let mut component = shown.component();
+    let own = (component.as_object_mut()).is_some_and(|fields| {
+        fields.remove("hover_event").is_some() | fields.remove("insertion").is_some()
+    });
+    let shown = if own {
+        shown.with_component(component)
+    } else {
+        shown
+    };
     shown.with_component_fields(vec![
         (
             "hover_event".into(),
