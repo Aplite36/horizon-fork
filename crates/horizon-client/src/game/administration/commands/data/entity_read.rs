@@ -104,6 +104,10 @@ impl Game<'_> {
         self.player.as_ref()?;
         self.sync_level();
         let mut tag = self.level.player_tag();
+        // The file's own marker, which vanilla's compound does not have.
+        if let Some(Tag::Compound(vehicle)) = tag.get_mut("RootVehicle") {
+            vehicle.remove(&entity_nbt::GEAR_DROPS_SAVED.into());
+        }
         // `ServerPlayer.addAdditionalSaveData` always stores the tracker.
         self.load_warden_tracker();
         set_key(
