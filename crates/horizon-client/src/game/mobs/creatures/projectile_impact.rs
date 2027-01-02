@@ -28,7 +28,7 @@ impl Game<'_> {
         self.combat.projectile_direct = match hit {
             Hit::Entity {
                 who: Who::Player, ..
-            } => Some(self.target_name(crate::game::commands::Target::Projectile(p.id))),
+            } => Some(self.projectile_display_name(p)),
             _ => None,
         };
         let at = match hit {
@@ -566,7 +566,9 @@ impl Game<'_> {
                             self.settle_creaking_hurt(id);
                             if hurt {
                                 self.player_hurt_mob(p, id);
+                                self.settle_direct_kill(id)?;
                             }
+                            self.direct_hit_breaks(p, id, 6.0, source_kind);
                             self.shot_post_attack(
                                 p,
                                 who,
