@@ -84,3 +84,21 @@ fn a_dropped_items_name_shows_its_team_and_the_entity_on_hover() {
             "name": {"translate": "block.minecraft.stone"}})
     );
 }
+
+/// A hit takes the projectile off the level's list before the death message names it. The hover
+/// of that name must keep its entity type, or a Java client refuses the message.
+#[test]
+#[ignore = "daily"]
+fn a_projectile_that_hit_is_named_by_its_type() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    assert!(game.run_command("summon arrow 4.5 70 4.5 {UUID:[I;1,2,3,4]}"));
+    let arrow = game.creatures.projectiles.pop().expect("an arrow");
+    let name = game.projectile_display_name(&arrow).component();
+    assert_eq!(name["translate"], "entity.minecraft.arrow");
+    assert_eq!(name["hover_event"]["id"], "minecraft:arrow");
+    assert_eq!(
+        name["hover_event"]["name"]["translate"],
+        "entity.minecraft.arrow"
+    );
+}

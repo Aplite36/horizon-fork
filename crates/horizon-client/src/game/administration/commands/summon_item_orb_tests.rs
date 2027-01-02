@@ -143,16 +143,21 @@ fn a_dropped_items_name_keeps_its_translation_key_and_authored_components() {
                 game.ui.chat.recent_lines(3)
             );
             let id = game.dropped.last().expect("a dropped item").id;
+            let uuid = horizon_client::save::uuid_text(game.uuid_for(id));
+            let mut shown = expected.clone();
+            shown["hover_event"] = serde_json::json!({"action": "show_entity",
+                "id": "minecraft:item", "uuid": uuid, "name": expected});
+            shown["insertion"] = uuid.into();
             assert_eq!(
                 game.target_name(Target::Item(id)).component(),
-                expected,
+                shown,
                 "{command}"
             );
             assert_eq!(
                 game.ui.chat.recent_components(1),
                 vec![serde_json::json!({
                     "translate": "commands.summon.success",
-                    "with": [expected],
+                    "with": [shown],
                 })],
                 "{command}"
             );
@@ -174,7 +179,7 @@ fn an_ominous_item_spawner_is_named_by_its_custom_name() {
             game.ui.chat.recent_lines(3)
         );
         let id = game.ominous_spawners.last().expect("a spawner").id;
-        assert_eq!(game.target_name(Target::Spawner(id)), Text::literal("sw"));
+        assert_eq!(game.target_name(Target::Spawner(id)).plain(), "sw");
     });
 }
 

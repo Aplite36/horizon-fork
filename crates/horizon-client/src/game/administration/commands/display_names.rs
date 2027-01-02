@@ -4,7 +4,7 @@
 //! for the selector's `name=`.
 use super::super::{Game, native_entities::target_id};
 use super::{Target, left_entities::LeftEntity};
-use horizon_client::{save::uuid_text, scoreboard::Team, text::Text};
+use horizon_client::{projectiles::Projectile, save::uuid_text, scoreboard::Team, text::Text};
 
 /// `FallingBlockEntity.getTypeName` for a block id.
 pub(super) fn falling_block_name(block: &str) -> Text {
@@ -51,17 +51,46 @@ impl Game<'_> {
     /// `Entity.getDisplayName` of an entity that is no player, mob or dragon,
     /// as [`mob_command_name`](Self::mob_command_name) for a mob.
     pub(super) fn other_display_name(&self, t: Target) -> Text {
-        let uuid = self.target_known_uuid(t);
-        // `Entity.getTeam`: the team that lists its UUID.
+        self.named_display_name(t, &self.target_bare_name(t))
+    }
+    /// [`other_display_name`](Self::other_display_name) of `t`, whose `getName` is `name`.
+    pub(super) fn named_display_name(&self, t: Target, name: &Text) -> Text {
+        self.uuid_display_name(name, &self.target_type_cow(t), self.target_known_uuid(t))
+    }
+    /// The same from the entity's parts, on the team that lists its UUID (`Entity.getTeam`).
+    pub(super) fn uuid_display_name(
+        &self,
+        name: &Text,
+        kind: &str,
+        uuid: Option<[i32; 4]>,
+    ) -> Text {
         let team = uuid
             .filter(|_| !self.score.board.teams.is_empty())
             .and_then(|uuid| self.score.board.players_team(&uuid_text(uuid)));
-        display_name(
-            &self.target_bare_name(t),
-            team,
-            &self.target_type_cow(t),
-            uuid,
-        )
+        display_name(name, team, kind, uuid)
+    }
+    /// The display name `t` has once it is removed: `Scoreboard.entityRemoved` takes it off its
+    /// team. `None` for a player and a mob, which die on their team, and for an entity that left.
+    pub(super) fn removed_display_name(&self, t: Target) -> Option<Text> {
+        if matches!(t, Target::Player | Target::Guest(_) | Target::Mob(_))
+            || self.left_entity(t).is_some()
+        {
+            return None;
+        }
+        let name = self.target_bare_name(t);
+        let kind = self.target_type_cow(t);
+        Some(display_name(&name, None, &kind, self.target_known_uuid(t)))
+    }
+    /// `Entity.getDisplayName` of a projectile at hand, which a hit has taken off the level's list.
+    pub(in crate::game) fn projectile_display_name(&self, p: &Projectile) -> Text {
+        let kind = p.entity_type();
+        let name = match self.persist_raw(p.id).and_then(|r| r.get("CustomName")) {
+            Some(c) => {
+                horizon_client::scoreboard::comp_text(&horizon_client::scoreboard::tag_to_json(c))
+            }
+            None => Text::translate(&format!("entity.{}", kind.replace(':', ".")), &[]),
+        };
+        self.uuid_display_name(&name, kind, self.known_uuid_for(p.id))
     }
     /// The UUID of an entity that is no player, `None` while it has none yet.
     pub(super) fn target_known_uuid(&self, t: Target) -> Option<[i32; 4]> {
