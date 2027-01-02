@@ -89,6 +89,15 @@ def later_cases(cmd, setup, at):
             ops.extend(setup(f'/tp {unnamed} {at}.5 200 {at}.5'))
             read(unnamed, 'CustomName', 'Silent')
             remove(unnamed)
+    for kind in KINDS:
+        turned = spawn(kind, 'NoAI:1b' if kind == 'ender_dragon' else 'Rotation:[30f,10f]')
+        # An angle too big for a float leaves the one the entity has. The dragon's pitch is left out.
+        angles = ('Rotation[0]',) if kind == 'ender_dragon' else ('Rotation',)
+        merge(turned, '{Rotation:[40f,15f]}', *angles)
+        merge(turned, '{Rotation:[1e300d,20f]}', *angles)
+        if kind != 'ender_dragon':
+            merge(turned, '{Rotation:[50f,1e300d]}', *angles)
+        remove(turned)
     for flag in ('1', '2b', '0'):
         dragon = spawn('ender_dragon', 'NoAI:1b')
         merge(dragon, f'{{Invulnerable:{flag}}}', 'Invulnerable')

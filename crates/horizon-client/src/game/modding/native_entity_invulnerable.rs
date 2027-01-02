@@ -1089,7 +1089,10 @@ mod tests {
                 let new = game.saved_invulnerability(id);
                 let old = match &shape {
                     Some(Tag::Compound(map)) => (
-                        matches!(map.get(&"Invulnerable".into()), Some(Tag::Byte(1))),
+                        matches!(
+                            map.get(&"Invulnerable".into()),
+                            Some(Tag::Byte(1) | Tag::Int(1))
+                        ),
                         match map.get(&"invulnerable_time".into()) {
                             Some(Tag::Int(ticks)) => *ticks,
                             _ => 0,

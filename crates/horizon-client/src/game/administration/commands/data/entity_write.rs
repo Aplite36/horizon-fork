@@ -834,6 +834,15 @@ impl Game<'_> {
                 new.join = slot.join;
                 new.check_interval = slot.check_interval;
                 new.size_answer = slot.size_answer;
+                let pitch = self
+                    .persist
+                    .raw
+                    .get(&id)
+                    .map_or(0.0, |raw| entity_nbt::loaded_rotation(raw)[1]);
+                let rotation = entity_nbt::loaded_rotation_over(&tag, [slot.yaw, pitch]);
+                new.yaw = rotation[0];
+                let floats = rotation.map(|v| Tag::Float(v.to_bits()));
+                set_key(&mut tag, "Rotation", Tag::List(floats.into()));
                 horizon_client::join_seq::store_back(slot, new);
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
@@ -841,15 +850,19 @@ impl Game<'_> {
                 let (mut item, at, spawn_item_after) =
                     entity_nbt::ominous_item_spawner_from_nbt(&tag).ok_or_else(stale)?;
                 self.clean_stack(&mut item);
-                let rotation = entity_nbt::loaded_rotation(&tag);
-                let floats = rotation.map(|v| Tag::Float(v.to_bits()));
-                set_key(&mut tag, "Rotation", Tag::List(floats.into()));
                 let i = self
                     .ominous_spawners
                     .iter()
                     .position(|s| s.id == id)
                     .ok_or_else(stale)?;
                 self.ominous_spawners.update(i, |s| {
+                    let previous = s
+                        .raw
+                        .as_deref()
+                        .map_or([0.0; 2], entity_nbt::loaded_rotation);
+                    let rotation = entity_nbt::loaded_rotation_over(&tag, previous);
+                    let floats = rotation.map(|v| Tag::Float(v.to_bits()));
+                    set_key(&mut tag, "Rotation", Tag::List(floats.into()));
                     s.item = item;
                     s.position = [at.x, at.y, at.z];
                     s.spawn_item_after = spawn_item_after;

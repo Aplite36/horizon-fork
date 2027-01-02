@@ -107,6 +107,7 @@ impl Game<'_> {
             return false;
         };
         (new.id, new.join) = (c.id, c.join);
+        new.rotation = horizon_client::entity_nbt::loaded_rotation_over(tag, c.rotation);
         horizon_client::join_seq::store_back(c, new);
         self.forget_loaded_record("minecraft:end_crystal", id);
         true
