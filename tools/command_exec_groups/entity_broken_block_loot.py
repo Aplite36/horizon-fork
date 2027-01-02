@@ -3,12 +3,14 @@
 GROUP = 'loot of blocks an entity broke'
 
 BLOCKS = ('chorus_flower', 'snow[layers=1]', 'snow[layers=4]', 'snow[layers=8]')
-# Entity, its saved fields. Each goes off one block east of the block, or flies at it.
+# Entity, its saved fields. Each goes off one block east of the block.
 BLASTS = [
     ('tnt', 'fuse:1'),
     ('creeper', 'NoAI:1b,ignited:1b,Fuse:1s'),
     ('end_crystal', ''),
     ('tnt_minecart', 'fuse:1'),
+    # These two fly at the block. They only get the thicker snow: they pass over one layer, and a flower that the
+    # hit itself breaks drops before the explosion, which then destroys the item.
     ('fireball', 'ExplosionPower:2b,Motion:[-0.5d,0d,0d]'),
     ('wither_skull', 'Motion:[-0.5d,0d,0d]'),
 ]
@@ -31,23 +33,26 @@ def cases(cmd, setup):
         found = [cmd(f'/execute as @e[type=item,{area},sort=arbitrary] run data get entity @s Item')]
         return [*found, *setup(f'/kill @e[type=item,{area}]')]
 
-    def floor(x, z, block):
-        return setup(f'/fill {x - 4} {y - 1} {z - 4} {x + 4} {y - 1} {z + 4} bedrock strict',
+    def floor(x, z, block, ground='bedrock'):
+        return setup(f'/fill {x - 4} {y - 1} {z - 4} {x + 4} {y - 1} {z + 4} {ground} strict',
                      f'/fill {x - 4} {y} {z - 4} {x + 4} {y + 4} {z + 4} air strict',
                      f'/setblock {x} {y} {z} {block} strict')
 
-    # A fireball and an anchor may leave fire there, so the checks are that the block is gone.
     for decay in ('false', 'true'):
         ops += setup(*(f'/gamerule {rule}_explosion_drop_decay {decay}' for rule in RULES))
         for b, block in enumerate(BLOCKS):
             for s, (kind, fields) in enumerate(BLASTS):
+                if kind in ('fireball', 'wither_skull') and block not in BLOCKS[2:]:
+                    continue
                 x, z = x0 + 8 + 16 * s, z0 + 8 + 16 * b
-                ops += [*floor(x, z, block),
+                # A fireball's explosion lights no fire on barriers, which could burn the items.
+                ops += [*floor(x, z, block, 'barrier' if kind == 'fireball' else 'bedrock'),
                         *setup(f'/summon {kind} {x + 1}.9 {y} {z}.5 {{{fields}}}')]
                 if kind == 'end_crystal':
                     ops += setup(f'/damage @e[type=end_crystal,x={x},y={y},z={z},distance=..4,limit=1] 1')
                 ops += [{'op': 'tick', 'n': 6}, cmd(f'/execute unless block {x} {y} {z} {block}'), *items(x, z)]
-    # `RespawnAnchorBlock.explode`, clicked by the player: an explosion without an entity.
+    # `RespawnAnchorBlock.explode`, clicked by the player: an explosion without an entity. It may leave fire where
+    # the block was.
     for b, block in enumerate(BLOCKS[:3]):
         x, z = x0 + 8 + 16 * b, z0 + 72
         ops += [*floor(x, z, block),
