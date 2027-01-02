@@ -365,7 +365,7 @@ fn a_stuck_arrow_runs_its_weapons_hit_block_effects() {
 #[ignore = "daily"]
 fn an_exploding_shot_destroys_the_loot_of_its_own_hit() {
     with_game(|game| {
-        assert!(game.run_command("gamerule mob_drops true"));
+        game.load_server_loot();
         let held =
             "equipment:{mainhand:{id:\"minecraft:stone\",count:1}},drop_chances:{mainhand:2f}";
         let chest = "oak_chest_boat 4.5 200 8.5 {Items:[{Slot:0b,id:\"minecraft:stone\",count:1}]}";
