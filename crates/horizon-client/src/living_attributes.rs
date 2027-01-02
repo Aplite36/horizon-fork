@@ -504,8 +504,12 @@ impl LivingAttributes {
     /// One saved instance per id, including when a load applied several
     /// entries for that attribute. The next lazy rebuild takes the merged one.
     pub(crate) fn remember_instance(&mut self, name: &str, value: &Instance) {
+        self.remember(name, packed_entry(name, value, true));
+    }
+
+    fn remember(&mut self, name: &str, entry: Entry) {
         let mut saved = self.saved.take().map(Vec::from).unwrap_or_default();
-        let mut replacement = Some(packed_entry(name, value, true));
+        let mut replacement = Some(entry);
         saved.retain_mut(|entry| {
             if text(entry.get("id")).as_deref() != Some(name) {
                 return true;
@@ -642,12 +646,7 @@ impl LivingAttributes {
         let out = map.edit(&handle, edit).ok()?;
         if persist {
             let entry = packed_entry(name, map.instance(&handle).ok()?, true);
-            let mut saved = self.saved.take().map(Vec::from).unwrap_or_default();
-            match saved.iter_mut().find(|e| e.named(name)) {
-                Some(t) => *t = entry,
-                None => saved.push(entry),
-            }
-            self.saved = Some(saved.into_boxed_slice());
+            self.remember(name, entry);
         }
         Some(out)
     }

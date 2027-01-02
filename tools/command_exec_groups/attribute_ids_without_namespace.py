@@ -68,9 +68,11 @@ def cases(cmd, setup):
                     'PersistenceRequired:1b,attributes:[{id:"scale",base:2d},{id:"minecraft:scale",base:3d}]}',
                     expect_result=1),
                 cmd(f'/attribute {uuid} scale get 1000', expect_result=3000),
-                cmd(f'/attribute {uuid} scale base set 5'), cmd(f'/data merge entity {uuid} {{Silent:0b}}'),
+                cmd(f'/attribute {uuid} scale base set 5'), cmd(f'/attribute {uuid} max_health base set 40'),
                 cmd(f'/attribute {uuid} scale get 1000', expect_result=5000),
-                cmd(f'/data get entity {uuid} attributes', expect_result=1),
+                cmd(f'/data merge entity {uuid} {{Silent:0b}}'),
+                cmd(f'/attribute {uuid} scale get 1000', expect_result=5000),
+                cmd(f'/execute if data entity {uuid} attributes[{{id:"minecraft:scale"}}]', expect_result=1),
                 *setup(f'/tp {uuid} {x + 8} -200 {z + 8}', f'/kill {uuid}'), {'op': 'tick', 'n': 22}]
     ops += [*setup('/kill @e[type=item]', '/kill @e[type=experience_orb]'), {'op': 'tick', 'n': 2}]
     return ops + setup(f'/fill {x} {y - 1} {z} {x + 15} {y - 1} {z + 15} air', '/tp @s 8.5 230 8.5 0 0',
