@@ -46,7 +46,7 @@ def cases(cmd, setup):
     # One command boards two players, and the second sits behind the first. A rider's saved X and Z are the vehicle's,
     # so a marker shows the seat.
     ops += [{'op': 'second_join'}]
-    for kind in ('oak_boat', 'bamboo_raft'):
+    for kind in ('oak_boat', 'bamboo_raft', 'camel', 'happy_ghast'):
         ops += place + setup('/tp Second 4.5 220 22.5 0 0') + summon(kind, 'rp_v', 8)
         ops += [cmd(f'/execute as @a run ride @s mount {vehicle}')]
         for player in ('@s', 'Second'):

@@ -171,7 +171,8 @@ impl Game<'_> {
         };
         let order = self.boarding_order(vehicle, me, true);
         if let Some(host) = self.lan.as_mut() {
-            host.hub.update_guest(conn, |g| g.vehicle_order = order);
+            host.hub
+                .update_guest(conn, |g| (g.vehicle_order, g.boarded) = (order, true));
         }
     }
 

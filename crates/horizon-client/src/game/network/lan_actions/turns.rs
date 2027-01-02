@@ -1188,7 +1188,7 @@ impl Game<'_> {
             if guest_vehicle.is_none() {
                 (g.vehicle_good, g.vehicle_first_good) = (None, None);
             }
-            let boarded = guest_vehicle.is_some() && g.vehicle != guest_vehicle;
+            let boarded = std::mem::take(&mut g.boarded);
             g.vehicle = guest_vehicle;
             let fell_asleep = bed.is_some() && g.bed.is_none();
             (g.bed, g.sleep_timer, g.spawn) = (bed, guest_sleep_timer, guest_spawn);

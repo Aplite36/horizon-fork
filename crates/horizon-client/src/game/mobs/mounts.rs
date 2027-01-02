@@ -931,6 +931,16 @@ impl Game<'_> {
             self.dismount_mob(id);
         }
     }
+    /// The place of the player in place in `getPassengers` of `vehicle`.
+    fn player_passenger_index(&self, vehicle: u32) -> usize {
+        if let Some(remote) = &self.remote {
+            return remote.passenger_index;
+        }
+        let me = self.lan_acting_entity.unwrap_or(0);
+        (self.seated_passengers(vehicle).iter())
+            .position(|&(_, id, player)| player && id == me)
+            .unwrap_or(0)
+    }
     /// `positionRider`: the player sits on the mount after it moves.
     pub(super) fn position_rider(&mut self) {
         let Some(i) = self.mount_index() else {
@@ -948,7 +958,7 @@ impl Game<'_> {
             // the camel. Its point already carries the camel's own scale.
             // Camel.getPassengerAttachmentPoint uses the passenger's place
             // in getPassengers(): the second rider sits behind the driver.
-            let seat = self.remote.as_ref().map_or(0, |r| r.passenger_index);
+            let seat = self.player_passenger_index(m.id);
             let count = self.seated_passengers(m.id).len().max(1);
             seat_of(
                 m,
@@ -960,7 +970,7 @@ impl Game<'_> {
         };
         if m.species() == Species::HappyGhast {
             // The attachment of the player's seat on the harnessed back.
-            let seat = self.remote.as_ref().map_or(0, |r| r.passenger_index);
+            let seat = self.player_passenger_index(m.id);
             at = seat_of(
                 m,
                 horizon_client::mobs::riders::passenger_attachment_at(m, seat),

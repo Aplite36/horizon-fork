@@ -117,6 +117,12 @@ fn players_boarding_a_boat_in_one_command_take_their_own_seats_and_keep_their_lo
         // The first was alone in the boat when they sat down.
         assert_eq!(z(12), 8.5);
         assert!((z(13) - 7.9).abs() < 1e-6, "{}", z(13));
+        // Off and on again in one turn is a new ride.
+        game.for_player(Target::Guest(13), |g| {
+            g.stop_riding();
+            assert!(g.ride_mount(Target::Player, Target::Boat(42)).is_ok());
+        })
+        .unwrap();
         let sent: Vec<_> = (rx.try_iter())
             .flat_map(|out| match out {
                 Out::Packet(body) => vec![body],
@@ -132,6 +138,6 @@ fn players_boarding_a_boat_in_one_command_take_their_own_seats_and_keep_their_lo
             })
             .collect();
         // `Relative.ROTATION`: Y_ROT and X_ROT, and a zero delta.
-        assert_eq!(sent, [(0.0, 0.0, 8 | 16)]);
+        assert_eq!(sent, [(0.0, 0.0, 8 | 16); 2]);
     });
 }

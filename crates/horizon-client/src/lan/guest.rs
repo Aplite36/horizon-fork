@@ -405,6 +405,8 @@ pub struct Guest {
     /// The last vehicle the player sat on top of (no mob, boat or minecart) and how high it was,
     /// which sets them down once it is removed.
     pub seat_y: Option<(u32, f64)>,
+    /// The player got on a vehicle in the turn that is open now (`ServerPlayer.startRiding`).
+    pub boarded: bool,
     pub sprinting: bool,
     pub fall_flying: bool,
     pub sleeping: bool,
