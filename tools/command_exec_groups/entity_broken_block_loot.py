@@ -25,7 +25,8 @@ def cases(cmd, setup):
     x0, y, z0 = 9728, 240, 9728
     ops = [cmd(f'/forceload add {x0} {z0} {x0 + 95} {z0 + 95}', False),
            {'op': 'wait_chunks', 'chunks': [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(6) for dz in range(6)]}]
-    ops += setup('/gamerule block_drops true', '/gamemode creative @s', f'/tp @s {x0 + 48} {y + 20} {z0 + 48}')
+    ops += setup('/tick unfreeze', '/gamerule block_drops true', '/gamemode creative @s',
+                 f'/tp @s {x0 + 48} {y + 20} {z0 + 48}')
 
     def items(x, z):
         """How many items each kind left there, whatever entities hold them."""
