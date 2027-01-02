@@ -536,7 +536,7 @@ impl Game<'_> {
                 .flatten()
                 .for_each(|stack| self.clean_stack(stack));
             crate::game::minecarts::forget_unreadable_display(&mut c, |t| {
-                self.state_from_nbt(t).is_some()
+                self.state_from_nbt(t).map(|s| self.state_to_nbt(s))
             });
             self.next_entity = id;
             if let Some(state) = transferred {

@@ -310,7 +310,7 @@ mod tests {
             let saved = game.carts[0].to_nbt([0; 4], None);
             let mut loaded = Minecart::from_nbt(&saved, 61, CartKind::Chest).unwrap();
             super::super::minecarts::forget_unreadable_display(&mut loaded, |t| {
-                game.state_from_nbt(t).is_some()
+                game.state_from_nbt(t).map(|s| game.state_to_nbt(s))
             });
             game.carts.push(loaded);
             let loaded = game.minecart(game.entity(61).unwrap()).unwrap();

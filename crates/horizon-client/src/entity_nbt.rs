@@ -550,21 +550,22 @@ pub fn state_to_nbt(registry: &BlockRegistry, state: BlockStateId) -> Tag {
     }
 }
 /// A modern saved entry read tolerantly: a bare block name, or
-/// `{id, properties}` with its string-valued properties. `None` when the
-/// entry carries no readable block name.
+/// `{id, properties}` with its string-valued properties. The name is read as
+/// `Identifier.parse` does. `None` when the entry carries no readable block
+/// name.
 fn modern_name_properties(tag: &Tag) -> Option<(String, Vec<(String, String)>)> {
-    match tag {
-        Tag::String(name) => Some((name.to_string_lossy(), Vec::new())),
+    let (name, properties) = match tag {
+        Tag::String(name) => (name, Vec::new()),
         _ => {
             let Tag::String(name) = tag.get("id")? else {
                 return None;
             };
-            Some((
-                name.to_string_lossy(),
-                horizon_world::registry::string_properties(tag, "properties"),
-            ))
+            let properties = horizon_world::registry::string_properties(tag, "properties");
+            (name, properties)
         }
-    }
+    };
+    let name = horizon_core::identifier::Identifier::parse(&name.to_string_lossy()).ok()?;
+    Some((name.to_string(), properties))
 }
 /// `BlockState.CODEC` read back: a block name or `{id, properties}` (or the
 /// legacy `{Name, Properties}`), resolved with

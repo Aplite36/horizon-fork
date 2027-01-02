@@ -2205,6 +2205,26 @@ fn block_state_readers_keep_valid_properties_beside_invalid_ones() {
 }
 
 #[test]
+fn block_state_readers_fill_in_a_missing_namespace() {
+    let registry = falling_decode_registry();
+    let gravel = registry.default_state("minecraft:gravel");
+    assert!(gravel.is_some());
+    for name in ["gravel", ":gravel", "minecraft:gravel"] {
+        for state in [string(name), Tag::compound([("id", string(name))])] {
+            assert_eq!(state_from_nbt(&registry, &state), gravel, "{state:?}");
+        }
+    }
+    // Vanilla reads no block from an invalid identifier or from the old `Name` form.
+    for state in [
+        string("Gravel"),
+        string("gravel[]"),
+        Tag::compound([("Name", string("gravel"))]),
+    ] {
+        assert_eq!(state_from_nbt(&registry, &state), None, "{state:?}");
+    }
+}
+
+#[test]
 fn falling_block_round_trip_keeps_impact_distance_and_settings() {
     let state = Tag::compound([("Name", string("minecraft:damaged_anvil"))]);
     let position = Vec3::new(3.5, 100.0, -7.5);

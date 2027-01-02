@@ -330,13 +330,12 @@ pub fn shown_unless_air(
 }
 /// `readAdditionalSaveData`'s `input.read("DisplayState", CODEC)` is empty
 /// when the state does not decode: the cart forgets it (and no longer saves it).
+/// One that decodes is kept as `read` returns it, the form the cart saves.
 pub fn forget_unreadable_display(
     c: &mut Minecart,
-    resolves: impl Fn(&horizon_core::nbt::Tag) -> bool,
+    read: impl Fn(&horizon_core::nbt::Tag) -> Option<horizon_core::nbt::Tag>,
 ) {
-    if c.custom_display.as_ref().is_some_and(|t| !resolves(t)) {
-        c.custom_display = None;
-    }
+    c.custom_display = c.custom_display.as_ref().and_then(read);
 }
 
 /// The carts' and mobs' boxes for one tick's cart pushes (`push_from_cart`,

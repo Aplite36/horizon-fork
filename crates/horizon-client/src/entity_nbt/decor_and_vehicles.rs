@@ -47,15 +47,11 @@ pub fn falling_block_from_nbt(tag: &Tag) -> Option<(Tag, Vec3, Vec3, i32, f64)> 
 }
 
 /// `FallingBlockEntity.readAdditionalSaveData` uses the modern state codec,
-/// resolved with [`BlockRegistry::tolerant_state_id`] after normalizing the
-/// block name as an identifier. Sand is kept only for a missing or
-/// unparseable state or one naming an unknown block.
+/// resolved with [`BlockRegistry::tolerant_state_id`]. Sand is kept only for
+/// a missing or unparseable state or one naming an unknown block.
 pub fn falling_state_from_nbt(registry: &BlockRegistry, tag: &Tag) -> Option<BlockStateId> {
     modern_name_properties(tag)
         .and_then(|(name, properties)| {
-            let name = horizon_core::identifier::Identifier::parse(&name)
-                .ok()?
-                .to_string();
             let properties: Vec<(&str, &str)> = properties
                 .iter()
                 .map(|(key, value)| (key.as_str(), value.as_str()))
