@@ -31,7 +31,7 @@ fn item_modify_fills_in_the_text_of_names_and_lore() {
             serde_json::json!({"type": "set_name", "entity": "this", "name": {"selector": "@s"}}),
         ),
         (
-            "tags/item_modifier/test:all".into(),
+            "tags/test:item_modifier/all".into(),
             serde_json::json!({"values": ["test:named"]}),
         ),
     ]
