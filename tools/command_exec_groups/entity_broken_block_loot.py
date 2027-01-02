@@ -36,6 +36,7 @@ def cases(cmd, setup):
                      f'/fill {x - 4} {y} {z - 4} {x + 4} {y + 4} {z + 4} air strict',
                      f'/setblock {x} {y} {z} {block} strict')
 
+    # A fireball and an anchor may leave fire there, so the checks are that the block is gone.
     for decay in ('false', 'true'):
         ops += setup(*(f'/gamerule {rule}_explosion_drop_decay {decay}' for rule in RULES))
         for b, block in enumerate(BLOCKS):
@@ -45,7 +46,7 @@ def cases(cmd, setup):
                         *setup(f'/summon {kind} {x + 1}.9 {y} {z}.5 {{{fields}}}')]
                 if kind == 'end_crystal':
                     ops += setup(f'/damage @e[type=end_crystal,x={x},y={y},z={z},distance=..4,limit=1] 1')
-                ops += [{'op': 'tick', 'n': 6}, cmd(f'/execute if block {x} {y} {z} air'), *items(x, z)]
+                ops += [{'op': 'tick', 'n': 6}, cmd(f'/execute unless block {x} {y} {z} {block}'), *items(x, z)]
     # `RespawnAnchorBlock.explode`, clicked by the player: an explosion without an entity.
     for b, block in enumerate(BLOCKS[:3]):
         x, z = x0 + 8 + 16 * b, z0 + 72
@@ -53,7 +54,7 @@ def cases(cmd, setup):
                 *setup(f'/setblock {x + 1} {y} {z} respawn_anchor[charges=4] strict',
                        f'/tp @s {x + 1}.5 {y + 2} {z + 2}.5'),
                 {'op': 'use_block', 'pos': [x + 1, y, z], 'face': 1}, {'op': 'tick', 'n': 4},
-                cmd(f'/execute if block {x} {y} {z} air'), *items(x, z)]
+                cmd(f'/execute unless block {x} {y} {z} {block}'), *items(x, z)]
     ops += setup(f'/tp @s {x0 + 48} {y + 20} {z0 + 48}')
     # A hurt wither breaks the blocks it touches 20 ticks later.
     for b, block in enumerate(BLOCKS):
@@ -63,7 +64,7 @@ def cases(cmd, setup):
         ops += [*floor(x, z, block),
                 *setup(f'/summon wither {x + 1}.5 {y} {z}.5 {{UUID:[I;{TAG},1,{b},1],Silent:1b,attributes:[{still}]}}',
                        f'/damage {wither} 1 generic'),
-                {'op': 'tick', 'n': 24}, cmd(f'/execute if block {x} {y} {z} air'), *items(x, z),
+                {'op': 'tick', 'n': 24}, cmd(f'/execute unless block {x} {y} {z} {block}'), *items(x, z),
                 *setup(f'/kill {wither}'), {'op': 'tick', 'n': 22}, *setup('/kill @e[type=!player]')]
     return [*ops, *setup(*(f'/gamerule {rule}_explosion_drop_decay {"false" if rule == "tnt" else "true"}'
                            for rule in RULES),
