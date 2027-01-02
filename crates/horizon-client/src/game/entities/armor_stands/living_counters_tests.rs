@@ -312,3 +312,36 @@ fn a_sweep_pushes_a_stand_by_its_resistance_and_lights_it() {
         assert_eq!(a.fire_ticks, 160);
     }
 }
+
+/// `Player.attack`: Knockback II pushes a standing stand 1 along the view and 0.4 up, and Fire
+/// Aspect II burns it for 160 ticks. A hit whose damage Weakness takes away does nothing.
+#[test]
+#[ignore = "daily"]
+fn a_direct_hit_pushes_and_lights_a_stand_unless_it_deals_no_damage() {
+    for (weak, push, fire) in [(false, [0.0, 0.4, 1.0], 160), (true, [0.0; 3], 0)] {
+        let mut resources = None;
+        let mut game = game(&mut resources);
+        assert!(game.run_command("summon armor_stand 14.5 200 16.5"));
+        for _ in 0..2 {
+            game.tick_armor_stands().unwrap();
+        }
+        assert!(game.armor_stands[0].on_ground);
+        game.armor_stands.update(0, |a| a.velocity = Vec3::ZERO);
+        if weak {
+            assert!(game.run_command("effect give @s weakness infinite"));
+        }
+        let mut stick = horizon_client::items::ItemStack::new("minecraft:stick", 1);
+        stick.enchant("minecraft:fire_aspect", 2);
+        stick.enchant("minecraft:knockback", 2);
+        game.inventory[game.selected] = Some(stick);
+        game.attack_ticks = 100;
+        assert!(game.strike_armor_stand(0));
+        let stand = &game.armor_stands[0];
+        let moved = [stand.velocity.x, stand.velocity.y, stand.velocity.z];
+        assert!(
+            moved.iter().zip(push).all(|(a, b)| (a - b).abs() < 1e-6),
+            "{moved:?}"
+        );
+        assert_eq!(stand.fire_ticks, fire);
+    }
+}

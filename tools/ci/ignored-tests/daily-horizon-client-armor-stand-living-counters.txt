@@ -1,4 +1,5 @@
 horizon-client game::armor_stands::living_counters_tests::a_capped_stand_resting_with_endless_freezing_wakes_when_cleared lib daily resources
+horizon-client game::armor_stands::living_counters_tests::a_direct_hit_pushes_and_lights_a_stand_unless_it_deals_no_damage lib daily resources
 horizon-client game::armor_stands::living_counters_tests::a_dying_stand_does_not_refill_air lib daily resources
 horizon-client game::armor_stands::living_counters_tests::a_fall_flying_stand_counts_glide_ticks_until_it_cannot_glide lib daily resources
 horizon-client game::armor_stands::living_counters_tests::a_stand_advances_its_living_counters_and_rests_when_they_settle lib daily resources

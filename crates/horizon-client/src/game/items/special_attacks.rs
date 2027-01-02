@@ -39,6 +39,10 @@ impl Game<'_> {
         kind: &str,
         at: Vec3,
     ) {
+        // 1.8.9's stands, boats and minecarts do not catch fire from a hit.
+        if self.legacy_rules() {
+            return;
+        }
         let seconds = self.ignite_seconds_on(weapon, kind, Some([at.x, at.y, at.z]));
         if seconds > 0.0 {
             self.ignite_target(target, (seconds * 20.0) as i16);

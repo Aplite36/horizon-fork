@@ -1846,16 +1846,14 @@ impl Game<'_> {
             self.anger_piglins(true);
         }
         self.vehicle_attack_sounds(area, sweep, magic.then_some(id));
-        if damage > 0.0
-            && let Some(destroyed) = hurt
-        {
+        if damage > 0.0 && hurt.is_some() {
             self.set_player_hurt_target(None);
             let (knockback, _) =
                 self.extra_knockback(&kind, Some([victim.x, victim.y, victim.z]), scale);
             if knockback > 0.0 {
                 // Player.causeExtraKnockback uses Entity.push for a boat,
                 // not LivingEntity.knockback (no resistance or velocity halving).
-                if !destroyed {
+                if let Some(i) = self.boats.iter().position(|b| b.id as i32 == id) {
                     let push = self.extra_push(knockback);
                     self.boats
                         .update(i, |b| b.velocity = b.velocity.add_vector(push));

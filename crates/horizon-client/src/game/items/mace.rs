@@ -818,9 +818,7 @@ impl Game<'_> {
         if self.res.items().weapon_damage(&stack).is_some() {
             self.award_stat("used", &stack.item, 1);
         }
-        if let Spared::Stand(id) = target
-            && !self.legacy_rules()
-        {
+        if let Spared::Stand(id) = target {
             self.weapon_ignites(&stack, Target::Stand(id), kind, center);
         }
         self.post_attack_bursts(
