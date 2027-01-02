@@ -9,6 +9,7 @@ GROUP = "items of a player's direct hit"
 
 ITEMS = ('dirt', 'stone', 'diamond', 'apple')
 OWNER = 33150
+GHAST = 'Health:100f,attributes:[{id:"minecraft:max_health",base:100d}]'
 # Name, shot, its saved fields, the victim's maximum health.
 SHOTS = [
     ('fireball', 'fireball', 'Motion:[1.5d,0d,0d]', 1),
@@ -16,7 +17,8 @@ SHOTS = [
     ('blue skull', 'wither_skull', 'dangerous:1b,Motion:[1.5d,0d,0d]', 1),
     ('fireball of a cow', 'fireball', f'Owner:{uuid_tag(OWNER)},Motion:[1.5d,0d,0d]', 1),
     ('skull of a cow', 'wither_skull', f'Owner:{uuid_tag(OWNER)},Motion:[1.5d,0d,0d]', 1),
-    ('fireball sent back by a player', 'fireball', 'Motion:[1.5d,0d,0d]', 1),
+    # It reaches the ghast too, which dies of a fireball that a player sent back (`Ghast.isReflectedFireball`).
+    ('fireball sent back by a player', 'fireball', 'ExplosionPower:3b,Motion:[1.5d,0d,0d]', 1),
     ('skull sent back by a player', 'wither_skull', 'Motion:[1.5d,0d,0d]', 1),
     # The direct hit leaves the player alive and the explosion, at the feet, kills: these items drop after it.
     ('fireball that kills by its explosion', 'fireball', 'ExplosionPower:3b,Motion:[1.5d,0d,0d]', 7),
@@ -40,7 +42,8 @@ def cases(cmd, setup):
             ops += arena(setup, 33111 + n + 20 * keep, player='2.5 216 2.5', second='10.5 210 8.5')
             ops += setup(
                 f'/fill 0 {FLOOR} 0 15 {FLOOR} 15 bedrock', '/gamemode spectator Player',
-                f'/summon cow 2.5 210 13.5 {{UUID:{uuid_tag(OWNER)},NoAI:1b,Health:2f}}',
+                f'/summon ghast 10.5 210 11.6 {{UUID:{uuid_tag(OWNER)},NoAI:1b,{GHAST}}}' if 'fireball sent back' in name
+                else f'/summon cow 2.5 210 13.5 {{UUID:{uuid_tag(OWNER)},NoAI:1b,Health:2f}}',
                 '/scoreboard players reset * deaths', '/scoreboard players reset * by_cow',
                 *(f'/item replace entity Second hotbar.{slot} with {item} 8' for slot, item in enumerate(ITEMS)),
                 '/experience set Second 5 levels',
