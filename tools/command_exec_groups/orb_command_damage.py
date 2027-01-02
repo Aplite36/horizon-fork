@@ -50,5 +50,15 @@ def cases(cmd, setup):
     scene('', (f'1 minecraft:mob_attack by {COW}', f'4 minecraft:mob_attack by {COW}'))
     ops += setup('/gamerule mob_griefing true', '/gamemode creative')
     scene('Invulnerable:1b', ('1', f'1 minecraft:player_attack by {ME}', f'4 minecraft:player_attack by {ME}'))
+    # An orb that goes lets go of its rider before the next command.
+    n += 1
+    uuid = f'0000a0b0-0000-0000-0000-{n:012x}'
+    ops += [*setup(f'/tp @s {X + 8}.5 {Y} {Z + 5}.5'),
+            cmd(f'/summon experience_orb {X + 8}.5 {Y} {Z + 8}.5 {{UUID:[I;{0xa0b0},0,0,{n}],Tags:["{TAG}"],'
+                f'NoGravity:1b,Value:{n}}}', expect_result=1),
+            cmd(f'/ride @s mount {uuid}', expect_result=1), cmd(f'/damage {uuid} 4', expect_result=1),
+            cmd('/execute on vehicle run say riding'), cmd(f'/damage {uuid} 1', expect_result=1),
+            cmd('/execute on vehicle run say riding'), cmd('/ride @s dismount')]
+    ops += setup('/tp @s 8.5 230 8.5 0 0')
     return ops + setup(f'/kill @e[tag={TAG}]', f'/scoreboard objectives remove {TAG}', '/tick unfreeze',
                        f'/forceload remove {X} {Z}')

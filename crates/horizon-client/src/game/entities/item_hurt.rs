@@ -102,8 +102,9 @@ impl Game<'_> {
             return false;
         };
         if self.orbs[index].hurt(amount) {
-            self.orbs.remove(index);
+            let gone = self.orbs.remove(index);
             self.score_destroyed_vehicle_once(id);
+            self.dismount_removed_passengers(id, Some(gone.position.y));
         }
         true
     }
