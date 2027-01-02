@@ -1,0 +1,1 @@
+horizon-client game::fireworks::impact::tests::a_rocket_breaks_the_stand_it_hits_unless_a_mod_refuses lib daily resources

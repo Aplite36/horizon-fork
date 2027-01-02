@@ -1,7 +1,7 @@
 //! Real rocket tick coverage for impact payloads and canceled explosions.
 use super::*;
 use crate::game::native_projectiles::impact_probe::{Action, point, with_probe};
-use horizon_client::mobs::Mob;
+use horizon_client::{entities::ArmorStand, mobs::Mob};
 
 fn launch(game: &mut Game<'_>, lifetime: i32) {
     let mut r = Rocket::remote(71, Vec3::new(0.5, 64.5, 0.5), Vec3::new(4.0, 0.0, 0.0));
@@ -115,6 +115,41 @@ fn a_rider_rocket_misses_the_whole_vehicle_tree_until_it_leaves_it() {
         assert!(game.rockets.is_empty());
         assert!(game.mobs[1].health < 10.0);
     });
+}
+
+/// A shot rocket goes off on an armor stand and breaks it, and the rocket behind it meets
+/// nothing in the same tick. A mod that keeps the stand from harm keeps it from the blast.
+#[test]
+#[ignore = "daily"]
+fn a_rocket_breaks_the_stand_it_hits_unless_a_mod_refuses() {
+    use mod_api::{EntityInvulnerabilityCheckEvent, Hooks, LevelSide};
+    struct Refuse(bool);
+    #[mod_api::__subscriptions]
+    impl Hooks for Refuse {
+        fn entity_invulnerability_check(
+            &self,
+            _: LevelSide<'_>,
+            event: &mut EntityInvulnerabilityCheckEvent<'_>,
+        ) {
+            event.invulnerable |= self.0;
+        }
+    }
+    for refuse in [false, true] {
+        let entry = mod_api::ModEntry::new("stand_blast", Box::new(Refuse(refuse)));
+        mod_platform::testing::with_mods(vec![entry].into(), || {
+            crate::game::native_entity_refs::tests::with_game(|game| {
+                game.armor_stands
+                    .push(ArmorStand::new(72, Vec3::new(3.0, 64.0, 0.5), 0.0));
+                launch(game, 100);
+                launch(game, 100);
+                game.rockets[1].id = 73;
+                game.tick_rockets();
+                assert_eq!(game.armor_stands.len(), usize::from(refuse));
+                let left: Vec<u32> = game.rockets.iter().map(|r| r.id).collect();
+                assert_eq!(left, if refuse { vec![] } else { vec![73] });
+            });
+        });
+    }
 }
 
 #[test]

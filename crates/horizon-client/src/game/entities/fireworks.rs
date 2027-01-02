@@ -43,6 +43,21 @@ pub(super) fn blast_damage(damage: f32, from: Vec3, to: Vec3) -> f32 {
     let distance = f64::from(x * x + y * y + z * z).sqrt() as f32;
     damage * ((5.0 - f64::from(distance)) / 5.0).sqrt() as f32
 }
+/// Whether the blast at `from` hurts an entity with its feet at `feet`: within
+/// 5 blocks, and the rocket sees the feet or the middle
+/// (`ClipContext.Block.COLLIDER`, no fluids).
+fn blast_reaches(
+    world: &horizon_client::mobs::MobWorld<'_>,
+    from: Vec3,
+    feet: Vec3,
+    height: f64,
+) -> bool {
+    from.distance_squared(feet) <= 25.0
+        && (0..2).any(|step| {
+            let to = Vec3::new(feet.x, feet.y + height * 0.5 * f64::from(step), feet.z);
+            world.clear_between(from, to, false)
+        })
+}
 /// `FireworkRocketEntity(Level, double, double, double, ItemStack)`, after the UUID:
 /// the motion's two triangles, then the lifetime's two `nextInt`s, all from `random`.
 fn rocket_draws(random: &mut horizon_core::random::LegacyRandom, flight: u8) -> (Vec3, i32) {
@@ -394,11 +409,12 @@ impl Game<'_> {
     }
     pub(in crate::game) fn tick_rockets(&mut self) {
         self.native_rocket_sizes();
-        let targets = if self.rockets.is_empty() {
+        let mut targets = if self.rockets.is_empty() {
             Vec::new()
         } else {
             self.rocket_targets()
         };
+        let mut stands = self.armor_stands.stamp();
         let ticking = self.entity_ticking_area();
         let hears_impacts = !self.rockets.is_empty() && self.native_hears_impacts();
         let mut i = 0;
@@ -409,6 +425,11 @@ impl Game<'_> {
                 self.rockets[i].previous = at;
                 i += 1;
                 continue;
+            }
+            // An earlier rocket's blast can break a stand.
+            if stands != self.armor_stands.stamp() {
+                stands = self.armor_stands.stamp();
+                targets = self.rocket_targets();
             }
             let join = self.rockets[i].join;
             let mut r = self.rockets.extract(join).unwrap();
@@ -692,22 +713,8 @@ impl Game<'_> {
                 let world = self.mob_world_base(&[]);
                 self.mobs
                     .iter()
-                    .filter_map(|m| {
-                        let d2 = (m.position.x - from.x).powi(2)
-                            + (m.position.y - from.y).powi(2)
-                            + (m.position.z - from.z).powi(2);
-                        // Line of sight to the feet or the middle of the mob.
-                        let sees = d2 <= 25.0
-                            && (0..2).any(|step| {
-                                let to = Vec3::new(
-                                    m.position.x,
-                                    m.position.y + f64::from(m.height()) * 0.5 * f64::from(step),
-                                    m.position.z,
-                                );
-                                world.clear_between(from, to, false)
-                            });
-                        sees.then(|| (m.id, blast_damage(damage, from, m.position)))
-                    })
+                    .filter(|m| blast_reaches(&world, from, m.position, f64::from(m.height())))
+                    .map(|m| (m.id, blast_damage(damage, from, m.position)))
                     .collect()
             };
             // damageSources().fireworks(this, getOwner()): a guest's rocket
@@ -736,6 +743,7 @@ impl Game<'_> {
             } else {
                 self.rocket_hurt_mobs(r.id, &hits, owner, at);
             }
+            self.rocket_blast_stands(r);
             // The dragon is a living entity of its own, not one of `mobs`.
             let reach = r.bounds().inflate(Vec3::new(5.0, 5.0, 5.0));
             let by = (owner == Some(Who::Player)).then(|| {
@@ -798,6 +806,56 @@ impl Game<'_> {
             }
         }
     }
+    /// `FireworkRocketEntity.dealExplosionDamage` on the armor stands it
+    /// reaches: `ArmorStand.hurtServer` breaks on any `#is_explosion` source.
+    fn rocket_blast_stands(&mut self, r: &Rocket) {
+        use super::commands::Target;
+        const FIREWORKS: &str = "minecraft:fireworks";
+        let from = r.position;
+        let reached: Vec<u32> = {
+            let world = self.mob_world_base_without_teams(&[]);
+            self.armor_stands
+                .iter()
+                .filter(|a| {
+                    let bounds = a.bounds();
+                    let height = bounds.max_position().y - bounds.min_position().y;
+                    blast_reaches(&world, from, a.position, height)
+                })
+                .map(|a| a.id)
+                .collect()
+        };
+        if reached.is_empty() {
+            return;
+        }
+        let causing = match (self.rocket_player(r), r.owner) {
+            (Some(conn), _) => Some(conn.map_or(Target::Player, Target::Guest)),
+            (None, Some(Who::Mob(id))) => Some(Target::Mob(id)),
+            (None, _) => r
+                .owner_uuid
+                .and_then(|uuid| {
+                    self.target_by_uuid(horizon_client::lan::playerdata::ints_uuid(uuid))
+                })
+                .filter(|&owner| self.target_level(owner) == self.dim),
+        };
+        let source = horizon_client::health::HurtSource {
+            damage_type: FIREWORKS,
+            causing: causing
+                .and_then(|owner| self.network_entity_id(owner))
+                .unwrap_or(0),
+            direct: r.id as i32,
+            position: Some([from.x, from.y, from.z]),
+        };
+        let creative = self.creative_damage_source_id(source.causing);
+        for id in reached {
+            let vanilla = self.saved_refuses_damage(id, FIREWORKS, creative);
+            if !crate::game::entity::damage_level_of!(self, scoped).invulnerability_check(
+                horizon_client::health::Hurting::ArmorStand(id as i32, source),
+                vanilla,
+            ) {
+                self.command_damage_stand(id, FIREWORKS, causing);
+            }
+        }
+    }
     /// The player who shot `r`, by the connection of a guest: from its
     /// `Who::Player` owner, else the saved UUID of a player in this level.
     fn rocket_player(&self, r: &Rocket) -> Option<Option<u32>> {
@@ -834,7 +892,8 @@ impl Game<'_> {
         Some(Who::Mob(g.entity_id as u32))
     }
     /// What a rocket can hit (`Projectile.canHitEntity`): living mobs, the
-    /// dragon's parts and crystals, the player and the guests.
+    /// dragon's parts and crystals, the player, the guests and the pickable
+    /// objects (armor stands, boats, minecarts, TNT, item frames).
     fn rocket_targets(&self) -> Vec<(Who, Aabb)> {
         let mut targets: Vec<(Who, Aabb)> = self
             .mobs
@@ -854,6 +913,7 @@ impl Game<'_> {
                 .map(|(id, b)| (Who::Mob(id), b)),
         );
         targets.extend(self.lan_projectile_targets());
+        targets.extend(self.pickable_object_targets());
         targets
     }
     /// `ProjectileUtil.getHitResultOnMoveVector`: the nearest target on the
