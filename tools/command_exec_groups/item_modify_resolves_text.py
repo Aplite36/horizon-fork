@@ -63,7 +63,10 @@ def cases(cmd, setup):
                      '{type:"set_name",entity:"this"}', f'{{type:"set_custom_data",tag:{data}}}',
                      f'{{type:"set_components",components:{{custom_data:{data}}}}}',
                      f'[{data},{{type:"set_count",count:2}}]',
-                     f'{{type:"filtered",item_filter:{{}},on_pass:{data}}}'):
+                     f'{{type:"filtered",item_filter:{{}},on_pass:{data}}}',
+                     '{type:"sequence",functions:[' * 20 + data + ']}' * 20,
+                     '{type:"set_lore",mode:"append",lore:[{text:"x",hover_event:{action:"show_entity",id:"minecraft:pig",'
+                     'uuid:[I;9,300,70000,0],name:"N"}}]}'):
         ops += fills(f'{{type:"modify_contents",component:"bundle_contents",modifier:{function}}}', 'bundle_contents',
                      item=bundle)
     ops += fills(f'{{type:"set_contents",component:"bundle_contents",entries:[{{type:"item",name:"stone",'

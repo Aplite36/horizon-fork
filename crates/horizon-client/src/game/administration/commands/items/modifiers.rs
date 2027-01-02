@@ -590,7 +590,7 @@ impl Game<'_> {
                     // Every other function is the one a loot table runs.
                     _ if stack.count > 0 => {
                         let mut resolved = m.clone();
-                        self.resolve_nested_texts(&mut resolved, 0);
+                        self.resolve_nested_texts(&mut resolved);
                         self.items().run_modifier_function(
                             &resolved,
                             &mut stack,
@@ -648,26 +648,31 @@ impl Game<'_> {
     }
     /// The loot functions have no entities to resolve with, so the texts of the modifiers inside
     /// a function (`modify_contents`, `set_contents`) resolve before it runs.
-    fn resolve_nested_texts(&mut self, function: &mut serde_json::Value, depth: u32) {
+    fn resolve_nested_texts(&mut self, function: &mut serde_json::Value) {
+        use horizon_world::loot::nesting;
         use serde_json::Value;
-        if depth > 16 {
+        let Some(_level) = nesting::enter() else {
             return;
-        }
+        };
         if let Value::Array(list) = function {
             for function in list {
-                self.resolve_nested_texts(function, depth + 1);
+                self.resolve_nested_texts(function);
             }
             return;
         }
-        if let Value::String(id) = function {
-            let id = horizon_core::identifier::full(id);
-            if let Some(named) = self.fns.store.item_modifiers.get(&*id) {
-                let mut resolved = named.clone();
-                self.resolve_nested_texts(&mut resolved, depth + 1);
-                if self.fns.store.item_modifiers.get(&*id) != Some(&resolved) {
-                    *function = resolved;
+        if function.is_string() {
+            let mut functions = Vec::new();
+            for (id, mut named) in self.items().named_modifiers(function) {
+                let Some(_active) = nesting::follow("modifier", &id) else {
+                    continue;
+                };
+                self.resolve_nested_texts(&mut named);
+                match named {
+                    Value::Array(list) => functions.extend(list),
+                    named => functions.push(named),
                 }
             }
+            *function = serde_json::json!({"type": "sequence", "functions": functions});
             return;
         }
         match &*horizon_core::identifier::full(function["type"].as_str().unwrap_or("")) {
@@ -687,7 +692,7 @@ impl Game<'_> {
             _ => {
                 for key in ["modifier", "functions", "on_pass", "on_fail"] {
                     if let Some(inner) = function.get_mut(key) {
-                        self.resolve_nested_texts(inner, depth + 1);
+                        self.resolve_nested_texts(inner);
                     }
                 }
                 // Loot entries and the entries inside them, which are never named.
@@ -699,7 +704,7 @@ impl Game<'_> {
                         .flatten()
                     {
                         if entry.is_object() {
-                            self.resolve_nested_texts(entry, depth + 1);
+                            self.resolve_nested_texts(entry);
                         }
                     }
                 }

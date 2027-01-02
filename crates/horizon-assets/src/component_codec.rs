@@ -62,6 +62,9 @@ pub fn entity_uuids(tag: &mut Tag) {
                             .iter()
                             .map(|t| match t {
                                 Tag::Int(i) => Some(*i),
+                                // Read from JSON, which has no number types.
+                                Tag::Short(i) => Some((*i).into()),
+                                Tag::Byte(i) => Some((*i).into()),
                                 _ => None,
                             })
                             .collect::<Option<Vec<i32>>>(),

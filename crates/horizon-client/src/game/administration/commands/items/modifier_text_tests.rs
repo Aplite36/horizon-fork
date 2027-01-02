@@ -1,6 +1,7 @@
 use super::*;
 use crate::game::game_tests::tests::server_game;
 use horizon_core::position::BlockPos;
+use horizon_world::loot::{LootData, PackOverlay};
 
 /// What vanilla 26.4.1 gives (the harness group `item modify resolves text`).
 #[test]
@@ -24,12 +25,26 @@ fn item_modify_fills_in_the_text_of_names_and_lore() {
         assert!(game.run_command(command), "{command}");
     }
     let name = "{selector:\"@e[type=pig,distance=..1]\"}";
-    game.fns.store.item_modifiers.insert(
-        "test:named".into(),
-        serde_json::json!({
-            "type": "set_name", "entity": "this", "name": {"selector": "@e[type=pig,distance=..1]"},
-        }),
+    let files = [
+        (
+            "item_modifier/test:named".into(),
+            serde_json::json!({"type": "set_name", "entity": "this", "name": {"selector": "@s"}}),
+        ),
+        (
+            "tags/item_modifier/test:all".into(),
+            serde_json::json!({"values": ["test:named"]}),
+        ),
+    ]
+    .map(|(id, json)| (id, vec![json.to_string().into_bytes()]));
+    let loot = std::sync::Arc::new(
+        LootData::load(
+            &game.options.resources,
+            &PackOverlay::new(&files),
+            game.res.item_defaults(),
+        )
+        .unwrap(),
     );
+    game.items().set_loot_data(&loot);
     let mut modified = |item: &str, function: &str, component: &str| {
         for command in [
             format!("item replace block 4 200 4 container.0 with {item}"),
@@ -70,10 +85,9 @@ fn item_modify_fills_in_the_text_of_names_and_lore() {
     );
     assert_eq!(modified(bundle, &inside(&set_name), "bundle"), ["Hamlet"]);
     assert_eq!(modified(bundle, &inside(&set_lore), "bundle"), ["7", "b"]);
-    assert_eq!(
-        modified(bundle, &inside("\"test:named\""), "bundle"),
-        ["Hamlet"]
-    );
+    for named in ["\"test:named\"", "\"#test:all\""] {
+        assert_eq!(modified(bundle, &inside(named), "bundle"), ["Hamlet"]);
+    }
     // Without an `entity`, the text is stored as it is.
     let kept = format!("{{type:\"set_name\",name:{name}}}");
     assert_ne!(modified("stick", &kept, ""), ["Hamlet"]);
