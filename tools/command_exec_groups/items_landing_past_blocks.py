@@ -19,8 +19,11 @@ FALLS = [
     ('three cactuses', ('cactus',) * 3, 1.07, STONE, ''),
     ('fire, netherite', ('fire',), .5, NETHERITE, ''),
     ('nothing', (), .5, STONE, ''),
-    ('two cactuses, then teleported', ('cactus', 'cactus'), 1.07, STONE, ''),
+    ('two cactuses, then moved', ('cactus', 'cactus'), 1.07, STONE, ''),
+    ('two cactuses, then edited', ('cactus', 'cactus'), 1.07, STONE, ''),
 ]
+# What a command does to the items of the last two falls right after they land.
+LANDED = {len(FALLS) - 2: 'tp @s ~1 ~ ~2', len(FALLS) - 1: 'data merge entity @s {PickupDelay:32766s}'}
 
 
 def cases(cmd, setup):
@@ -42,8 +45,9 @@ def cases(cmd, setup):
     for tick in range(6):
         ops.append({'op': 'tick', 'n': 1})
         if tick == 0:
-            x, z = spots[-1]
-            ops.append(cmd(f'/tp @e[type=item,x={x},y={y0},z={z},distance=..3] {x + 1}.5 {y0} {z + 2}.5', False))
+            for n, command in LANDED.items():
+                x, z = spots[n]
+                ops.append(cmd(f'/execute as @e[type=item,x={x},y={y0},z={z},distance=..3] at @s run {command}', False))
         for x, z in spots:
             near = f'type=item,x={x},y={y0},z={z},distance=..4'
             ops += [cmd(f'/execute if entity @e[{near},nbt={{Health:{health}s}}]') for health in range(1, 6)]
