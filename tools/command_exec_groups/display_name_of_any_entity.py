@@ -1,0 +1,35 @@
+"""`display name of any entity`: the team format of the names that commands show."""
+
+GROUP = 'display name of any entity'
+
+
+def cases(cmd, setup):
+    """`Entity.getDisplayName` formats the name of any entity for its team. `name=` reads `getName`, without it."""
+    x, y, z = 9320, 250, 3008
+    chunk = [[(x >> 4) + dx, (z >> 4) + dz] for dx in range(-2, 3) for dz in range(-2, 3)]
+    ops = [cmd(f'/forceload add {x} {z}', False), {'op': 'wait_chunks', 'chunks': chunk}]
+    ops += setup('/tick freeze', '/team add shown', '/team modify shown prefix "P "', '/team modify shown suffix " S"',
+                 '/team modify shown color red', f'/fill {x - 2} {y - 1} {z - 2} {x + 2} {y - 1} {z + 2} stone')
+    kinds = {
+        'pig': 'NoAI:1b', 'item': 'Item:{id:"stone"}', 'armor_stand': '', 'item_frame': 'Fixed:1b,Facing:1b',
+        'painting': 'variant:"kebab"', 'oak_boat': '', 'minecart': '', 'chest_minecart': '', 'marker': '',
+        'text_display': '', 'interaction': '', 'end_crystal': '', 'tnt': 'fuse:2000', 'cushion': '',
+        'falling_block': 'BlockState:{Name:"sand"}', 'area_effect_cloud': 'Duration:2000', 'evoker_fangs': '',
+        'firework_rocket': 'LifeTime:2000', 'trident': '', 'ominous_item_spawner': 'item:{id:"stone"}',
+        'experience_orb': 'Value:3',
+    }
+    for n, (kind, data) in enumerate(kinds.items(), 1):
+        target = f'@e[type={kind},tag=shown]'
+        for name in ('', 'CustomName:{text:"Bob",italic:true}'):
+            tags = ','.join(filter(None, (f'UUID:[I;9,9,{len(name)},{n}]', 'Tags:["shown"],NoGravity:1b', data, name)))
+            ops += [cmd(f'/summon {kind} {x}.5 {y} {z}.5 {{{tags}}}'), cmd(f'/execute as {target} run say hi'),
+                    cmd(f'/team join shown {target}'), cmd(f'/execute as {target} run say hi'),
+                    cmd('/execute if entity @e[tag=shown,name="P Bob S"]'),
+                    *([cmd('/execute if entity @e[tag=shown,name="Bob"]')] if name else []),
+                    *setup(f'/kill {target}'), {'op': 'tick', 'n': 1}]
+    # An item that the world dropped has no name or UUID of ours.
+    item = f'@e[type=item,x={x},y={y},z={z},distance=..8]'
+    ops += [*setup(f'/setblock {x} {y} {z} oak_planks', f'/setblock {x} {y} {z} air destroy'),
+            cmd(f'/team join shown {item}'), cmd(f'/execute as {item} run say hi')]
+    return [*ops, *setup('/kill @e[type=item]', '/team remove shown', '/tick unfreeze',
+                         f'/fill {x - 2} {y - 1} {z - 2} {x + 2} {y - 1} {z + 2} air', f'/forceload remove {x} {z}')]

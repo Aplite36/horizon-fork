@@ -2,9 +2,9 @@
 //! the mobs command replies (the name as its team shows it, with the
 //! `show_entity` hover and the UUID insertion) and `Nameable.getPlainTextName`
 //! for the selector's `name=`.
-use super::super::Game;
+use super::super::{Game, native_entities::target_id};
 use super::{Target, left_entities::LeftEntity};
-use horizon_client::text::Text;
+use horizon_client::{save::uuid_text, scoreboard::Team, text::Text};
 
 /// `FallingBlockEntity.getTypeName` for a block id.
 pub(super) fn falling_block_name(block: &str) -> Text {
@@ -24,14 +24,7 @@ impl Game<'_> {
             Target::Guest(conn) => self
                 .command_guest(conn)
                 .map_or_else(String::new, |g| g.name.clone()),
-            Target::Mob(id) => self
-                .mobs
-                .iter()
-                .find(|m| m.id == id)
-                .map_or_else(String::new, |m| m.command_name().plain()),
-            Target::Dragon(id) => self.dragon_name(id).plain(),
-            // No other entity's name is team-formatted.
-            other => self.target_name(other).plain(),
+            _ => self.target_bare_name(t).plain(),
         }
     }
     /// `CommandSourceStack.getDisplayName`: the entity the command runs as
@@ -52,15 +45,33 @@ impl Game<'_> {
             return Text::translate("entity.", &[]);
         };
         let name = m.command_name();
-        let shown = match self.mob_team_of(m) {
-            Some(team) => team.formatted_name(name.clone()),
-            None => name.clone(),
-        };
-        let Some(uuid) = self.persist.uuid_of(id) else {
-            return shown;
-        };
         let kind = horizon_client::command::args::normalize(&m.kind.id);
-        with_entity_hover(shown, &kind, uuid, &name)
+        display_name(&name, self.mob_team_of(m), &kind, self.persist.uuid_of(id))
+    }
+    /// `Entity.getDisplayName` of an entity that is no player, mob or dragon,
+    /// as [`mob_command_name`](Self::mob_command_name) for a mob.
+    pub(super) fn other_display_name(&self, t: Target) -> Text {
+        let uuid = self.target_known_uuid(t);
+        // `Entity.getTeam`: the team that lists its UUID.
+        let team = uuid
+            .filter(|_| !self.score.board.teams.is_empty())
+            .and_then(|uuid| self.score.board.players_team(&uuid_text(uuid)));
+        display_name(
+            &self.target_bare_name(t),
+            team,
+            &self.target_type_cow(t),
+            uuid,
+        )
+    }
+    /// The UUID of an entity that is no player, `None` while it has none yet.
+    pub(super) fn target_known_uuid(&self, t: Target) -> Option<[i32; 4]> {
+        match t {
+            // It keeps its UUID with itself.
+            Target::Spawner(id) => (self.ominous_spawners.iter())
+                .find(|s| s.id == id)
+                .map(|s| s.uuid),
+            _ => self.known_uuid_for(target_id(t)?),
+        }
     }
     /// `ItemEntity.getName` of a stack without the entity's own CustomName.
     pub(super) fn item_entity_name(
@@ -102,29 +113,17 @@ impl Game<'_> {
             ),
         }
     }
-    /// `Entity.getName` of a mob, the dragon or an entity whose name no team formats.
-    pub(super) fn target_bare_name(&self, t: Target) -> Text {
-        match t {
-            Target::Mob(id) => self
-                .mob_by_id(id)
-                .map_or_else(Text::empty, |m| m.command_name()),
-            Target::Dragon(id) => self.dragon_name(id),
-            _ => self.target_name(t),
-        }
-    }
     /// `Entity.getDisplayName` of an entity that left its level, with the team it is on now.
     pub(super) fn left_name(&self, left: &LeftEntity) -> Text {
-        let Some(uuid) = left.hover_uuid else {
-            return left.name.clone();
-        };
-        let shown = match self.left_team(left) {
-            Some(team) => team.formatted_name(left.name.clone()),
-            None => left.name.clone(),
-        };
-        with_entity_hover(shown, &left.kind, uuid, &left.name)
+        display_name(
+            &left.name,
+            self.left_team(left),
+            &left.kind,
+            left.hover_uuid,
+        )
     }
     /// `EnderDragon.getName`: its CustomName, else "Ender Dragon".
-    fn dragon_name(&self, id: u32) -> Text {
+    pub(super) fn dragon_name(&self, id: u32) -> Text {
         match self.persist_raw(id).and_then(|r| r.get("CustomName")) {
             Some(c) => {
                 horizon_client::scoreboard::comp_text(&horizon_client::scoreboard::tag_to_json(c))
@@ -138,14 +137,26 @@ impl Game<'_> {
     pub(in crate::game) fn dragon_command_name(&self, id: u32) -> Text {
         let name = self.dragon_name(id);
         // `Entity.getTeam`: the team that lists its UUID (a dragon has no owner).
-        let shown = match self.team_with_owner(id, || None) {
-            Some(team) => team.formatted_name(name.clone()),
-            None => name.clone(),
-        };
-        let Some(uuid) = self.persist.uuid_of(id) else {
-            return shown;
-        };
-        with_entity_hover(shown, "minecraft:ender_dragon", uuid, &name)
+        let team = self.team_with_owner(id, || None);
+        display_name(
+            &name,
+            team,
+            "minecraft:ender_dragon",
+            self.persist.uuid_of(id),
+        )
+    }
+}
+
+/// `Entity.getDisplayName`: `PlayerTeam.formatNameForTeam` of `name`, then the
+/// style of [`with_entity_hover`].
+fn display_name(name: &Text, team: Option<&Team>, kind: &str, uuid: Option<[i32; 4]>) -> Text {
+    let shown = match team {
+        Some(team) => team.formatted_name(name.clone()),
+        None => name.clone(),
+    };
+    match uuid {
+        Some(uuid) => with_entity_hover(shown, kind, uuid, name),
+        None => shown,
     }
 }
 
