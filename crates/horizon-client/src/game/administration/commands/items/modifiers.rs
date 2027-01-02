@@ -405,16 +405,15 @@ impl Game<'_> {
                         if m["name"].is_null() {
                             return Some(stack);
                         }
+                        let name = self.modifier_text(m, &m["name"]);
                         if m["target"].as_str() == Some("item_name") {
-                            let name = horizon_client::scoreboard::json_to_tag(&m["name"]);
                             edit_components(&mut stack, |c| {
                                 c.insert("minecraft:item_name".into(), name);
                             });
                         } else {
-                            // SetNameFunction.run preserves the component when no entity resolver is requested.
                             stack
                                 .data_mut()
-                                .set_loot_name("minecraft:custom_name", &m["name"]);
+                                .set_other("minecraft:custom_name", Some(name));
                         }
                     }
                     "minecraft:set_enchantments" => {
@@ -486,7 +485,7 @@ impl Game<'_> {
                             .as_array()
                             .into_iter()
                             .flatten()
-                            .map(horizon_client::scoreboard::json_to_tag)
+                            .map(|line| self.modifier_text(m, line))
                             .collect();
                         edit_components(&mut stack, |c| {
                             let old: Vec<Tag> = match c.get(&"minecraft:lore".into()) {
@@ -590,10 +589,14 @@ impl Game<'_> {
                     "minecraft:discard" => stack.count = 0,
                     // Every other function is the one a loot table runs.
                     _ if stack.count > 0 => {
-                        self.items()
-                            .run_modifier_function(m, &mut stack, rng, &|condition| {
-                                self.conditions_hold(condition, this, origin)
-                            });
+                        let mut resolved = m.clone();
+                        self.resolve_nested_texts(&mut resolved);
+                        self.items().run_modifier_function(
+                            &resolved,
+                            &mut stack,
+                            rng,
+                            &|condition| self.conditions_hold(condition, this, origin),
+                        );
                         // A failed search keeps the input here too.
                         let before = stack.clone();
                         if !self.search_loot_maps(&mut stack, Some(origin)) {
@@ -605,6 +608,107 @@ impl Game<'_> {
                 (stack.count > 0).then_some(stack)
             }
             _ => stack,
+        }
+    }
+    /// The `text` of a `set_name` or `set_lore` as its component.
+    fn modifier_text(&mut self, function: &serde_json::Value, text: &serde_json::Value) -> Tag {
+        self.resolved_modifier_text(function, text).map_or_else(
+            || horizon_client::scoreboard::json_to_tag(text),
+            |text| horizon_client::scoreboard::component_tag(&text),
+        )
+    }
+    /// `SetNameFunction.createResolver`: with an `entity`, the text resolves for it, from its own
+    /// place in the command's level (`Entity.createCommandSourceStackForNameResolution`). A command
+    /// gives a modifier no entity but `this`, its source. `None` when the text stays as it is.
+    fn resolved_modifier_text(
+        &mut self,
+        function: &serde_json::Value,
+        text: &serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        if function["entity"].as_str() != Some("this") {
+            return None;
+        }
+        let entity = self.source_entity()?;
+        let (position, rotation) = self.beside(entity, |g| {
+            (g.target_position(entity), g.target_rotation(entity))
+        })?;
+        let source = super::execute::Source {
+            entity: Some(entity),
+            pos: position?,
+            rot: rotation,
+            ..self.server_source()
+        };
+        // `LevelBasedPermissionSet.GAMEMASTER`
+        let level = std::mem::replace(&mut self.ui.registries.permission, 2);
+        let resolved = self.with_source(source, |g| g.resolve_stored_component(text.clone()));
+        self.ui.registries.permission = level;
+        Some(horizon_client::scoreboard::canonical_component(
+            &resolved.ok()?,
+        ))
+    }
+    /// The loot functions have no entities to resolve with, so the texts of the modifiers inside
+    /// a function (`modify_contents`, `set_contents`) resolve before it runs.
+    fn resolve_nested_texts(&mut self, function: &mut serde_json::Value) {
+        use horizon_world::loot::nesting;
+        use serde_json::Value;
+        let Some(_level) = nesting::enter() else {
+            return;
+        };
+        if let Value::Array(list) = function {
+            for function in list {
+                self.resolve_nested_texts(function);
+            }
+            return;
+        }
+        if function.is_string() {
+            let mut functions = Vec::new();
+            for (id, mut named) in self.items().named_modifiers(function) {
+                let Some(_active) = nesting::follow("modifier", &id) else {
+                    continue;
+                };
+                self.resolve_nested_texts(&mut named);
+                match named {
+                    Value::Array(list) => functions.extend(list),
+                    named => functions.push(named),
+                }
+            }
+            *function = serde_json::json!({"type": "sequence", "functions": functions});
+            return;
+        }
+        match &*horizon_core::identifier::full(function["type"].as_str().unwrap_or("")) {
+            "minecraft:set_name" if !function["name"].is_null() => {
+                if let Some(name) = self.resolved_modifier_text(function, &function["name"]) {
+                    function["name"] = name;
+                }
+            }
+            "minecraft:set_lore" => {
+                for i in 0..function["lore"].as_array().map_or(0, Vec::len) {
+                    if let Some(line) = self.resolved_modifier_text(function, &function["lore"][i])
+                    {
+                        function["lore"][i] = line;
+                    }
+                }
+            }
+            _ => {
+                for key in ["modifier", "functions", "on_pass", "on_fail"] {
+                    if let Some(inner) = function.get_mut(key) {
+                        self.resolve_nested_texts(inner);
+                    }
+                }
+                // Loot entries and the entries inside them, which are never named.
+                for key in ["entries", "children"] {
+                    for entry in function
+                        .get_mut(key)
+                        .and_then(Value::as_array_mut)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if entry.is_object() {
+                            self.resolve_nested_texts(entry);
+                        }
+                    }
+                }
+            }
         }
     }
     /// `ItemStack.getMaxStackSize`: the max_stack_size component (a removed

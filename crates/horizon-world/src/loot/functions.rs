@@ -376,7 +376,7 @@ impl<'a, R: RandomSource> Context<'a, '_, R> {
                 spec["values"] = f["lore"].clone();
                 // `ItemLore.MAX_LINES`
                 let lines = list_operation_capped(&spec, old, 256, |v| {
-                    horizon_core::json_nbt::json_to_tag(v).unwrap_or(Tag::String("".into()))
+                    text_tag(v).unwrap_or(Tag::String("".into()))
                 });
                 data.set_component(&mut stack, id, Tag::List(lines));
             }

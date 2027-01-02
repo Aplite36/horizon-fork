@@ -635,7 +635,8 @@ impl StackData {
     }
     /// `SetNameFunction.run`: retain a loot name as its original component.
     pub fn set_loot_name(&mut self, id: &str, text: &serde_json::Value) {
-        let tag = horizon_client_core::scoreboard::json_to_tag(text);
+        let mut tag = horizon_client_core::scoreboard::json_to_tag(text);
+        horizon_client_core::scoreboard::entity_uuids(&mut tag);
         self.set_other(id, Some(tag));
     }
     /// Apply an ordered loot component patch without changing its NBT type.

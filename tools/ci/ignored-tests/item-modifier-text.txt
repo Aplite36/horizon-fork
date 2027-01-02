@@ -1,0 +1,1 @@
+horizon-client game::commands::items::modifier_text_tests::item_modify_fills_in_the_text_of_names_and_lore lib daily resources

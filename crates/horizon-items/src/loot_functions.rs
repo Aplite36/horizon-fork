@@ -139,6 +139,13 @@ impl Items {
             .upgrade()
     }
 
+    /// The item modifiers that `name` (an id or a tag) stands for.
+    pub fn named_modifiers(&self, name: &Value) -> Vec<(String, Value)> {
+        let data = self.loot_data();
+        let named = data.iter().flat_map(|data| data.named_modifiers(name));
+        named.map(|(id, f)| (id, f.clone())).collect()
+    }
+
     /// The item function `f` run on `stack` as `/item modify` runs one: its `condition` already
     /// tested, and `holds` answering those inside it. One that throws leaves `stack` as it was.
     pub fn run_modifier_function<R: RandomSource>(

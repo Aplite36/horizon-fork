@@ -30,6 +30,12 @@ pub fn nbt_predicate_tag(value: &Value) -> Option<Tag> {
         _ => json_tag(value),
     }
 }
+/// A text component as NBT.
+pub(super) fn text_tag(text: &Value) -> Option<Tag> {
+    let mut tag = horizon_core::json_nbt::json_to_tag(text).ok()?;
+    horizon_assets::component_codec::entity_uuids(&mut tag);
+    Some(tag)
+}
 pub(super) fn json_tag(value: &Value) -> Option<Tag> {
     Some(match value {
         Value::Null => return None,

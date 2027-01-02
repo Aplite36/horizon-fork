@@ -19,29 +19,7 @@ pub fn uuid_chars(u: [i32; 4]) -> [u8; 36] {
     }
     out
 }
-pub fn uuid_from_text(s: &str) -> Option<[i32; 4]> {
-    let mut hex = [0u8; 32];
-    let mut len = 0;
-    for b in s.bytes() {
-        if b == b'-' {
-            continue;
-        }
-        if !b.is_ascii_hexdigit() || len >= 32 {
-            return None;
-        }
-        hex[len] = b;
-        len += 1;
-    }
-    if len != 32 {
-        return None;
-    }
-    let hex = std::str::from_utf8(&hex).ok()?;
-    let mut out = [0i32; 4];
-    for (i, v) in out.iter_mut().enumerate() {
-        *v = u32::from_str_radix(&hex[i * 8..i * 8 + 8], 16).ok()? as i32;
-    }
-    Some(out)
-}
+pub use horizon_core::text::uuid_from_text;
 
 #[cfg(test)]
 mod tests {

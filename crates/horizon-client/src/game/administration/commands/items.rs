@@ -660,6 +660,8 @@ mod item_entity_contents_tests;
 #[cfg(test)]
 mod modifier_function_tests;
 #[cfg(test)]
+mod modifier_text_tests;
+#[cfg(test)]
 mod mount_chest_tests;
 #[cfg(test)]
 mod projectile_slot_tests;

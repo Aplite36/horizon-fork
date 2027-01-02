@@ -37,6 +37,31 @@ fn java_digit(c: char, radix: u32) -> Option<u32> {
     java_character::digit(u16::try_from(u32::from(c)).ok()?, radix)
 }
 
+/// A UUID as vanilla's four-int form, with or without its dashes.
+pub fn uuid_from_text(s: &str) -> Option<[i32; 4]> {
+    let mut hex = [0u8; 32];
+    let mut len = 0;
+    for b in s.bytes() {
+        if b == b'-' {
+            continue;
+        }
+        if !b.is_ascii_hexdigit() || len >= 32 {
+            return None;
+        }
+        hex[len] = b;
+        len += 1;
+    }
+    if len != 32 {
+        return None;
+    }
+    let hex = std::str::from_utf8(&hex).ok()?;
+    let mut out = [0i32; 4];
+    for (i, v) in out.iter_mut().enumerate() {
+        *v = u32::from_str_radix(&hex[i * 8..i * 8 + 8], 16).ok()? as i32;
+    }
+    Some(out)
+}
+
 /// `UUID.fromString`: signed-long hex groups, masked to UUID field widths.
 pub fn parse_java_uuid(name: &str) -> Option<u128> {
     if name.encode_utf16().count() > 36 {
