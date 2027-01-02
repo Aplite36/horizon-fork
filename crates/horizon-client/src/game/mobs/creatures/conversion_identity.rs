@@ -12,7 +12,7 @@ impl Game<'_> {
         if let Some(credit) = self.last_hurt_by_player.remove(&from) {
             self.last_hurt_by_player.insert(to, credit);
         }
-        self.copy_conversion_tags_and_data(from, to);
+        self.copy_conversion_tags(from, to);
         if let Some(team) = self.conversion_team(from) {
             self.join_conversion_team(to, &team);
             self.leave_conversion_team(from, &team);
@@ -22,37 +22,39 @@ impl Game<'_> {
         // leaves the surviving mob's cooldown in place.
         self.copy_portal_cooldown(from, to);
     }
-    /// `ConversionType.convertCommon`: `from`'s command tags (`entityTags`) and its
-    /// `CUSTOM_DATA` component, both kept in the saved compound. Data `to` already has
-    /// stays: vanilla copies before the join, so a join listener's own write comes last.
-    pub(super) fn copy_conversion_tags_and_data(&mut self, from: u32, to: u32) {
+    /// `ConversionType.convertCommon`: `from`'s command tags (`entityTags`).
+    pub(super) fn copy_conversion_tags(&mut self, from: u32, to: u32) {
         use crate::game::commands::Target;
-        use horizon_core::nbt::Tag;
 
         let tags = self.tags_of(Target::Mob(from));
         if !tags.is_empty() {
             self.set_entity_tags(Target::Mob(to), &tags);
         }
-        let data_of = |id| {
-            let data = self.persist.raw.get(&id)?.get("data")?;
-            matches!(data, Tag::Compound(fields) if !fields.is_empty()).then_some(data)
+    }
+    /// `ConversionType.convertCommon`: `from`'s `CUSTOM_DATA` component. Call it before
+    /// `to` joins, so a join listener sees the data and its own write comes last.
+    pub(in crate::game) fn copy_conversion_data(&mut self, from: u32, to: u32) {
+        use horizon_core::nbt::Tag;
+
+        let data = self.persist.raw.get(&from).and_then(|raw| raw.get("data"));
+        let Some(data @ Tag::Compound(fields)) = data else {
+            return;
         };
-        if let Some(data) = data_of(from)
-            && data_of(to).is_none()
+        if fields.is_empty() {
+            return;
+        }
+        let data = data.clone();
+        if let Tag::Compound(raw) = self
+            .persist
+            .raw
+            .entry(to)
+            .or_insert_with(|| Tag::Compound(Default::default()))
         {
-            let data = data.clone();
-            if let Tag::Compound(raw) = self
-                .persist
-                .raw
-                .entry(to)
-                .or_insert_with(|| Tag::Compound(Default::default()))
-            {
-                raw.insert("data".into(), data);
-            }
-            // The same data as it was saved, for the next save.
-            if let Some(saved) = self.persist.custom.get(&from).cloned() {
-                self.persist.custom.insert(to, saved);
-            }
+            raw.insert("data".into(), data);
+        }
+        // The same data as it was saved, for the next save.
+        if let Some(saved) = self.persist.custom.get(&from).cloned() {
+            self.persist.custom.insert(to, saved);
         }
     }
     /// The scoreboard team `from` belongs to, if any: what `Mob.convertTo`
@@ -391,28 +393,6 @@ mod tests {
                 Ok(Some(7)),
                 "the copied attachment is queryable on the zombie villager"
             );
-        });
-    }
-
-    /// A cured or infected mob joins before the copy, so custom data a join listener
-    /// gave it must win, as it does in vanilla, where the copy comes first.
-    #[test]
-    #[ignore = "daily"]
-    fn custom_data_written_at_the_join_survives_the_conversion() {
-        use crate::game::commands::Target;
-
-        with_game(|game| {
-            let saved = |n| Tag::compound([("data", Tag::compound([("n", Tag::Int(n))]))]);
-            game.persist.raw.insert(600, saved(1));
-            game.persist.raw.insert(601, saved(2));
-            game.transfer_conversion_identity(600, 601);
-            game.transfer_conversion_identity(600, 602);
-            let n = |id| {
-                let data = game.custom_data_of(Target::Mob(id))?;
-                data.get("n").cloned()
-            };
-            assert_eq!(n(601), Some(Tag::Int(2)));
-            assert_eq!(n(602), Some(Tag::Int(1)));
         });
     }
 
