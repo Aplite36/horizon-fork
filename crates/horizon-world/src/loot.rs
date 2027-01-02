@@ -630,7 +630,7 @@ pub use item_helpers::{
 use item_helpers::{canonical_ingredient, int_bounds, slot_in_group, slot_range_equipment};
 mod nbt_path;
 pub use nbt_path::{apply_copy_ops, custom_data_matches, nbt_predicate_tag};
-use nbt_path::{json_tag, tag_merge_into};
+use nbt_path::{json_tag, tag_merge_into, text_tag};
 
 impl LootStack {
     /// The stack's component patch as saved: the modelled fields, then the patch over them.
@@ -679,11 +679,7 @@ impl LootStack {
             );
         }
         for (id, text) in &self.names {
-            put(
-                &mut components,
-                id,
-                horizon_core::json_nbt::json_to_tag(text).unwrap_or(Tag::End),
-            );
+            put(&mut components, id, text_tag(text).unwrap_or(Tag::End));
         }
         for (id, value) in &self.components {
             match value {

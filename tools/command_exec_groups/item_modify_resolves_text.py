@@ -56,6 +56,21 @@ def cases(cmd, setup):
                            (f'{{type:"set_lore",entity:"this",mode:"append",lore:[{texts[6]}]}}', 'lore')):
         ops += fills(f'{{type:"modify_contents",component:"bundle_contents",modifier:{function}}}', 'bundle_contents',
                      item='bundle[bundle_contents=[{id:"stone"}]]')
+    # There a name as an entity writes its hover event, a modifier without a name, and data that is no modifier.
+    bundle = 'bundle[bundle_contents=[{id:"stone"}]]'
+    data = f'{{type:"set_name",entity:"this",name:{texts[0]}}}'
+    for function in (f'{{type:"set_lore",entity:"this",mode:"append",lore:[{texts[0]}]}}',
+                     '{type:"set_name",entity:"this"}', f'{{type:"set_custom_data",tag:{data}}}',
+                     f'{{type:"set_components",components:{{custom_data:{data}}}}}',
+                     f'[{data},{{type:"set_count",count:2}}]',
+                     f'{{type:"filtered",item_filter:{{}},on_pass:{data}}}'):
+        ops += fills(f'{{type:"modify_contents",component:"bundle_contents",modifier:{function}}}', 'bundle_contents',
+                     item=bundle)
+    ops += fills(f'{{type:"set_contents",component:"bundle_contents",entries:[{{type:"item",name:"stone",'
+                 f'modifier:{data}}}]}}', 'bundle_contents', item='bundle')
+    # A source that is in another dimension than the command, which looks for other entities in its own.
+    for text in (*texts[:1], *texts[4:6], texts[7], texts[12]):
+        ops += fills(f'{{type:"set_name",entity:"this",name:{text}}}', 'custom_name', at=' in the_nether')
     ops += [cmd(f'/item replace entity {pig} weapon.offhand with stick', False),
             cmd(f'/execute as {pig} run item replace {target} from entity @s weapon.offhand '
                 f'{{type:"set_name",entity:"this",name:{texts[0]}}}'),

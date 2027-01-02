@@ -590,11 +590,13 @@ impl Game<'_> {
                     // Every other function is the one a loot table runs.
                     _ if stack.count > 0 => {
                         let mut resolved = m.clone();
-                        self.resolve_nested_texts(&mut resolved);
-                        self.items()
-                            .run_modifier_function(&resolved, &mut stack, rng, &|condition| {
-                                self.conditions_hold(condition, this, origin)
-                            });
+                        self.resolve_nested_texts(&mut resolved, 0);
+                        self.items().run_modifier_function(
+                            &resolved,
+                            &mut stack,
+                            rng,
+                            &|condition| self.conditions_hold(condition, this, origin),
+                        );
                         // A failed search keeps the input here too.
                         let before = stack.clone();
                         if !self.search_loot_maps(&mut stack, Some(origin)) {
@@ -646,33 +648,62 @@ impl Game<'_> {
     }
     /// The loot functions have no entities to resolve with, so the texts of the modifiers inside
     /// a function (`modify_contents`, `set_contents`) resolve before it runs.
-    fn resolve_nested_texts(&mut self, value: &mut serde_json::Value) {
+    fn resolve_nested_texts(&mut self, function: &mut serde_json::Value, depth: u32) {
         use serde_json::Value;
-        match value {
-            Value::Array(list) => list.iter_mut().for_each(|v| self.resolve_nested_texts(v)),
-            Value::Object(_) => {
-                match &*horizon_core::identifier::full(value["type"].as_str().unwrap_or("")) {
-                    "minecraft:set_name" => {
-                        if let Some(name) = self.resolved_modifier_text(value, &value["name"]) {
-                            value["name"] = name;
-                        }
+        if depth > 16 {
+            return;
+        }
+        if let Value::Array(list) = function {
+            for function in list {
+                self.resolve_nested_texts(function, depth + 1);
+            }
+            return;
+        }
+        if let Value::String(id) = function {
+            let id = horizon_core::identifier::full(id);
+            if let Some(named) = self.fns.store.item_modifiers.get(&*id) {
+                let mut resolved = named.clone();
+                self.resolve_nested_texts(&mut resolved, depth + 1);
+                if self.fns.store.item_modifiers.get(&*id) != Some(&resolved) {
+                    *function = resolved;
+                }
+            }
+            return;
+        }
+        match &*horizon_core::identifier::full(function["type"].as_str().unwrap_or("")) {
+            "minecraft:set_name" if !function["name"].is_null() => {
+                if let Some(name) = self.resolved_modifier_text(function, &function["name"]) {
+                    function["name"] = name;
+                }
+            }
+            "minecraft:set_lore" => {
+                for i in 0..function["lore"].as_array().map_or(0, Vec::len) {
+                    if let Some(line) = self.resolved_modifier_text(function, &function["lore"][i])
+                    {
+                        function["lore"][i] = line;
                     }
-                    "minecraft:set_lore" => {
-                        let lines = value["lore"].as_array().cloned().unwrap_or_default();
-                        for (i, line) in lines.iter().enumerate() {
-                            if let Some(line) = self.resolved_modifier_text(value, line) {
-                                value["lore"][i] = line;
-                            }
-                        }
+                }
+            }
+            _ => {
+                for key in ["modifier", "functions", "on_pass", "on_fail"] {
+                    if let Some(inner) = function.get_mut(key) {
+                        self.resolve_nested_texts(inner, depth + 1);
                     }
-                    _ => {
-                        for v in value.as_object_mut().into_iter().flat_map(|o| o.values_mut()) {
-                            self.resolve_nested_texts(v);
+                }
+                // Loot entries and the entries inside them, which are never named.
+                for key in ["entries", "children"] {
+                    for entry in function
+                        .get_mut(key)
+                        .and_then(Value::as_array_mut)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if entry.is_object() {
+                            self.resolve_nested_texts(entry, depth + 1);
                         }
                     }
                 }
             }
-            _ => {}
         }
     }
     /// `ItemStack.getMaxStackSize`: the max_stack_size component (a removed

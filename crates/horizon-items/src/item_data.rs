@@ -642,12 +642,7 @@ impl StackData {
     /// Apply an ordered loot component patch without changing its NBT type.
     /// None removes the component. Trim retains its modelled representation.
     pub fn set_loot_component(&mut self, id: &str, value: &Option<Tag>) {
-        let mut tag = value.clone();
-        if id == "minecraft:lore"
-            && let Some(lines) = &mut tag
-        {
-            horizon_client_core::scoreboard::entity_uuids(lines);
-        }
+        let tag = value.clone();
         match id {
             // `set_banner_pattern` (and `set_components`) write the layers a
             // banner or shield wears; the renderer and the tooltip read them
