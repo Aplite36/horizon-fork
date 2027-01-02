@@ -618,6 +618,9 @@ mod wolf_live_anger_tests;
 mod boat_passenger_tree_tests;
 
 #[cfg(test)]
+mod riding_player_tests;
+
+#[cfg(test)]
 mod loot_table_tests;
 
 #[cfg(test)]

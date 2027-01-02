@@ -171,6 +171,32 @@ impl Game<'_> {
         }
     }
 
+    /// `ServerPlayer.startRiding` for the player in place, now on the boat, minecart or mob `vehicle`:
+    /// `positionRider`, then the teleport to the seat. [`Self::board_seat`] does it on other vehicles.
+    pub(in crate::game) fn take_boarded_seat(&mut self, vehicle: u32) {
+        let below = self.rider_attachment();
+        let seat = if let Some(i) = self.boats.iter().position(|b| b.id == vehicle) {
+            let index = usize::from(self.ridden_by_guest(vehicle));
+            Some(self.boat_seat(i, index, below))
+        } else {
+            (self.carts.iter().find(|c| c.id == vehicle))
+                .map(|c| crate::game::minecarts::player_seat(c.position, below))
+        };
+        if seat.is_none() {
+            self.position_rider();
+        }
+        let Some(player) = self.player.as_mut() else {
+            return;
+        };
+        if let Some(at) = seat {
+            player.position = at;
+            player.fall_distance = 0.0;
+            self.previous_position = at;
+        }
+        player.velocity = Vec3::ZERO;
+        player.teleported = true;
+    }
+
     /// A rider link changed on `vehicle` (`sendEventAndTriggers`). Every
     /// player aboard hears the trigger; a host's turn can fire it now, while
     /// a guest's turn (the hub held by its action) leaves it for

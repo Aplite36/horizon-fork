@@ -1,0 +1,1 @@
+horizon-client game::commands::data::riding_player_tests::a_riding_players_data_has_the_seat_and_the_vehicle_only_they_ride lib daily resources

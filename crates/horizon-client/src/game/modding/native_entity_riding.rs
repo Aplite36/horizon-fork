@@ -683,6 +683,9 @@ impl Game<'_> {
                 // `Entity.startRiding` still succeeds when a reward takes the rider off again.
                 let boarded = self.native_vehicle_id(rider) == Some(vehicle_id);
                 self.trigger_player("minecraft:started_riding");
+                if self.native_vehicle_id(rider) == Some(vehicle_id) {
+                    self.take_boarded_seat(vehicle_id);
+                }
                 return boarded;
             }
             Target::Mob(id) => {

@@ -485,13 +485,19 @@ impl Game<'_> {
         }
         self.level.selected_slot = self.selected as i32;
         let mode = self.mode_id();
-        // The vehicle the player rides (`ServerPlayer.saveParentVehicle`).
-        let others = self
-            .lan
-            .as_ref()
-            .map(|h| self.ridden_by_others(&h.hub.guests, self.dim.id(), None, false))
-            .unwrap_or_default();
-        let vehicle = self.parent_vehicle_tag(self.riding, &others);
+        // The vehicle the window's own player rides (`ServerPlayer.saveParentVehicle`). A server
+        // player's turn has their kept file in `player_extra`, where a ride would outlive itself.
+        let acting = self.lan_acting.is_some();
+        let vehicle = if acting {
+            None
+        } else {
+            let others = self
+                .lan
+                .as_ref()
+                .map(|h| self.ridden_by_others(&h.hub.guests, self.dim.id(), None, false))
+                .unwrap_or_default();
+            self.parent_vehicle_tag(self.riding, &others)
+        };
         // `LivingEntity.deathTime` and `Player.sleepCounter` of the player whose turn it is.
         let death_time = match self.lan_acting {
             Some(conn) => self
@@ -503,7 +509,7 @@ impl Game<'_> {
         };
         let sleep_timer = self.sleep_timer;
         // Only the local player's file is this one's to rewrite.
-        let local = self.serving.is_none() && self.options.dedicated.is_none();
+        let local = !acting && self.serving.is_none() && self.options.dedicated.is_none();
         let level = &mut self.level;
         level.creative = self.creative;
         level.game_mode = mode;
