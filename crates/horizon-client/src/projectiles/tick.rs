@@ -211,11 +211,7 @@ impl Projectile {
             crate::motion::BubbleColumn { drag, surface }.push(&mut self.velocity);
             return;
         }
-        self.velocity.y += match (drag, surface) {
-            (true, _) => -0.03,
-            (false, true) => 0.1,
-            (false, false) => 0.06,
-        };
+        self.velocity.y += projectile_bubble_push(drag, surface);
     }
     /// `applyEffectsFromBlocks`' bubble columns and honey blocks
     /// (`Entity.checkInsideBlocks`): the blocks the box swept through from

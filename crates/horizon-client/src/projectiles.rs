@@ -22,7 +22,7 @@ mod world;
 pub use shulker_bullet::STEPS;
 pub use world::{
     ProjectileWorld, border_bounce, border_stop, clip_including_border, honey_slide,
-    stuck_speed_of, swept_cells,
+    projectile_bubble_push, stuck_speed_of, swept_cells,
 };
 
 /// A new projectile entity's own random: vanilla seeds every entity's random

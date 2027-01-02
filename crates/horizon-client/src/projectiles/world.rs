@@ -55,6 +55,15 @@ pub fn stuck_speed_of(name: &str) -> Option<Vec3> {
         _ => None,
     }
 }
+/// `Projectile.onAboveBubbleColumn` / `onInsideBubbleColumn`: what a bubble column adds to the
+/// vertical motion, unclamped unlike `Entity`'s.
+pub fn projectile_bubble_push(drag: bool, surface: bool) -> f64 {
+    match (drag, surface) {
+        (true, _) => -0.03,
+        (false, true) => 0.1,
+        (false, false) => 0.06,
+    }
+}
 pub trait ProjectileWorld {
     fn clip(&self, from: Vec3, to: Vec3) -> Option<(Vec3, [i32; 3], [i32; 3])>;
     /// [`Self::clip`], and whether its hit is the world border's

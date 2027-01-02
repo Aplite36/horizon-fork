@@ -2,6 +2,7 @@
 //! bobbing, lure and bite timers, open water, hooking mobs, retrieving the
 //! `gameplay/fishing` loot) and `FishingHookRenderer` (bobber and line).
 
+pub mod motion;
 pub mod remote;
 pub mod render;
 pub mod server;
@@ -32,12 +33,15 @@ use horizon_core::{
 use horizon_protocol::entity_data::{Value, serializer};
 use horizon_world::{
     block_collision::BlockCollisionRegistry,
+    entity_move::MovementRecord,
     loot::{LootData, LootPlace},
+    movement_properties::BoundMovementProperties,
     native_load_context::LoopContext,
     registry::BlockRegistry,
 };
 use std::sync::Arc;
 
+pub use motion::{HookMotion, move_hook};
 pub use remote::{
     clear_remote_hooks, client_hook_step, fishing_bobbing_reference, fishing_fallback_reference,
     fishing_tick_reference, hook_block_hit, hook_border_stop, lan_hook_states, remote_hook_data,
@@ -133,6 +137,9 @@ pub struct Hook {
     pub tick_count: i32,
     pub life: i32,
     pub on_ground: bool,
+    /// `Entity.stuckSpeedMultiplier`.
+    pub stuck: Vec3,
+    pub fall_distance: f64,
     pub nibble: i32,
     pub time_until_lured: i32,
     pub time_until_hooked: i32,
@@ -375,6 +382,8 @@ impl Hook {
             tick_count: 0,
             life: 0,
             on_ground: false,
+            stuck: Vec3::ZERO,
+            fall_distance: 0.0,
             nibble: 0,
             time_until_lured: 0,
             time_until_hooked: 0,
@@ -481,6 +490,8 @@ impl Hook {
             tick_count: 0,
             life: 0,
             on_ground: false,
+            stuck: Vec3::ZERO,
+            fall_distance: 0.0,
             nibble: 0,
             time_until_lured: 0,
             time_until_hooked: 0,
@@ -566,6 +577,8 @@ pub struct NpcHook {
     pub velocity: Vec3,
     pub state: State,
     pub on_ground: bool,
+    pub stuck: Vec3,
+    pub fall_distance: f64,
     pub random: EntityRandom,
 }
 
@@ -580,6 +593,8 @@ impl NpcHook {
             velocity,
             state: State::Flying,
             on_ground: false,
+            stuck: Vec3::ZERO,
+            fall_distance: 0.0,
             random: EntityRandom::own(random_source::entity()),
         }
     }
@@ -623,6 +638,8 @@ pub struct RemoteHook {
     pub velocity: Vec3,
     pub state: State,
     pub on_ground: bool,
+    pub stuck: Vec3,
+    pub fall_distance: f64,
     pub lerp: HookLerp,
     pub random: EntityRandom,
 }
@@ -665,6 +682,8 @@ pub fn push_remote_hook(
         velocity,
         state: State::Flying,
         on_ground: false,
+        stuck: Vec3::ZERO,
+        fall_distance: 0.0,
         lerp: HookLerp::default(),
         random: EntityRandom::own(random_source::entity()),
     });
@@ -734,6 +753,7 @@ pub trait FishingHost {
     fn world_mut(&mut self) -> &mut World;
     fn collision_binding(&self) -> &BlockCollisionRegistry;
     fn loop_context(&self) -> &LoopContext;
+    fn movement_properties(&self) -> &BoundMovementProperties;
     fn border_bounds(&self) -> [f64; 4];
     fn facts(&self) -> &BlockFacts;
     fn items(&self) -> &Items;
@@ -853,6 +873,10 @@ pub trait FishingHost {
         velocity: Vec3,
         burning: bool,
     );
+    /// `Entity.sendBubbleColumnParticles`.
+    fn bubble_column_particles(&mut self, top: BlockPos);
+    /// `Entity.updateFallDistanceAndCheckFallDamage` for a bobber still in the air.
+    fn hook_fall_after_move(&self, fall_distance: f64, movement: MovementRecord) -> f64;
     fn discard_guest_hooks_in_chunks(&mut self, chunks: &[Arc<Chunk>]);
     fn track_guest_hooks(&self, dim: Dim, out: &mut States);
     fn controls_boat(&self, id: u32) -> bool;

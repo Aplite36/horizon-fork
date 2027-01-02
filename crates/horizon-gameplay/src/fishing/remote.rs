@@ -3,12 +3,12 @@
 
 use super::server::{catching_fish, use_fishing_rod, water_height};
 use super::{
-    FishingHost, HOOK_PULL_EVENT, Hook, NpcHook, State, bite_impulse, bounds, hook_in,
-    lifting_surface, pull_hooked, push_remote_hook, rebound, remove_remote_hook_from,
+    FishingHost, HOOK_PULL_EVENT, Hook, HookMotion, NpcHook, State, bite_impulse, hook_in,
+    lifting_surface, move_hook, pull_hooked, push_remote_hook, rebound, remove_remote_hook_from,
     synchronized_random,
 };
 use horizon_client::chunk::Chunk;
-use horizon_client::collisions::SceneCollisions;
+use horizon_client::collisions::{PowderSnowSubject, SceneCollisions};
 use horizon_client::items::ItemStack;
 use horizon_client::lan::entity::States;
 use horizon_core::{
@@ -21,13 +21,16 @@ use std::sync::Arc;
 
 /// One tick of an NPC bobber: the movement of `FishingHook.tick` without the fishing.
 pub fn step_npc_hook<H: FishingHost + ?Sized>(h: &mut H, hook: &mut NpcHook, owner: Vec3) {
-    (hook.position, hook.velocity, hook.state, hook.on_ground) = client_hook_step(
+    let mut motion = hook.motion();
+    hook.state = client_hook_step(
         h,
         hook.id,
         Some(owner),
-        (hook.position, hook.velocity, hook.state, hook.on_ground),
+        &mut motion,
+        hook.state,
         &mut hook.random,
     );
+    hook.set_motion(motion);
 }
 
 /// Fishing hooks are never saved. Unloading the chunk clears the
@@ -192,13 +195,9 @@ pub fn tick_remote_hooks<H: FishingHost + ?Sized>(host: &mut H) {
         h.position = h.lerp.step(h.position);
         let before = h.position;
         let owner = host.player().map(|p| p.position);
-        (h.position, h.velocity, h.state, h.on_ground) = client_hook_step(
-            host,
-            h.id,
-            owner,
-            (h.position, h.velocity, h.state, h.on_ground),
-            &mut h.random,
-        );
+        let mut motion = h.motion();
+        h.state = client_hook_step(host, h.id, owner, &mut motion, h.state, &mut h.random);
+        h.set_motion(motion);
         h.lerp.moved(h.position.subtract(before));
         host.hook_slot_mut().put_back(h);
     }
@@ -212,24 +211,28 @@ pub fn tick_remote_hooks<H: FishingHost + ?Sized>(host: &mut H) {
             .iter()
             .find(|m| m.id == h.owner)
             .map(|m| m.position);
-        (h.position, h.velocity, h.state, h.on_ground) = client_hook_step(
-            host,
-            h.id,
-            owner,
-            (h.position, h.velocity, h.state, h.on_ground),
-            &mut h.random,
-        );
+        let mut motion = h.motion();
+        h.state = client_hook_step(host, h.id, owner, &mut motion, h.state, &mut h.random);
+        h.set_motion(motion);
         h.lerp.moved(h.position.subtract(before));
     }
     host.set_remote_hooks(hooks);
 }
 
 /// `FishingHook.checkCollision` clips blocks on both sides of the connection.
-pub fn hook_block_hit<H: FishingHost + ?Sized>(h: &H, from: Vec3, to: Vec3) -> Option<BlockHit> {
+/// After a fall over 2.5 blocks powder snow stops the ray too.
+pub fn hook_block_hit<H: FishingHost + ?Sized>(
+    h: &H,
+    from: Vec3,
+    to: Vec3,
+    fall_distance: f64,
+) -> Option<BlockHit> {
+    let subject = Some(PowderSnowSubject::falling(fall_distance));
+    let context = SceneCollisions::subject_context(subject, from.y);
     let mut scene = SceneCollisions {
         world: h.world(),
         binding: h.collision_binding(),
-        subject: None,
+        subject,
     };
     traverse_blocks(from, to, 1024, |p: BlockPos| {
         let state = h.world().block(p.x, p.y, p.z);
@@ -237,7 +240,7 @@ pub fn hook_block_hit<H: FishingHost + ?Sized>(h: &H, from: Vec3, to: Vec3) -> O
             return None;
         }
         h.collision_binding()
-            .collision_shape(&mut scene, state, [p.x, p.y, p.z])
+            .collision_shape_with_context(&mut scene, state, p, &context)
             .ok()?
             .clip(from, to, p)
     })
@@ -256,14 +259,18 @@ pub fn hook_border_stop<H: FishingHost + ?Sized>(
 }
 
 /// `FishingHook.tick`: one tick of movement without the fishing (the
-/// server's): position, motion, state and whether it rests on the ground.
+/// server's), which moves `m`. Returns its state after.
 pub fn client_hook_step<H: FishingHost + ?Sized>(
     h: &mut H,
     id: u32,
     owner: Option<Vec3>,
-    (mut position, mut velocity, state, mut on_ground): (Vec3, Vec3, State, bool),
+    m: &mut HookMotion,
+    state: State,
     random: &mut EntityRandom,
-) -> (Vec3, Vec3, State, bool) {
+) -> State {
+    let HookMotion {
+        position, velocity, ..
+    } = *m;
     let b = [
         position.x.floor() as i32,
         position.y.floor() as i32,
@@ -278,18 +285,15 @@ pub fn client_hook_step<H: FishingHost + ?Sized>(
     let in_water = liquid > 0.0 || medium.is_some();
     match state {
         State::Flying if in_water => {
-            velocity = Vec3::new(velocity.x * 0.3, velocity.y * 0.2, velocity.z * 0.3);
-            return (position, velocity, State::Bobbing, on_ground);
-        }
-        State::Flying if velocity == Vec3::ZERO && on_ground => {
-            return (position, velocity, state, on_ground);
+            m.velocity = Vec3::new(velocity.x * 0.3, velocity.y * 0.2, velocity.z * 0.3);
+            return State::Bobbing;
         }
         State::Flying => {
             let to = position.add_vector(velocity);
-            let hit = hook_block_hit(h, position, to);
+            let hit = hook_block_hit(h, position, to, m.fall_distance);
             let end = hit.map_or(to, |hit| hit.location);
             if let Some(hit) = hit.filter(|_| hook_border_stop(h, position, end).is_none()) {
-                velocity = rebound(velocity, hit.location, position);
+                m.velocity = rebound(velocity, hit.location, position);
             }
         }
         State::Hooked(id) => {
@@ -315,68 +319,35 @@ pub fn client_hook_step<H: FishingHost + ?Sized>(
                     })
             };
             return match hooked {
-                Some((at, height)) => (
-                    Vec3::new(at.x, at.y + height * 0.8, at.z),
-                    Vec3::ZERO,
-                    state,
-                    on_ground,
-                ),
-                None => (position, velocity, State::Flying, on_ground),
+                Some((at, height)) => {
+                    m.position = Vec3::new(at.x, at.y + height * 0.8, at.z);
+                    m.velocity = Vec3::ZERO;
+                    state
+                }
+                None => State::Flying,
             };
         }
         State::Bobbing => {
             let mut force = match &medium {
-                Some(m) => position.y + velocity.y - lifting_surface(m, b[1]),
+                Some(medium) => position.y + velocity.y - lifting_surface(medium, b[1]),
                 None => position.y + velocity.y - f64::from(b[1]) - f64::from(liquid),
             };
             if force.abs() < 0.01 {
                 force += force.signum() * 0.1;
             }
             let r = f64::from(random.next_float());
-            velocity = Vec3::new(
+            m.velocity = Vec3::new(
                 velocity.x * 0.9,
                 velocity.y - force * r * 0.2,
                 velocity.z * 0.9,
             );
         }
     }
-    if !in_water && !on_ground {
-        velocity.y -= f64::from(0.03_f32);
+    if !in_water && !m.on_ground {
+        m.velocity.y -= f64::from(0.03_f32);
     }
-    let mut scene = SceneCollisions {
-        world: h.world(),
-        binding: h.collision_binding(),
-        subject: None,
-    };
-    let mut gate = horizon_client::move_gate::armed(
-        h.loop_context(),
-        id,
-        "minecraft:fishing_bobber",
-        horizon_world::entity_move::MoverType::SelfMovement,
-        velocity,
-    );
-    let wanted = gate.delta();
-    if let Ok(moved) = horizon_client::move_gate::scene_resolve(
-        &mut gate,
-        &mut scene,
-        bounds(position),
-        wanted,
-        0.0,
-        on_ground,
-    ) {
-        let horizontal = (moved.x - wanted.x).abs() > 1.0e-7 || (moved.z - wanted.z).abs() > 1.0e-7;
-        on_ground = wanted.y < 0.0 && moved.y > wanted.y;
-        position = Vec3::new(
-            position.x + moved.x,
-            position.y + moved.y,
-            position.z + moved.z,
-        );
-        if state == State::Flying && (on_ground || horizontal) {
-            velocity = Vec3::ZERO;
-        }
-    }
-    velocity = Vec3::new(velocity.x * 0.92, velocity.y * 0.92, velocity.z * 0.92);
-    (position, velocity, state, on_ground)
+    move_hook(h, id, state == State::Flying, m);
+    state
 }
 
 pub fn remove_remote_hook<H: FishingHost + ?Sized>(h: &mut H, id: u32) {
@@ -504,14 +475,19 @@ pub fn fishing_bobbing_reference<H: FishingHost + ?Sized>(h: &mut H) -> Vec<serd
     .into_iter()
     .enumerate()
     {
-        let mut state = (Vec3::new(x, 301.1, z), motion, State::Flying, false);
+        let mut state = State::Flying;
+        let mut m = HookMotion {
+            position: Vec3::new(x, 301.1, z),
+            velocity: motion,
+            ..Default::default()
+        };
         let mut random = EntityRandom::own(LegacyRandom::new(0));
         for tick in 0..5 {
-            state = client_hook_step(h, 1, None, state, &mut random);
+            state = client_hook_step(h, 1, None, &mut m, state, &mut random);
             rows.push(serde_json::json!({
                 "case": case, "tick": tick,
-                "position": [state.0.x - f64::from(block[0]), state.0.y, state.0.z - f64::from(block[2])],
-                "motion": [state.1.x, state.1.y, state.1.z],
+                "position": [m.position.x - f64::from(block[0]), m.position.y, m.position.z - f64::from(block[2])],
+                "motion": [m.velocity.x, m.velocity.y, m.velocity.z],
             }));
         }
     }

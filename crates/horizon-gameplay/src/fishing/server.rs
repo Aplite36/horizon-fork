@@ -2,15 +2,14 @@
 //! hook ticking, entity hooking/deflection, and catch retrieval.
 
 use super::{
-    EntityCollision, FishingHost, Hook, HookMedium, SIZE, State, bounds, entity_hit_margin,
+    EntityCollision, FishingHost, Hook, HookMedium, SIZE, State, entity_hit_margin,
     first_entity_hit, hook_block_hit, hook_border_stop, lifting_surface, lure_wait,
-    minecart_hook_targets, pull_hooked, pull_item, rebound, synchronized_random,
+    minecart_hook_targets, move_hook, pull_hooked, pull_item, rebound, synchronized_random,
 };
 use crate::dim::Dim;
 use horizon_client::advancements::EntityView;
 use horizon_client::{
-    blocks::Fluid, collisions::SceneCollisions, items::ItemStack, mobs::Who,
-    particles::ParticleType, projectiles::Hit,
+    blocks::Fluid, items::ItemStack, mobs::Who, particles::ParticleType, projectiles::Hit,
 };
 use horizon_core::{
     geometry::{Aabb, Vec3, trig},
@@ -560,7 +559,7 @@ pub fn tick_fishing_extracted<H: FishingHost + ?Sized>(host: &mut H, mut h: Hook
                 return Some(h);
             }
             let to = h.position.add_vector(h.velocity);
-            let block_hit = hook_block_hit(host, h.position, to);
+            let block_hit = hook_block_hit(host, h.position, to, h.fall_distance);
             let block_end = block_hit.map_or(to, |hit| hit.location);
             let border = hook_border_stop(host, h.position, block_end);
             let entity_end = border.map_or(block_end, |b| b.at);
@@ -756,44 +755,9 @@ pub fn tick_fishing_extracted<H: FishingHost + ?Sized>(host: &mut H, mut h: Hook
     if !in_water && !h.on_ground {
         h.velocity.y -= f64::from(0.03_f32);
     }
-    let mut scene = SceneCollisions {
-        world: host.world(),
-        binding: host.collision_binding(),
-        subject: None,
-    };
-    let mut gate = horizon_client::move_gate::armed(
-        host.loop_context(),
-        h.id,
-        "minecraft:fishing_bobber",
-        horizon_world::entity_move::MoverType::SelfMovement,
-        h.velocity,
-    );
-    let wanted = gate.delta();
-    if let Ok(moved) = horizon_client::move_gate::scene_resolve(
-        &mut gate,
-        &mut scene,
-        bounds(h.position),
-        wanted,
-        0.0,
-        h.on_ground,
-    ) {
-        let horizontal = (moved.x - wanted.x).abs() > 1.0e-7 || (moved.z - wanted.z).abs() > 1.0e-7;
-        h.on_ground = wanted.y < 0.0 && moved.y > wanted.y;
-        h.position = Vec3::new(
-            h.position.x + moved.x,
-            h.position.y + moved.y,
-            h.position.z + moved.z,
-        );
-        if h.state == State::Flying && (h.on_ground || horizontal) {
-            h.velocity = Vec3::ZERO;
-        }
-    }
-    host.entity_powder_snow_particles(h.previous, h.position, h.bounds(), h.velocity, false);
-    h.velocity = Vec3::new(
-        h.velocity.x * 0.92,
-        h.velocity.y * 0.92,
-        h.velocity.z * 0.92,
-    );
+    let mut motion = h.motion();
+    move_hook(host, h.id, h.state == State::Flying, &mut motion);
+    h.set_motion(motion);
     Some(h)
 }
 

@@ -55,6 +55,9 @@ impl FishingHost for Game<'_> {
     fn loop_context(&self) -> &LoopContext {
         &self.loop_context
     }
+    fn movement_properties(&self) -> &horizon_world::movement_properties::BoundMovementProperties {
+        self.world_movement()
+    }
     fn border_bounds(&self) -> [f64; 4] {
         self.border.bounds()
     }
@@ -464,6 +467,27 @@ impl FishingHost for Game<'_> {
         burning: bool,
     ) {
         self.entity_powder_snow_particles(previous, position, bounds, velocity, burning);
+    }
+    fn bubble_column_particles(&mut self, top: BlockPos) {
+        self.bubble_column_particles(top);
+    }
+    fn hook_fall_after_move(
+        &self,
+        fall_distance: f64,
+        movement: horizon_world::entity_move::MovementRecord,
+    ) -> f64 {
+        // `Entity.baseTick` read the fluids where the tick began.
+        let mut still = Vec3::ZERO;
+        let (water, lava, _) = horizon_client::entities::update_entity_fluids(
+            gp::bounds(movement.from),
+            movement.from,
+            movement.from.y,
+            &mut still,
+            &self.world,
+            &self.res.motion().fluids,
+            &self.loop_context,
+        );
+        self.fall_after_move(fall_distance, movement, gp::bounds, water > 0.0, lava > 0.0)
     }
     fn discard_guest_hooks_in_chunks(&mut self, chunks: &[Arc<Chunk>]) {
         if let Some(host) = &mut self.lan {
@@ -964,7 +988,15 @@ impl Game<'_> {
         state: (Vec3, Vec3, State, bool),
         random: &mut EntityRandom,
     ) -> (Vec3, Vec3, State, bool) {
-        gp::client_hook_step(self, id, owner, state, random)
+        let (position, velocity, state, on_ground) = state;
+        let mut motion = gp::HookMotion {
+            position,
+            velocity,
+            on_ground,
+            ..Default::default()
+        };
+        let state = gp::client_hook_step(self, id, owner, &mut motion, state, random);
+        (motion.position, motion.velocity, state, motion.on_ground)
     }
     pub(super) fn remove_remote_hook(&mut self, id: u32) {
         gp::remove_remote_hook(self, id);
@@ -1146,6 +1178,10 @@ mod tests {
 #[cfg(test)]
 #[path = "fishing_tests/block_hit.rs"]
 mod incoming_block_hit_tests;
+
+#[cfg(test)]
+#[path = "fishing_tests/block_effects.rs"]
+mod block_effects_tests;
 
 #[cfg(test)]
 #[path = "fishing_tests/fishing_air_tests.rs"]
