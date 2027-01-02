@@ -184,8 +184,8 @@ fn a_spectator_goes_to_the_level_of_the_entity_it_spectates() {
             game.tick_guest_cameras();
             assert_eq!(game.dim, home);
             for _ in 0..3 {
-                game.tick_server_travel();
                 game.enter_level(level).unwrap();
+                game.tick_server_travel();
                 game.tick_guest_cameras();
                 game.enter_level(home).unwrap();
             }
