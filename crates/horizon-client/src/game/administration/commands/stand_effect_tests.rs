@@ -106,6 +106,7 @@ fn effect_give_applies_to_a_stand_and_counts_it_beside_a_mob() {
 fn effect_give_fails_on_a_wither() {
     let mut resources = None;
     let mut game = game(&mut resources);
+    game.ui.difficulty = 2;
     summon(&mut game);
     let (ok, said) = run(
         &mut game,

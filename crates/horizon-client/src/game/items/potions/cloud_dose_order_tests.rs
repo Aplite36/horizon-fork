@@ -234,6 +234,7 @@ fn a_lethal_tail_dose_dies_in_the_same_tick() {
 #[ignore = "daily"]
 fn a_cloud_gives_a_wither_only_its_instant_effects() {
     with_game(|game| {
+        game.ui.difficulty = 2;
         let wither = "summon minecraft:wither 2.5 100 8.5 {NoAI:1b,Silent:1b,Health:100f}";
         let late = "summon minecraft:wither 12.5 100 8.5 {NoAI:1b,Silent:1b,Health:100f}";
         for command in [
