@@ -499,7 +499,9 @@ impl Game<'_> {
         if hurts {
             nbt = self.predicate_nbt(|g| {
                 let uuid = g.uuid_for(c.id);
-                Some(g.cloud_compound(c, uuid))
+                let mut nbt = g.cloud_compound(c, uuid);
+                g.put_mob_passengers(&mut nbt, c.id);
+                Some(nbt)
             });
         }
         if waits {

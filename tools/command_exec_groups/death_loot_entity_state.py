@@ -30,6 +30,7 @@ def _probes():
                        ('id', '{id:"minecraft:cow"}'), ('empty', '{}'), ('data', '{data:{a:1}}')):
         yield f'this nbt {name}', _is('this', nbt=want)
     yield 'direct_attacker living', _is('direct_attacker', effects={})
+    yield 'direct_attacker contents', _is('direct_attacker', nbt='{potion_contents:{}}')
     yield 'vehicle effect', _is('this', vehicle={'minecraft:effects': {'minecraft:speed': {}}})
     yield 'vehicle nbt', _is('this', vehicle={'minecraft:nbt': '{Tags:["death_probe_vehicle"]}'})
     yield 'attacker held', _is('attacker', nbt='{SelectedItem:{id:"minecraft:stick"}}')
@@ -85,6 +86,9 @@ def cases(cmd, setup):
         ('cloud', oozing + ',Health:1f',
          [f'/summon area_effect_cloud {spot} {{Tags:["death_probe"],Radius:3f,Age:3,Duration:100,WaitTime:0,'
           'potion_contents:{potion:"harming"}}'], None),
+        ('thrown cloud', oozing + ',Health:1f',
+         [f'/summon lingering_potion {x0 + 9}.5 {y0}.3 {z0 + 8}.5 {{Motion:[0d,-0.5d,0d],'
+          'Item:{id:"lingering_potion",components:{potion_contents:{potion:"harming"}}}}'], None),
         ('kill', oozing, [], f'/kill {cow}'),
         ('shot', oozing + ',Health:1f',
          [f'/summon arrow {x0 + 6}.5 {y0}.7 {z0 + 8}.5 {{Tags:["death_probe"],Motion:[1.5d,0d,0d],damage:2d}}'], None),
@@ -112,7 +116,8 @@ def cases(cmd, setup):
             ops += setup(*before)
             if kill:
                 ops.append(cmd(kill, 'loot' not in name))
-            ops.append({'op': 'tick', 'n': 4})
+            # A lingering potion's cloud waits 10 ticks.
+            ops.append({'op': 'tick', 'n': 25 if name == 'thrown cloud' else 4})
             for probe, _ in PROBES:
                 if probe.startswith(unnamed.get(name, ())):
                     continue

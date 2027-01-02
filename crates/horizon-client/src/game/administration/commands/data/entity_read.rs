@@ -45,6 +45,19 @@ impl Game<'_> {
         // Entity.saveWithoutId's common fields, also for a cloud never saved.
         crate::game::persist::write_static_entity_fields(&mut tag);
         crate::game::potions::write_cloud_data_fields(&mut tag, c);
+        // A thrown potion's cloud has no raw compound to read these from.
+        if let (Tag::Compound(tag), Tag::Compound(mut saved)) = (
+            &mut tag,
+            crate::game::potions::potion_cloud_to_nbt(c, uuid, None),
+        ) {
+            for key in ["potion_contents", "Owner", "custom_particle"] {
+                if let Some(value) = saved.remove(&key.into())
+                    && !tag.contains_key(&key.into())
+                {
+                    tag.insert(key.into(), value);
+                }
+            }
+        }
         tag
     }
     /// The entity as saved, including its type id. An entity

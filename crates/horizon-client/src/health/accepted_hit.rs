@@ -12,7 +12,7 @@ pub struct AcceptedHit {
     position: Option<[f64; 3]>,
     /// The type of the projectile that is the direct entity: it is gone before the death is run.
     pub projectile: Option<&'static str>,
-    /// Its saved compound ([`Attack::direct_nbt`]).
+    /// The saved compound of that projectile or of a potion cloud ([`Attack::direct_nbt`]).
     pub projectile_nbt: Option<std::sync::Arc<horizon_core::nbt::Tag>>,
     pub weapon: Option<ItemStack>,
     /// A mob's committed source; synthetic replacements cannot inherit an old weapon.
@@ -33,8 +33,11 @@ impl AcceptedHit {
                 .projectile_entity
                 .filter(|_| attack.is_projectile(source.direct))
                 .map(|(kind, _)| kind),
-            projectile_nbt: (attack.direct_nbt.clone())
-                .filter(|_| attack.is_projectile(source.direct)),
+            projectile_nbt: (attack.direct_nbt.clone()).filter(|_| {
+                attack.is_projectile(source.direct)
+                    || attack.projectile.is_none()
+                        && source.damage_type == "minecraft:indirect_magic"
+            }),
             weapon: attack.weapon_of(source.direct).cloned(),
             committed,
         }

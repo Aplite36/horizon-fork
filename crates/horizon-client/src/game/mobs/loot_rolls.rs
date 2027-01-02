@@ -134,9 +134,10 @@ impl Game<'_> {
             return Vec::new();
         }
         let source = self.blow_loot_entity(hurt.causing);
+        let is_direct = projectile.is_none() && hurt.direct == hurt.causing;
         let direct = match projectile {
             Some(projectile) => Some(projectile),
-            None if hurt.direct == hurt.causing => source.clone(),
+            None if is_direct => source.clone(),
             None => self.blow_loot_entity(hurt.direct),
         };
         let this = self.killer_loot_entity(Some(conn));
@@ -147,7 +148,7 @@ impl Game<'_> {
                 kind: hurt.damage_type.into(),
                 source,
                 direct,
-                is_direct: Some(hurt.direct == hurt.causing),
+                is_direct: Some(is_direct),
             }),
             luck: killer.map_or(0.0, |guest| self.player_luck_for(guest)),
             player: killer.map(|guest| self.killer_loot_entity(guest)),
