@@ -346,11 +346,16 @@ pub(super) fn check_fall_distance(m: &mut Mob) {
         m.fall_distance = 1.0;
     }
 }
+/// Whether the entity is a `Leashable` at all. A mannequin is an `Avatar`, not a `Mob`.
+pub fn is_leashable(species: Species) -> bool {
+    species != Species::Mannequin
+}
+
 /// Whether a mob can be put on a lead (`Mob.canBeLeashed` and overrides), unless a mod switched
 /// the lead off for it (`BehaviourFlags::unleashable`).
 pub fn can_be_leashed(m: &Mob) -> bool {
     use Species as S;
-    if m.behaviour.unleashable {
+    if m.behaviour.unleashable || !is_leashable(m.species()) {
         return false;
     }
     match m.species() {
@@ -729,6 +734,8 @@ pub enum BoatLeashHolder {
 /// The leads at a clicked boat or mob, as the client knows them.
 #[derive(Clone, Copy, Debug)]
 pub struct LeashClick {
+    /// [`is_leashable`]; shears also cut the leads that hang on an entity that is not.
+    pub leashable: bool,
     pub item: LeashItem,
     pub holder: Option<BoatLeashHolder>,
     /// Whether a lead of another mob or boat hangs on the clicked one.
@@ -742,7 +749,9 @@ impl LeashClick {
             || self.holder == Some(BoatLeashHolder::Clicker)
         {
             ClickAnswer::Success
-        } else if self.item == LeashItem::Lead && self.holder != Some(BoatLeashHolder::OtherPlayer)
+        } else if self.leashable
+            && self.item == LeashItem::Lead
+            && self.holder != Some(BoatLeashHolder::OtherPlayer)
         {
             ClickAnswer::Consume
         } else {
@@ -769,6 +778,7 @@ impl BoatClick {
     /// and a chest boat also opens when sneaked at or full.
     pub fn client_answer(self) -> ClickAnswer {
         let leash = LeashClick {
+            leashable: true,
             item: self.item,
             holder: self.holder,
             holds_leads: self.holds_leads,

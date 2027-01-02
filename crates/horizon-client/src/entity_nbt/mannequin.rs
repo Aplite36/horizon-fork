@@ -94,9 +94,10 @@ pub(super) fn strip_mob_fields(map: &mut Compound) {
 
 pub(super) fn clear_mob_flags(m: &mut Mob) {
     // A mannequin is an `Avatar`, not a `Mob`: it reads none of
-    // `Mob.readAdditionalSaveData`'s flags, after the common reads above.
+    // `Mob.readAdditionalSaveData`'s fields, after the common reads above.
     m.persistent = false;
     m.extra.pick_up_loot = false;
     m.extra.left_handed = false;
     m.no_ai = false;
+    m.extra.leash_pending = None;
 }
