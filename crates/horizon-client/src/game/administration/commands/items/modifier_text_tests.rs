@@ -23,6 +23,13 @@ fn item_modify_fills_in_the_text_of_names_and_lore() {
     ] {
         assert!(game.run_command(command), "{command}");
     }
+    let name = "{selector:\"@e[type=pig,distance=..1]\"}";
+    game.fns.store.item_modifiers.insert(
+        "test:named".into(),
+        serde_json::json!({
+            "type": "set_name", "entity": "this", "name": {"selector": "@e[type=pig,distance=..1]"},
+        }),
+    );
     let mut modified = |item: &str, function: &str, component: &str| {
         for command in [
             format!("item replace block 4 200 4 container.0 with {item}"),
@@ -48,7 +55,6 @@ fn item_modify_fills_in_the_text_of_names_and_lore() {
             _ => vec![text(held.other("minecraft:custom_name").unwrap())],
         }
     };
-    let name = "{selector:\"@e[type=pig,distance=..1]\"}";
     let score = "{score:{name:\"*\",objective:\"points\"}}";
     let set_name = format!("{{type:\"set_name\",entity:\"this\",name:{name}}}");
     let set_lore =
@@ -64,6 +70,10 @@ fn item_modify_fills_in_the_text_of_names_and_lore() {
     );
     assert_eq!(modified(bundle, &inside(&set_name), "bundle"), ["Hamlet"]);
     assert_eq!(modified(bundle, &inside(&set_lore), "bundle"), ["7", "b"]);
+    assert_eq!(
+        modified(bundle, &inside("\"test:named\""), "bundle"),
+        ["Hamlet"]
+    );
     // Without an `entity`, the text is stored as it is.
     let kept = format!("{{type:\"set_name\",name:{name}}}");
     assert_ne!(modified("stick", &kept, ""), ["Hamlet"]);
