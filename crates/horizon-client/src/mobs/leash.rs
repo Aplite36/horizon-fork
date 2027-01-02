@@ -350,6 +350,15 @@ pub(super) fn check_fall_distance(m: &mut Mob) {
 pub fn is_leashable(species: Species) -> bool {
     species != Species::Mannequin
 }
+/// Where the lead of a mob of this species is saved. A mod may still tie a mannequin
+/// (`entity_leash_to`), and vanilla reads and writes no `leash` on one.
+pub fn saved_key(species: Species) -> &'static str {
+    if is_leashable(species) {
+        "leash"
+    } else {
+        "horizon:leash"
+    }
+}
 
 /// Whether a mob can be put on a lead (`Mob.canBeLeashed` and overrides), unless a mod switched
 /// the lead off for it (`BehaviourFlags::unleashable`).

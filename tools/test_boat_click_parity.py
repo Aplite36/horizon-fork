@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare a client's AbstractBoat.interact a cow's Mob.interact and a mannequin's Entity.interact with Horizon's answer, which decides whether the other hand clicks too and whether the arm swings."""
+"""Compare a client's AbstractBoat.interact, a cow's Mob.interact and a mannequin's Entity.interact with Horizon's answer, which decides whether the other hand clicks too and whether the arm swings."""
 try:
     from . import lab, oracle_harness as harness
 except ImportError:

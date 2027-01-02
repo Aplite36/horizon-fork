@@ -188,6 +188,7 @@ impl Game<'_> {
             };
             if tied {
                 c.remove(&"leash".into());
+                c.remove(&"horizon:leash".into());
             }
         }
         Some(LeftEntity {

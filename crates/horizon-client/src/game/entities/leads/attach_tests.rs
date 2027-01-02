@@ -206,12 +206,16 @@ fn a_lead_attach_dismounts_a_passenger_mob() {
 }
 
 /// `Entity.interact` ties leads only to a `Leashable`, and a mannequin is none: a lead does not
-/// take it, a sneaking player's led cow stays in hand, and a saved `leash` is not read.
+/// take it, a sneaking player's led cow stays in hand, and a saved `leash` is not read. One that a
+/// mod tied stays on it through a save.
 #[test]
 #[ignore = "daily"]
 fn no_lead_goes_on_a_mannequin() {
     use horizon_client::entity_nbt::{mob_from_nbt, mob_to_nbt};
-    use horizon_client::mobs::{Mob, leash::Holder};
+    use horizon_client::mobs::{
+        Mob,
+        leash::{Holder, Pending},
+    };
     use horizon_core::nbt::Tag;
 
     let mut resources = None;
@@ -241,4 +245,10 @@ fn no_lead_goes_on_a_mannequin() {
     game.keys.insert(winit::keyboard::KeyCode::ShiftLeft);
     assert!(!game.interact_leash(0, "minecraft:lead"));
     assert_eq!(game.mobs[1].extra.leash, Some(Holder::Player));
+
+    let fence = [3, 64, 0];
+    game.mobs[0].extra.leash = Some(Holder::Knot(fence));
+    game.put_leash(&game.mobs[0], &mut tag);
+    let loaded = mob_from_nbt(&tag, game.res.mob_types(), 1, None).unwrap();
+    assert_eq!(loaded.extra.leash_pending, Some(Pending::Knot(fence)));
 }
