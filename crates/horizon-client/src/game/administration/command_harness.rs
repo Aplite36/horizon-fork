@@ -1471,26 +1471,19 @@ impl Game<'_> {
         let face = op["face"].as_i64().unwrap_or(1) as i32;
         let cursor =
             std::array::from_fn(|i| op["cursor"][i].as_f64().unwrap_or([0.5, 1.0, 0.5][i]) as f32);
-        let owner = self
-            .serving
-            .as_ref()
-            .ok_or("command harness: no server")?
-            .owner;
-        self.harness_accept_teleport(deadline)?;
-        let named = match op["player"].as_str() {
-            Some(name) => Some(self.harness_conn(name)?),
-            None => None,
+        let conn = if let Some(name) = op["player"].as_str() {
+            self.players_accept_teleports(deadline)?;
+            self.harness_conn(name)?
+        } else {
+            self.harness_accept_teleport(deadline)?;
+            let owner = self.serving.as_ref().map(|s| s.owner);
+            let guests = self.lan.as_ref().map_or(&[][..], |h| &h.hub.guests);
+            let guest = guests.iter().find(|g| Some(g.uuid) == owner && g.placed);
+            guest.ok_or("command harness: owner is not connected")?.conn
         };
-        self.in_owner_level(|g| -> Result<()> {
-            let conn = named
-                .or_else(|| {
-                    let guests = &g.lan.as_ref()?.hub.guests;
-                    guests
-                        .iter()
-                        .find(|guest| guest.uuid == owner && guest.placed)
-                        .map(|guest| guest.conn)
-                })
-                .ok_or("command harness: owner is not connected")?;
+        let guest = self.lan.as_ref().and_then(|h| h.hub.guest(conn));
+        let level = guest.ok_or("use block: no such player")?.dimension;
+        self.in_guest_level(level, |g, _| {
             g.lan_guest_packet(
                 conn,
                 horizon_protocol::packets::play::Serverbound::UseItemOn(
@@ -1505,16 +1498,10 @@ impl Game<'_> {
                     },
                 ),
             );
-            if !g
-                .lan
-                .as_ref()
-                .and_then(|h| h.hub.guest(conn))
-                .is_some_and(|p| p.ack_up_to.get() >= sequence)
-            {
-                return Err("use block: the packet was not acknowledged".into());
-            }
-            Ok(())
+            let guest = g.lan.as_ref()?.hub.guest(conn)?;
+            (guest.ack_up_to.get() >= sequence).then_some(())
         })
+        .ok_or_else(|| "use block: the packet was not acknowledged".into())
     }
 
     fn harness_sync_randoms(&mut self, op: &Value) -> Result<()> {

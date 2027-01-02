@@ -151,7 +151,7 @@ impl Game<'_> {
         Ok(())
     }
 
-    fn players_accept_teleports(&mut self, deadline: Instant) -> Result<()> {
+    pub(super) fn players_accept_teleports(&mut self, deadline: Instant) -> Result<()> {
         self.second_accept_teleport()?;
         self.harness_accept_teleport(deadline)?;
         while self
