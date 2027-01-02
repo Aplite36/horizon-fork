@@ -675,7 +675,23 @@ impl Game<'_> {
         silent: bool,
         motion: Vec3,
     ) {
-        let block = [at.x, at.y, at.z].map(|v| v.floor() as i32);
+        self.splash_from(at, stack, at, mob, hit, age, owner, silent, motion);
+    }
+    /// [`Self::splash`] of a potion that is at `from` as it hits, which an End gateway on its
+    /// way took from the place of the hit: it breaks there, but splashes where the hit is.
+    pub(super) fn splash_from(
+        &mut self,
+        from: Vec3,
+        stack: &ItemStack,
+        at: Vec3,
+        mob: Option<Vec3>,
+        hit: Option<([i32; 3], Direction)>,
+        age: u32,
+        owner: &PotionOwner,
+        silent: bool,
+        motion: Vec3,
+    ) {
+        let block = from.components().map(|v| v.floor() as i32);
         if &*stack.item == "minecraft:experience_bottle" {
             // ThrownExperienceBottle.onHit: the water-coloured splash (level
             // event 2002, its sound 1053) and 3 to 11 experience.
@@ -746,7 +762,7 @@ impl Game<'_> {
             // The cloud sits at the mob it hit (its feet), else the impact;
             // radius 3, wait 10, 600 ticks, shrinking to nothing, with the
             // stack's `potion_contents` and `potion_duration_scale`.
-            let at = mob.unwrap_or(at);
+            let at = mob.unwrap_or(from);
             // `ThrownLingeringPotion.onHitAsPotion` sets the cloud's owner to
             // the thrower: kept as its UUID so the save writes it, as the
             // live `owner`/`guest` below resolve from it after a reload.

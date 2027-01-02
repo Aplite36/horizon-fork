@@ -388,6 +388,11 @@ pub(super) trait Entity: EntityRules {
     fn portal_sweeps(&self) -> bool {
         true
     }
+    /// Whether its last tick did not come to `Entity.baseTick`, so that its portal
+    /// cooldown stood still: an arrow's in the ground (`AbstractArrow.tick`).
+    fn skips_base_tick(&self) -> bool {
+        false
+    }
     /// Whether it enters the portals on its way, not only the ones where its
     /// move ended.
     fn portal_on_the_way(&self, _game: &Game<'_>) -> bool {

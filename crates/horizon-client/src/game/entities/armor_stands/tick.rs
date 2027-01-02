@@ -202,7 +202,9 @@ impl Game<'_> {
             self.armor_stands[i].powder_snow_walkable = pass.powder_snow_walkable;
         }
         let at = self.armor_stands[i].position;
-        if !ticking(at.x.floor() as i32, at.z.floor() as i32) {
+        if !ticking(at.x.floor() as i32, at.z.floor() as i32)
+            || self.waiting_at_gateway(self.armor_stands[i].id)
+        {
             // Written only if it changes: a `&mut` is a touch, and a stand out of range that
             // rests does not need to be told again.
             if self.armor_stands[i].previous != at

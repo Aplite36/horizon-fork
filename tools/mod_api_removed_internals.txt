@@ -490,6 +490,9 @@ horizon_client::game::end::GATEWAY_Y  #20802
 horizon_client::game::end::Game<'_>::first_gateway  #20802
 # The late End pass is gone: crystals and eyes now submit at their own join slots.
 horizon_client::game::end::Game<'_>::end_geometry  #24023
+# Every kind of entity now goes through one gateway pass: handle_gateways.
+horizon_client::game::end::Game<'_>::gateway_may_hold  #33076
+horizon_client::game::end::Game<'_>::handle_end_gateway_portals_phase  #33076
 # TNT now submits through tnt_drawer at its join slot (tnt_geometry is test-only).
 horizon_client::game::tnt_draw::Game<'_>::tnt_geometry  #24023
 # No deferred frame-item queue: draw the borrowed stack with its frame, without a saved index.

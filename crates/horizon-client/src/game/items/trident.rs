@@ -731,6 +731,31 @@ impl Game<'_> {
         t.position = from;
         Some(t)
     }
+    /// Where `t`, about to stick in the block it hit at `to`, comes out of the End gateway it
+    /// flew through on its way there. One that waits for the exit sticks here first.
+    fn trident_past_gateway(&mut self, t: &ThrownTrident, from: Vec3, to: Vec3) -> Option<Vec3> {
+        if self.remote.is_some() {
+            return None;
+        }
+        let mut sections = std::mem::take(&mut self.end.gateway_sections);
+        let way = self
+            .level_may_hold_gateway(&mut sections)
+            .then(|| self.gateway_in_flight(t, from, to, &mut sections))
+            .flatten();
+        self.end.gateway_sections = sections;
+        let (gateway, exit) = way?;
+        let exit = exit?;
+        let mut flown = t.clone();
+        (flown.previous, flown.position) = (from, to);
+        self.with_entity_held_out(t.id, |game| {
+            let move_there = crate::game::block_ticks::BodyContact {
+                arrow: true,
+                ..crate::game::block_ticks::BodyContact::of(&flown)
+            };
+            game.shot_through_gateway(Target::Trident(t.id), move_there, gateway, exit);
+        });
+        Some(exit)
+    }
     /// `Entity.applyEffectsFromBlocks`: apply movement effects before impact callbacks run.
     fn trident_block_effects(
         &mut self,
@@ -935,7 +960,7 @@ impl Game<'_> {
             hint = i + 1;
             let at = self.tridents[i].position;
             self.tridents[i].previous = at;
-            if !ticking(at.x.floor() as i32, at.z.floor() as i32) {
+            if !ticking(at.x.floor() as i32, at.z.floor() as i32) || self.waiting_at_gateway(id) {
                 continue;
             }
             if !self.native_tick_pre_one(&mut round, id, "minecraft:trident") {
@@ -1078,6 +1103,9 @@ impl Game<'_> {
                 .expand_towards(t.velocity)
                 .inflate(Vec3::new(1.0, 1.0, 1.0));
                 t.left_owner = owner_boxes.iter().all(|bounds| !swept.intersects(*bounds));
+            }
+            if !stuck_tick {
+                t.in_ground_time = 0;
             }
             if t.in_ground {
                 // AbstractArrow.tick: `if (lastState != blockState && shouldFall())
@@ -1628,6 +1656,12 @@ impl Game<'_> {
                         }
                         // 0.05 back along signum(movement), stopped, stuck, shaking.
                         t.position = stop;
+                        if let Some(at) = hit_at
+                            && let Some(exit) = self.trident_past_gateway(&t, from, at)
+                        {
+                            (t.position, t.previous) = (back_off(exit, flight), exit);
+                        }
+                        let stop = t.position;
                         t.velocity = Vec3::ZERO;
                         t.in_ground = true;
                         t.shake = 7;

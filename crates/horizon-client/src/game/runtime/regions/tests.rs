@@ -4371,6 +4371,18 @@ fn worker_region_routes_foreign_end_gateway_arrival_to_server_or_owner() {
                     },
                 ),
             );
+            // A second one for primed TNT, which waits at its exit like the item does.
+            a.world.set(8, 70, 4, gateway).unwrap();
+            let same_exit = a.world.block_entities.get(&(6, 70, 4)).unwrap().clone();
+            a.world.block_entities.insert((8, 70, 4), same_exit);
+            a.add_primed_tnt(
+                horizon_core::position::BlockPos::new(8, 70, 4),
+                0.0,
+                80,
+                None,
+                None,
+            );
+            let tnt = a.next_entity;
             a.dropped.push(dropped_item(
                 902,
                 Vec3::new(6.5, 70.5, 4.5),
@@ -4378,6 +4390,7 @@ fn worker_region_routes_foreign_end_gateway_arrival_to_server_or_owner() {
             ));
             a.find_end_gateway_portals();
             a.handle_item_gateway_portals();
+            a.handle_vehicle_portals();
             a.resolve_end_gateway_arrivals().unwrap();
             a.route_end_gateway_arrivals(None);
             b.run_region_tasks();
@@ -4396,7 +4409,10 @@ fn worker_region_routes_foreign_end_gateway_arrival_to_server_or_owner() {
                 b.dropped.iter().any(|d| d.id == 902),
                 "destination region must keep waiting gateway traveller instead of straying it back"
             );
+            assert!(b.tnts.iter().any(|t| t.id == tnt));
             b.resolve_end_gateway_arrivals().unwrap();
+            let landed = b.tnts.iter().find(|t| t.id == tnt).unwrap();
+            assert_eq!(landed.position, Vec3::new(4805.5, 70.0, 5.5));
             let landed = b
                 .dropped
                 .iter()

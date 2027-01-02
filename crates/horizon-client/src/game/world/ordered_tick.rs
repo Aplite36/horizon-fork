@@ -112,6 +112,9 @@ impl OrderedTickHost for Game<'_> {
         // Before the mods hear of the tick: a move they make in it counts.
         let at = self.tnts[i].position;
         self.tnts[i].previous = at;
+        if self.waiting_at_gateway(self.tnts[i].id) {
+            return Ok(());
+        }
         if !self.entity_ticking_area()(at.x.floor() as i32, at.z.floor() as i32) {
             self.went_idle(join);
             return Ok(());
@@ -169,6 +172,9 @@ impl OrderedTickHost for Game<'_> {
         *next_falling = i + 1;
         let at = self.falling[i].position;
         self.falling.update(i, |f| f.previous = at);
+        if self.waiting_at_gateway(self.falling[i].id) {
+            return (false, Ok(()));
+        }
         if !self.entity_ticking_area()(at.x.floor() as i32, at.z.floor() as i32) {
             self.went_idle(join);
             return (false, Ok(()));
@@ -219,6 +225,10 @@ impl OrderedTickHost for Game<'_> {
             return;
         };
         let at = self.orbs[i].position;
+        if self.waiting_at_gateway(self.orbs[i].id) {
+            self.orbs[i].previous = at;
+            return;
+        }
         if !self.entity_ticking_area()(at.x.floor() as i32, at.z.floor() as i32) {
             self.orbs[i].previous = at;
             self.went_idle(join);

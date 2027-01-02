@@ -391,9 +391,10 @@ impl Game<'_> {
             (PLAYER_RADIUS, PLAYER_KNOCKBACK)
         };
         let center = match hit {
-            Hit::Entity { who, at } => {
+            // onHitEntity: where it is, which an End gateway on its way changed.
+            Hit::Entity { who, .. } => {
                 self.wind_charge_damage(p, who);
-                [at.x, at.y, at.z]
+                p.position.components()
             }
             // onHitBlock: a quarter of a block out along the face.
             Hit::Block { at, face, .. } => [

@@ -510,9 +510,17 @@ pub struct ArrowScene<'a> {
     /// The world border's [minX, minZ, maxX, maxZ], which stops the arrow's
     /// ray (`clipIncludingBorder`); None: no border.
     pub border: Option<[f64; 4]>,
-    /// Whether an arrow that moved here from the given place leaves the level
-    /// through a portal on its way; None: the level has none.
-    pub portals: Option<&'a dyn Fn(&Projectile, Vec3) -> bool>,
+    /// The portal an arrow that moved here from the given place goes through on
+    /// its way; None: the level has none.
+    pub portals: Option<&'a dyn Fn(&Projectile, Vec3) -> Option<PortalTrip>>,
+}
+/// What a portal does to a shot before it hits anything (`Entity.handlePortal`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PortalTrip {
+    /// It leaves the level, so what it hit comes to nothing.
+    LeavesLevel,
+    /// It comes out of an End gateway here, and then hits what it met.
+    ComesOut(Vec3),
 }
 /// `EntityReference.getEntity` for an owner the arrow only knows by UUID.
 pub trait OwnerLookup {
@@ -1299,8 +1307,11 @@ impl Ticker<'_, '_, '_> {
         self.p.position = next;
         let put_out_by = self.apply_effects_from_blocks(from, next);
         // The portal it met comes before what it hit, and before this tick's drag and gravity.
-        self.left_level =
-            !self.st.removed && scene.portals.is_some_and(|leaves| leaves(self.p, from));
+        let trip = scene
+            .portals
+            .filter(|_| !self.st.removed)
+            .and_then(|trip| trip(self.p, from));
+        self.left_level = trip == Some(PortalTrip::LeavesLevel);
         if self.left_level {
             return Hit::None;
         }
@@ -1317,7 +1328,10 @@ impl Ticker<'_, '_, '_> {
                     self.st.removed = true;
                     return Hit::None;
                 }
+                // Vanilla's loop goes on at once, from the exit back to the end of its way.
                 self.st.pierced.push(who);
+            } else {
+                self.come_out(trip);
             }
             return Hit::Entity { who, at };
         }
@@ -1339,11 +1353,18 @@ impl Ticker<'_, '_, '_> {
         if !impact {
             return Hit::None;
         }
+        self.come_out(trip);
         self.on_hit_block(pos, state, at);
         Hit::Block {
             pos: [pos.x, pos.y, pos.z],
             at,
             face,
+        }
+    }
+    fn come_out(&mut self, trip: Option<PortalTrip>) {
+        if let Some(PortalTrip::ComesOut(at)) = trip {
+            self.p.position = at;
+            self.p.previous = at;
         }
     }
     /// `ProjectileUtil.getManyEntityHitResult` for one entity box: where the

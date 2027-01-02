@@ -889,6 +889,9 @@ impl Entity for Projectile {
     fn portal_from(&self) -> Option<Vec3> {
         Some(self.previous)
     }
+    fn skips_base_tick(&self) -> bool {
+        (self.arrow.as_ref()).is_some_and(|arrow| arrow.in_ground_time > 0)
+    }
     /// A llama's spit applies no block effects (`LlamaSpit.tick`): it flies past.
     fn portal_sweeps(&self) -> bool {
         (!super::nether_portal::is_arrow(self) || !self.stuck || self.previous != self.position)
@@ -1081,6 +1084,9 @@ impl Entity for ThrownTrident {
     }
     fn portal_from(&self) -> Option<Vec3> {
         Some(self.previous)
+    }
+    fn skips_base_tick(&self) -> bool {
+        self.in_ground_time > 0
     }
     /// Nor does one that flies back to its owner (`Entity.isAffectedByBlocks`:
     /// not with `noPhysics`).
