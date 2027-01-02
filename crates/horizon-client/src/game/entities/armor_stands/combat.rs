@@ -456,15 +456,20 @@ impl Game<'_> {
             true,
             Some(self.armor_stands[i].id),
         );
+        if !admitted {
+            // Player.attack: no base or enchantment damage, so no hurt, no
+            // sounds and no sweep; `onAttack` still resets the charge.
+            self.attack_ticks = 0;
+            self.swing_arm();
+            return true;
+        }
         let sweep = self.sweep_before_hit("minecraft:armor_stand", crit);
         let hurt = self.hit_armor_stand(i, |g, area, id| {
-            let knockback = if admitted {
-                g.extra_knockback("minecraft:armor_stand", Some([at.x, at.y, at.z]), scale)
-                    .0
-            } else {
-                0.0
-            };
-            if knockback > 0.0 {
+            let knockback = g
+                .extra_knockback("minecraft:armor_stand", Some([at.x, at.y, at.z]), scale)
+                .0;
+            // 1.8.9's stands answer a hit with no push.
+            if knockback > 0.0 && !g.legacy_rules() {
                 let direction = g.extra_knockback_direction();
                 g.player_knocks_stand(id, f64::from(knockback), direction, true);
             }
@@ -476,18 +481,14 @@ impl Game<'_> {
                 super::mace::Spared::Stand(id),
                 magic.then_some(id as i32),
             );
-            if admitted {
-                g.set_player_hurt_target(Some(id));
-            }
+            g.set_player_hurt_target(Some(id));
             g.special_attack_slowdown(knockback);
         });
         // Player.onAttack: the hit starts the attack strength again, hurt or
         // not (skipAttackInteraction only asks mayInteract).
         self.attack_ticks = 0;
         if hurt {
-            if admitted {
-                self.special_attack_exhaustion();
-            }
+            self.special_attack_exhaustion();
             self.swing_arm();
         }
         hurt

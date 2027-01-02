@@ -702,8 +702,7 @@ impl Game<'_> {
         if hurt == Hurt::Shrugged
             && let Some(direct) = by
         {
-            // `AbstractDragonSittingPhase.onHurt`: `igniteForSeconds(1.0F)`.
-            self.ignite_target(direct, 20);
+            self.ignite_dragon_source(direct);
         }
         matches!(hurt, Hurt::Landed { .. })
     }
@@ -720,6 +719,11 @@ impl Game<'_> {
             horizon_client::mobs::NamedDamage::registered(&self.health_resources.damage, ty)
                 .map(DamageKind::Named)
         }
+    }
+
+    /// `AbstractDragonSittingPhase.onHurt`: ignite the direct entity for a second.
+    fn ignite_dragon_source(&mut self, direct: Target) {
+        self.ignite_target(direct, 20);
     }
 
     /// `Entity.igniteForTicks`, which clears freezing even when a longer burn wins. A living
@@ -871,7 +875,7 @@ impl Game<'_> {
             && super::creatures::melee(kind)
             && by.is_some()
         {
-            self.ignite_target(Target::Player, 20);
+            self.ignite_dragon_source(Target::Player);
         }
         // The end of `LivingEntity.hurtServer`: PLAYER_HURT_ENTITY with the part's
         // damage, whole also when the damage cooldown let only its excess through.

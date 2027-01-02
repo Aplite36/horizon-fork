@@ -384,15 +384,20 @@ impl Game<'_> {
                 .as_guest_at(gi, conn, |g| g.strike_named_special(id as u32))
                 .map_err(|_| AttackRefused::Stale)?;
         }
-        // A packet names its target already. Keep the attacker's actual yaw
-        // for the boat's knockback instead of aiming a ray at its center.
-        if boat.is_none() && self.look_at_entity(gi, id, None).is_none() {
+        // A packet names its target already. Keep the attacker's actual yaw for
+        // the knockback of a boat, armor stand or minecart instead of aiming a
+        // ray at its center.
+        let pushed = self.armor_stands.iter().any(|stand| stand.id as i32 == id)
+            || self.carts.iter().any(|cart| cart.id as i32 == id);
+        if boat.is_none() && !pushed && self.look_at_entity(gi, id, None).is_none() {
             return Err(AttackRefused::Unsupported);
         }
         strike_as_guest(self, conn, gi, id, |g| {
             if let Some(index) = boat {
                 g.strike_boat(index);
                 g.swing_arm();
+            } else if pushed {
+                let _ = g.strike_named_special(id as u32);
             } else {
                 g.attack();
             }
