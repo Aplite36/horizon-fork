@@ -184,6 +184,9 @@ pub struct State {
     /// `LivingEntity.onEquipItem` calls that change the item: the
     /// `EquipmentSlot` name and the new stack, in order, for the caller.
     pub equipped: Vec<(&'static str, Option<ItemStack>)>,
+    /// Whether the player put a stack in a mount's saddle and body slot, also
+    /// one equal to the stack it replaced (`Mob.createEquipmentSlotContainer`).
+    pub mount_gear_set: [bool; 2],
     /// The merchant a merchant menu trades with.
     pub merchant: Option<Box<crate::merchant::Session>>,
     /// The stonecutter's recipe list (`recipesForInput`).

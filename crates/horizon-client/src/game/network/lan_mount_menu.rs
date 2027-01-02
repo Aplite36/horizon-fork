@@ -11,6 +11,7 @@ use horizon_client::{
     items::ItemStack,
     menu::{Kind, Menu},
 };
+use horizon_items::equipment::{BODY, SADDLE};
 use horizon_protocol::packets::play::{self, Clientbound as C};
 
 /// A guest's open mount menu.
@@ -203,6 +204,14 @@ impl Game<'_> {
         let body = body.map(|_| menu.slot(1).cloned());
         let items = Self::lan_store_slots(menu, columns);
         self.mount_store(index, menu.slot(0).cloned(), body, items);
+        // `setTheItem` guarantees the drop of an equal stack too, which
+        // `mount_store` cannot tell from an untouched slot.
+        for (slot, set) in [SADDLE, BODY].into_iter().zip(menu.mount_gear_set) {
+            let m = &mut self.mobs[index];
+            if set && m.extra.slot_stack(slot).is_some() {
+                horizon_client::mobs::finalize::guarantee_equipped_drop(m, slot);
+            }
+        }
     }
 
     /// `AbstractContainerMenu.removed` of the guest's mount menu (`window`;
@@ -555,6 +564,34 @@ mod tests {
             let _ = menu.click(&env, 2, 0, Input::Pickup);
             game.lan_mount_store(0, 0, &menu);
             assert_eq!(game.mobs[0].equipment_stacks()[6], Some(armor));
+        });
+    }
+
+    /// `Mob.createEquipmentSlotContainer`'s `setTheItem`: a number key that swaps a command's
+    /// saddle for an equal one guarantees its drop. A click on another slot does not.
+    #[test]
+    #[ignore = "daily"]
+    fn swapping_in_an_equal_saddle_guarantees_its_drop() {
+        use horizon_client::mobs::drops::drop_chance;
+        use horizon_client::{items::ItemStack, menu::Input, mobs::Mob};
+        use horizon_core::geometry::Vec3;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let kind = game.res.mob_types().get("minecraft:horse").unwrap().clone();
+            let mut mob = Mob::new(12, kind, Vec3::ZERO, 0.0);
+            mob.extra.tame = true;
+            let saddle = ItemStack::new("minecraft:saddle", 1);
+            mob.set_saddle(Some(saddle.clone()));
+            game.mobs.push(mob);
+            let hotbar = 29_i32;
+            for (slot, chance) in [(hotbar, 0.085), (0, 2.0)] {
+                let mut menu = game.mount_engine_menu(0, 0);
+                let env = game.menu_env();
+                menu.load_slot(hotbar as usize, Some(saddle.clone()));
+                let _ = menu.click(&env, slot, 0, Input::Swap);
+                game.lan_mount_store(0, 0, &menu);
+                assert_eq!(game.mobs[0].saddle_item(), Some(saddle.clone()));
+                assert_eq!(drop_chance(&game.mobs[0], "saddle"), chance, "slot {slot}");
+            }
         });
     }
 }

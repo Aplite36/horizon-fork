@@ -160,27 +160,18 @@ fn only_an_empty_offhand_drowned_draws_for_the_shell() {
         if shell {
             shells += 1;
             // The setter makes the default array (it was absent): the
-            // offhand is 2.0. Every other slot reads what it read before, but
-            // the saddle: without an array this route reads 2.0 (saddles
-            // that `Equippable` puts on), with one 0.085, which is vanilla's
-            // `DropChances.byEquipment` for a slot with no entry. The drowned
-            // wears no saddle.
+            // offhand is 2.0. Every other slot reads what it read before.
             let chances = empty.extra.drop_chances.as_deref().copied();
             let mut expected = [DEFAULT_DROP_CHANCE; 8];
             expected[1] = 2.0;
             assert_eq!(chances, Some(expected), "seed {seed}");
-            for slot in SLOTS
-                .iter()
-                .filter(|s| !matches!(**s, "offhand" | "saddle"))
-            {
+            for slot in SLOTS.iter().filter(|s| **s != "offhand") {
                 assert_eq!(
                     drop_chance(&empty, slot),
                     drop_chance(&occupied, slot),
                     "{slot}"
                 );
             }
-            assert_eq!(drop_chance(&occupied, "saddle"), 2.0);
-            assert_eq!(drop_chance(&empty, "saddle"), DEFAULT_DROP_CHANCE);
             assert!(empty.saddle_item().is_none());
         } else {
             assert_eq!(empty.extra.off_hand_id(), None);

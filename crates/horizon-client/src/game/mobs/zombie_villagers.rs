@@ -491,6 +491,10 @@ mod tests {
             "minecraft:saddle",
             1,
         )));
+        horizon_client::mobs::finalize::guarantee_equipped_drop(
+            &mut zombie,
+            horizon_items::equipment::SADDLE,
+        );
         let mut cured = mob(3, "minecraft:villager");
         let drops = convert_to_villager(&zombie, &mut cured, true, &Enchantments::default());
         // `dropPreservedEquipment` runs over every slot: the body armour is
@@ -498,7 +502,7 @@ mod tests {
         assert_eq!(cured.extra.body_id(), None);
         assert_eq!(cured.extra.body_stack(), None);
         assert_eq!(type_id(&cured), "test:meadow");
-        // A saddle's drop chance is preserved, so it drops instead of staying.
+        // The saddle a player put on is preserved, so it drops instead of staying.
         assert_eq!(drops.len(), 1, "{drops:?}");
         assert_eq!(drops[0].item.as_ref(), "minecraft:saddle");
     }

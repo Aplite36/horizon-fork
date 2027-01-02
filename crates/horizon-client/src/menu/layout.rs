@@ -378,6 +378,7 @@ pub(super) fn new(kind: Kind) -> Menu {
             item_smithed: Vec::new(),
             output_removed: 0,
             equipped: Vec::new(),
+            mount_gear_set: [false; 2],
             merchant: None,
             stone: Stonecutter::default(),
             ground: None,

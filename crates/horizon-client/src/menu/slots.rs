@@ -319,6 +319,9 @@ pub(super) fn set_by_player_from(
             menu.state.equipped.push((slot, stack.clone()));
         }
     }
+    if s < 2 && stack.is_some() && matches!(menu.state.kind, Kind::Mount(_)) {
+        menu.state.mount_gear_set[s] = true;
+    }
     menu.put(env, s, stack);
 }
 

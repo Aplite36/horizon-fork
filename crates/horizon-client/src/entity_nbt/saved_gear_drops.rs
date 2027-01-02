@@ -1,6 +1,6 @@
 //! Saddles and body armour that builds before #33115 saved without their drop chance.
 
-use super::{Mob, Tag, flag, for_each_rider};
+use super::{Mob, Tag, flag, for_each_rider, text};
 use crate::mobs::drops::body_slot_species;
 use crate::mobs::finalize::guarantee_equipped_drop;
 use horizon_items::equipment::{BODY, SADDLE};
@@ -17,7 +17,13 @@ pub fn mark_gear_without_drop_chances(tag: &mut Tag) {
     let worn = tag
         .get("equipment")
         .is_some_and(|worn| worn.get("saddle").is_some() || worn.get("body").is_some());
-    if (worn || flag(tag, "Saddle"))
+    // Neither has drop chances.
+    let other = matches!(
+        text(tag.get("id")).as_deref(),
+        Some("minecraft:armor_stand" | "minecraft:mannequin")
+    );
+    if !other
+        && (worn || flag(tag, "Saddle"))
         && tag.get("drop_chances").is_none()
         && let Tag::Compound(map) = tag
     {

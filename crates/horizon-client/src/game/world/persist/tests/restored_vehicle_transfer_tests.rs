@@ -163,11 +163,12 @@ fn a_saved_mounts_saddle_keeps_its_drop_chance_through_the_players_file() {
     crate::game::native_entity_refs::tests::with_game(|game| {
         for (earlier, expected) in [(false, 0.085), (true, 2.0)] {
             let n = 730 + i32::from(earlier);
-            assert!(game.run_command(&format!(
-                "summon pig 1.0 70.0 1.0 {{UUID:[I;{n},2,3,4],NoAI:1b,\
-                 equipment:{{saddle:{{id:\"saddle\",count:1}}}}}}"
-            )));
-            let pig = game.vehicle_by_uuid([n, 2, 3, 4]).unwrap();
+            let tag = format!(
+                r#"{{id:"minecraft:pig",UUID:[I;{n},2,3,4],Pos:[1d,70d,1d],
+                equipment:{{saddle:{{id:"minecraft:saddle",count:1}}}}}}"#
+            );
+            let tag = horizon_core::nbt::parse_snbt(&tag).unwrap().0;
+            let pig = game.load_mob(tag, None).unwrap();
             let (mut ride, root, attach) = game.parent_vehicle_tag(Some(pig), &[]).unwrap();
             game.remove_vehicle_tree(root);
             assert_eq!(game.vehicle_by_uuid(attach), None);
