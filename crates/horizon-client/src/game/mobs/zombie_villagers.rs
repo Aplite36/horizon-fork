@@ -94,7 +94,8 @@ impl Game<'_> {
         // `Mob.convertTo`: the zombie villager keeps the villager's tags,
         // team and mods' attachments. Unlike `convert_to`, which copies
         // before the join, `spawn_mob` has already finalized and joined the
-        // replacement, so this copy wins over any join listener's values.
+        // replacement, so this copy wins over any join listener's values
+        // (custom data excepted).
         self.transfer_conversion_identity(old.id, id);
         self.copy_conversion_attachments(old.id, id, "minecraft:zombie_villager");
         self.portals.level.entities.remove(&old.id);

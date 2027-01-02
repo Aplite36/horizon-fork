@@ -1,5 +1,5 @@
-//! What a converted mob carries over that lives outside `Mob`: its tags, its team and its mods'
-//! attachments (`Mob.convertTo`).
+//! What a converted mob carries over that lives outside `Mob`: its tags, its custom data, its team
+//! and its mods' attachments (`Mob.convertTo`).
 use super::*;
 
 impl Game<'_> {
@@ -12,7 +12,7 @@ impl Game<'_> {
         if let Some(credit) = self.last_hurt_by_player.remove(&from) {
             self.last_hurt_by_player.insert(to, credit);
         }
-        self.copy_conversion_tags(from, to);
+        self.copy_conversion_tags_and_data(from, to);
         if let Some(team) = self.conversion_team(from) {
             self.join_conversion_team(to, &team);
             self.leave_conversion_team(from, &team);
@@ -23,8 +23,9 @@ impl Game<'_> {
         self.copy_portal_cooldown(from, to);
     }
     /// `ConversionType.convertCommon`: `from`'s command tags (`entityTags`) and its
-    /// `CUSTOM_DATA` component, both kept in the saved compound.
-    pub(super) fn copy_conversion_tags(&mut self, from: u32, to: u32) {
+    /// `CUSTOM_DATA` component, both kept in the saved compound. Data `to` already has
+    /// stays: vanilla copies before the join, so a join listener's own write comes last.
+    pub(super) fn copy_conversion_tags_and_data(&mut self, from: u32, to: u32) {
         use crate::game::commands::Target;
         use horizon_core::nbt::Tag;
 
@@ -32,9 +33,12 @@ impl Game<'_> {
         if !tags.is_empty() {
             self.set_entity_tags(Target::Mob(to), &tags);
         }
-        let data = self.persist.raw.get(&from).and_then(|raw| raw.get("data"));
-        if let Some(data @ Tag::Compound(fields)) = data
-            && !fields.is_empty()
+        let data_of = |id| {
+            let data = self.persist.raw.get(&id)?.get("data")?;
+            matches!(data, Tag::Compound(fields) if !fields.is_empty()).then_some(data)
+        };
+        if let Some(data) = data_of(from)
+            && data_of(to).is_none()
         {
             let data = data.clone();
             if let Tag::Compound(raw) = self
@@ -387,6 +391,28 @@ mod tests {
                 Ok(Some(7)),
                 "the copied attachment is queryable on the zombie villager"
             );
+        });
+    }
+
+    /// A cured or infected mob joins before the copy, so custom data a join listener
+    /// gave it must win, as it does in vanilla, where the copy comes first.
+    #[test]
+    #[ignore = "daily"]
+    fn custom_data_written_at_the_join_survives_the_conversion() {
+        use crate::game::commands::Target;
+
+        with_game(|game| {
+            let saved = |n| Tag::compound([("data", Tag::compound([("n", Tag::Int(n))]))]);
+            game.persist.raw.insert(600, saved(1));
+            game.persist.raw.insert(601, saved(2));
+            game.transfer_conversion_identity(600, 601);
+            game.transfer_conversion_identity(600, 602);
+            let n = |id| {
+                let data = game.custom_data_of(Target::Mob(id))?;
+                data.get("n").cloned()
+            };
+            assert_eq!(n(601), Some(Tag::Int(2)));
+            assert_eq!(n(602), Some(Tag::Int(1)));
         });
     }
 
