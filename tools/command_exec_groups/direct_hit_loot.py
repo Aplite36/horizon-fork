@@ -21,6 +21,7 @@ VICTIMS = [
 ]
 SHOTS = [('fireball', ''), ('wither_skull', ''), ('wither_skull', 'dangerous:1b,'), ('small_fireball', '')]
 # A small fireball does not explode: its rows show what a hit without an explosion leaves.
+# Its item frames are left out: Horizon's small fireballs do not hurt those yet.
 SHOWN = {'fireball': len(VICTIMS), 'wither_skull': len(VICTIMS), 'small_fireball': 6}
 
 
