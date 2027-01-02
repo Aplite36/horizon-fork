@@ -1,0 +1,2 @@
+# The split children's tags, custom data and from_bucket read prepared mob data.
+horizon-client game::creatures::tests::split_cube_children_inherit_tags_custom_data_and_from_bucket lib daily resources
