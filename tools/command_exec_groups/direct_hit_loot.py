@@ -67,6 +67,32 @@ def cases(cmd, setup):
                  f'/summon oak_boat {x}.5 {y0} {z}.5',
                  f'/summon wither_skull {x - 2}.5 {y0}.3 {z}.5 {{Owner:[I;51,0,9,0],Motion:[1.5d,0d,0d]}}')
     ops += [{'op': 'tick', 'n': 6}, cmd('/data get entity 00000033-0000-0000-0000-000900000000 Health')]
+    # `BlockAttachedEntity.hurtServer`: with mobGriefing off a frame refuses a mob's shot, but not that of a mob
+    # that is gone by then (`Projectile.getOwner`). The explosion itself leaves the frame alone.
+    ops += setup(clear, '/gamerule mob_griefing false')
+    lanes = [(shot, gone) for shot in ('fireball', 'wither_skull') for gone in (False, True)]
+    for n, (shot, _) in enumerate(lanes):
+        x, z = x0 + 8 + 16 * n, z0 + 5
+        ops += setup(f'/fill {x - 5} {y0} {z - 3} {x + 5} {y0} {z + 3} air',
+                     f'/setblock {x + 1} {y0} {z} bedrock',
+                     f'/summon item_frame {x}.5 {y0} {z}.5 {{Facing:4b}}',
+                     f'/summon cow {x} {y0} {z + 20} {{UUID:[I;51,0,10,{n}],NoAI:1b,NoGravity:1b,Silent:1b}}',
+                     f'/summon {shot} {x - 2}.5 {y0}.3 {z}.5 {{UUID:[I;51,0,11,{n}],Owner:[I;51,0,10,{n}],'
+                     'acceleration_power:0d}')
+    ops.append({'op': 'tick', 'n': 1})
+    for n, (_, gone) in enumerate(lanes):
+        if gone:
+            ops += setup(f'/kill 00000033-0000-0000-0000-000a0000000{n}')
+    ops.append({'op': 'tick', 'n': 25})
+    for n in range(len(lanes)):
+        ops += setup(f'/data merge entity 00000033-0000-0000-0000-000b0000000{n} {{Motion:[1.5d,0d,0d]}}')
+    ops.append({'op': 'tick', 'n': 4})
+    for n in range(len(lanes)):
+        x, z = x0 + 8 + 16 * n, z0 + 5
+        area = f'x={x - 6},y={y0 - 1},z={z - 4},dx=12,dy=5,dz=8'
+        for kind in ('item_frame', 'item', 'fireball', 'wither_skull'):
+            ops.append(cmd(f'/execute if entity @e[type={kind},{area}]'))
+    ops += setup('/gamerule mob_griefing true')
     return ops + setup('/gamerule mob_drops false', '/gamerule entity_drops false',
                        clear,
                        f'/fill {x0} {y0 - 1} {z0} {x0 + 63} {y0 + 3} {z0 + 95} air',

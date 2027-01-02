@@ -217,6 +217,13 @@ impl Game<'_> {
     pub(in crate::game) fn hurt_vehicle(&mut self, p: &Projectile, id: u32, amount: f32) {
         self.hurt_vehicle_as(p, id, amount, self.projectile_damage_kind(p));
     }
+    /// `Projectile.getOwner`: none once the owner is gone.
+    pub(in crate::game) fn live_owner(&self, p: &Projectile) -> Option<Who> {
+        p.owner.filter(|owner| match owner {
+            Who::Mob(id) => self.mobs.iter().any(|m| m.id == *id && !m.removed),
+            Who::Player => true,
+        })
+    }
     /// The direct hit of a shot that then explodes (`LargeFireball.onHitEntity`,
     /// `WitherSkull.onHitEntity`) on the boat, minecart or item frame `id`, whose
     /// drops the explosion then finds in the level. True when the hit broke it.
@@ -235,12 +242,14 @@ impl Game<'_> {
         if !in_level(self) {
             return false;
         }
+        let mut p = p.clone();
+        p.owner = self.live_owner(&p);
         if self.item_frames.iter().any(|f| f.id == id) {
             let (cause, creative) = self.projectile_source(p.owner, p.guest);
             let damage_type = horizon_client::health::damage_type(kind, cause.is_some());
             self.projectile_hurts_frame_from(id, cause, creative, damage_type);
         } else {
-            self.hurt_vehicle_as(p, id, amount, kind);
+            self.hurt_vehicle_as(&p, id, amount, kind);
         }
         !in_level(self)
     }
