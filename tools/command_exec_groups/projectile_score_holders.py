@@ -62,6 +62,17 @@ def cases(cmd, setup):
                 {'op': 'tick', 'n': 8}, cmd(f'/execute if entity @e[tag={SPACE}]'),
                 cmd(f'/scoreboard players get {uuid} {SPACE}'), cmd(f'/team list {SPACE}'),
                 *setup(f'/kill @e[tag={SPACE}]')]
-    return ops + setup(f'/fill {X + 7} {Y - 3} {Z + 7} {X + 9} {Y + 1} {Z + 9} air', f'/scoreboard objectives remove {SPACE}',
-                       f'/team remove {SPACE}', f'/kill @e[type=item,x={X},y={Y - 8},z={Z},dx=16,dy=16,dz=16]',
+    # A pearl that an End gateway sends to chunks that are not loaded keeps its score and its team.
+    uuid = f'{0x54a7:08x}-0000-0000-0000-{300:012x}'
+    ops += [cmd('/tick freeze'), summon(300, 'ender_pearl'),
+            cmd(f'/scoreboard players set {uuid} {SPACE} 4', expect_result=4),
+            cmd(f'/execute as {uuid} run team join {SPACE} @s', expect_result=1),
+            *setup(f'/setblock {X + 8} {Y} {Z + 8} end_gateway{{exit_portal:[I;20000,{Y},20000],ExactTeleport:1b}}'),
+            cmd('/tick unfreeze'), {'op': 'tick', 'n': 2},
+            cmd(f'/execute positioned {X + 8} {Y} {Z + 8} if entity @e[tag={SPACE},distance=..16]'),
+            cmd(f'/scoreboard players get {uuid} {SPACE}', expect_result=4),
+            cmd(f'/team list {SPACE}', expect_result=1)]
+    return ops + setup(f'/fill {X + 7} {Y - 3} {Z + 7} {X + 9} {Y + 1} {Z + 9} air',
+                       f'/scoreboard objectives remove {SPACE}', f'/team remove {SPACE}',
+                       f'/kill @e[type=item,x={X},y={Y - 8},z={Z},dx=16,dy=16,dz=16]',
                        f'/forceload remove {X} {Z}')

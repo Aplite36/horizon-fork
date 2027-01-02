@@ -433,6 +433,7 @@ fn a_fresh_arrow_reaches_a_guest_under_its_own_uuid() {
         g.sent_chunks.insert((0, 0));
     })
     .unwrap();
+    game.next_entity = 1000;
     let uuid = [0x54a7, 0, 0, 1];
     for kind in ["minecraft:arrow", "minecraft:snowball"] {
         let nbt = "{UUID:[I;21671,0,0,1],NoGravity:1b}";

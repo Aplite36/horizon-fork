@@ -2415,6 +2415,15 @@ impl Game<'_> {
         }
     }
 
+    /// The pearls that wait at a gateway's exit: in no list of the level, but not destroyed.
+    pub(in crate::game) fn waiting_pearl_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.end
+            .travel
+            .arrivals
+            .iter()
+            .filter_map(GatewayArrival::pearl_id)
+    }
+
     /// The entities that reached a gateway's exit: they land where the
     /// gateway leads, once its chunks have loaded.
     pub(super) fn resolve_end_gateway_arrivals(&mut self) -> Result<()> {
