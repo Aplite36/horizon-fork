@@ -223,12 +223,13 @@ impl Game<'_> {
             ));
         }
         // EntityType.clientTrackingRange: only a marker's is zero.
-        if let Some(t) = target
-            && self.target_type(t) == "minecraft:marker"
+        let seen = target.map(|t| self.where_held(t, |g| (g.target_type(t), g.target_name(t))));
+        if let Some((kind, name)) = &seen
+            && kind == "minecraft:marker"
         {
             return Err(tr_error(
                 "commands.spectate.cannot_spectate",
-                &[self.target_name(t)],
+                std::slice::from_ref(name),
             ));
         }
         // A guest's camera is the hub's: the view moves in the guests' tick.
@@ -244,14 +245,11 @@ impl Game<'_> {
             }
             None => self.set_camera(target),
         }
-        match target {
-            Some(t) => {
-                let name = self.target_name(t);
-                self.feedback(Text::translate(
-                    "commands.spectate.success.started",
-                    &[name],
-                ));
-            }
+        match seen {
+            Some((_, name)) => self.feedback(Text::translate(
+                "commands.spectate.success.started",
+                &[name],
+            )),
             None => self.feedback(Text::translate("commands.spectate.success.stopped", &[])),
         }
         Ok(1)
@@ -935,6 +933,9 @@ impl Game<'_> {
     /// `FetchProfileCommand.printForEntity`: an avatar (a player or a
     /// mannequin) reports its own profile; any other entity has none.
     fn print_for_entity(&mut self, t: Target) -> R<i32> {
+        if let Some(printed) = self.in_other_level(t, |g| g.print_for_entity(t)) {
+            return printed;
+        }
         if !self.print_for_avatar(t) {
             return Err(tr_error(
                 "commands.fetchprofile.no_profile",

@@ -92,3 +92,77 @@ fn an_execute_runs_for_an_entity_of_another_level() {
         assert_eq!(game.dim, Dim::Overworld);
     });
 }
+
+/// `EntitySelector.findEntities` with a UUID asks every level of `MinecraftServer.getAllLevels` in
+/// order: the Overworld's entity comes before the Nether's, wherever the command runs.
+#[test]
+#[ignore = "daily"]
+fn a_uuid_names_an_entity_of_any_level() {
+    const FAR: &str = "00000148-0000-0000-0000-000000000001";
+    const TWICE: &str = "00000148-0000-0000-0000-000000000002";
+    with_game(|game| {
+        game.native_lifecycle.world_open_ready().unwrap();
+        game.build_registries();
+        game.set_allow_commands(true);
+        game.enter_level(Dim::Nether).unwrap();
+        assert!(game.run_command("summon marker 3.5 70 -2.5 {UUID:[I;328,0,0,1],Tags:[\"far\"]}"));
+        assert!(
+            game.run_command("summon marker 3.5 71 -2.5 {UUID:[I;328,0,0,2],Tags:[\"nether\"]}")
+        );
+        game.enter_level(Dim::Overworld).unwrap();
+        game.lan_assign_ids();
+        assert!(game.run_command("summon marker 8.5 80 8.5 {UUID:[I;328,0,0,2],Tags:[\"home\"]}"));
+
+        assert!(game.run_command(&format!("tag {FAR} add named")));
+        assert!(game.run_command("execute if entity @e[tag=far,tag=named]"));
+        assert!(game.run_command(&format!("tp {FAR} 8.5 80 8.5")));
+        assert!(
+            game.run_command("execute positioned 8.5 80 8.5 if entity @e[tag=far,distance=..0.1]")
+        );
+
+        assert!(game.run_command(&format!("execute in the_nether run kill {TWICE}")));
+        assert!(!game.run_command("execute if entity @e[tag=home]"));
+        assert!(game.run_command("execute if entity @e[tag=nether]"));
+        assert_eq!(game.dim, Dim::Overworld);
+    });
+}
+
+/// The commands act on the entity their selector returns in the entity's own level, and the
+/// scoreboard keeps its score under the UUID it has there.
+#[test]
+#[ignore = "daily"]
+fn commands_change_an_entity_of_another_level() {
+    const STAND: &str = "00000148-0000-0000-0000-000000000003";
+    with_game(|game| {
+        game.native_lifecycle.world_open_ready().unwrap();
+        game.build_registries();
+        game.set_allow_commands(true);
+        game.enter_level(Dim::Nether).unwrap();
+        assert!(game.run_command("summon armor_stand 3.5 70 -2.5 {UUID:[I;328,0,0,3]}"));
+        game.enter_level(Dim::Overworld).unwrap();
+        game.lan_assign_ids();
+        assert!(game.run_command("scoreboard objectives add afar dummy"));
+
+        for command in [
+            "item replace entity S weapon.mainhand with stick",
+            "execute if items entity S weapon.mainhand stick",
+            "effect give S speed",
+            "effect clear S speed",
+            "enchant S sharpness",
+            "rotate S 90 0",
+            "execute store result score yaw afar run data get entity S Rotation[0]",
+            "execute if score yaw afar matches 90",
+            "scoreboard players set S afar 3",
+            "execute as S if score @s afar matches 3",
+        ] {
+            let refused = command.starts_with("enchant");
+            let ran = game.run_command(&command.replace('S', STAND));
+            assert_eq!(ran, !refused, "{command}");
+        }
+        assert_eq!(
+            game.score.board.score(STAND, "afar").map(|s| s.value),
+            Some(3)
+        );
+        assert_eq!(game.dim, Dim::Overworld);
+    });
+}

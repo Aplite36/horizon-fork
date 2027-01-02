@@ -106,17 +106,22 @@ impl Game<'_> {
         };
         let from = match ctx.get("location") {
             Some(Arg::Coords(_)) => self.position_arg(ctx, "location"),
-            _ => by.and_then(|t| self.target_position(t)),
+            _ => by.and_then(|t| self.where_held(t, |g| g.target_position(t))),
         };
         // Destruction can remove the target before its success message is built.
-        let removed_name = self.removed_display_name(target);
-        let hurt = self.hurt_target(target, amount, &ty, by, cause, from);
-        if !hurt {
-            return Err(err("commands.damage.invulnerable", &[]));
-        }
-        let name = removed_name
-            .filter(|_| self.target_removed(&target) || self.target_position(target).is_none())
-            .unwrap_or_else(|| self.target_name(target));
+        let name = self
+            .where_held(target, |g| {
+                let removed_name = g.removed_display_name(target);
+                g.hurt_target(target, amount, &ty, by, cause, from)
+                    .then(|| {
+                        removed_name
+                            .filter(|_| {
+                                g.target_removed(&target) || g.target_position(target).is_none()
+                            })
+                            .unwrap_or_else(|| g.target_name(target))
+                    })
+            })
+            .ok_or_else(|| err("commands.damage.invulnerable", &[]))?;
         self.feedback(Text::translate(
             "commands.damage.success",
             &[
@@ -147,7 +152,10 @@ impl Game<'_> {
         let Some(id) = self.health_resources.damage.id(ty) else {
             return false;
         };
-        let mut attack = self.entity_attack(cause.or(by), by);
+        let mut attack = match by {
+            Some(direct) => self.where_held(direct, |g| g.entity_attack(cause.or(by), by)),
+            None => self.entity_attack(cause, None),
+        };
         // A mob or dragon can receive `mob_projectile` or `thrown` through the
         // same combat kind, but a pack may mute just one of the two.
         if matches!(target, Target::Mob(_) | Target::Dragon(_)) {
@@ -251,11 +259,11 @@ impl Game<'_> {
 
     /// `DamageSource.getDirectEntity` of `/damage ... by`: the type of the `by`
     /// entity (`Some(None)`: no direct entity). `None` when it has no type.
-    fn command_direct_type(&self, by: Option<Target>) -> Option<Option<String>> {
+    fn command_direct_type(&mut self, by: Option<Target>) -> Option<Option<String>> {
         match by {
             None => Some(None),
             Some(t) => {
-                let ty = self.target_type(t);
+                let ty = self.where_held(t, |g| g.target_type(t));
                 (!ty.is_empty()).then_some(Some(ty))
             }
         }
