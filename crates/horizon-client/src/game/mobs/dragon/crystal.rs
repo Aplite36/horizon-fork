@@ -99,6 +99,22 @@ impl Crystal {
 }
 
 impl Game<'_> {
+    /// `EntityDataAccessor.setData` on a crystal: `Entity.load` and
+    /// `EndCrystal.readAdditionalSaveData` on the resident entity, whose
+    /// unsaved spin stays. False when `tag` has no position.
+    pub(in crate::game) fn reload_crystal(&mut self, id: u32, tag: &Tag) -> bool {
+        let Some(c) = self.crystals.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
+        let Some(mut new) = Crystal::from_nbt(tag, c.time) else {
+            return false;
+        };
+        let from = c.position;
+        (new.id, new.join) = (c.id, c.join);
+        horizon_client::join_seq::store_back(c, new);
+        self.forget_loaded_record("minecraft:end_crystal", from, id);
+        true
+    }
     /// `EndCrystal.tick`'s `applyEffectsFromBlocks` for crystal `i`, which never
     /// moves: a cobweb or powder snow in its box (2 x 2 x 2, deflated by
     /// `1.0E-5F`) calls `makeStuckInBlock`, which resets its fall distance.

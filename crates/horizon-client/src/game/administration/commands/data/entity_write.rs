@@ -799,6 +799,61 @@ impl Game<'_> {
                 }
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
+            Target::Dragon(id) => {
+                if !self.reload_dragon(id, &tag) {
+                    return Err(stale());
+                }
+                // The dragon writes these itself, and only while they are set.
+                if let Tag::Compound(map) = &mut tag {
+                    for key in ["NoAI", "PersistenceRequired", "attributes", "equipment"] {
+                        map.remove(&key.into());
+                    }
+                }
+                set_key(&mut tag, "UUID", Tag::IntArray(self.uuid_for(id).to_vec()));
+            }
+            Target::Crystal(id) => {
+                if !self.reload_crystal(id, &tag) {
+                    return Err(stale());
+                }
+                if let Tag::Compound(map) = &mut tag {
+                    map.remove(&"beam_target".into());
+                }
+                set_key(&mut tag, "UUID", Tag::IntArray(self.uuid_for(id).to_vec()));
+            }
+            Target::Cushion(id) => {
+                let mut new = entity_nbt::cushion_from_nbt(&tag, id).ok_or_else(stale)?;
+                let uuid = self.uuid_for(id);
+                let slot = self
+                    .cushions
+                    .iter_mut()
+                    .find(|c| c.id == id)
+                    .ok_or_else(stale)?;
+                new.join = slot.join;
+                new.check_interval = slot.check_interval;
+                new.size_answer = slot.size_answer;
+                horizon_client::join_seq::store_back(slot, new);
+                set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
+            }
+            Target::Spawner(id) => {
+                let (mut item, at, spawn_item_after) =
+                    entity_nbt::ominous_item_spawner_from_nbt(&tag).ok_or_else(stale)?;
+                self.clean_stack(&mut item);
+                let rotation = entity_nbt::loaded_rotation(&tag);
+                let floats = rotation.map(|v| Tag::Float(v.to_bits()));
+                set_key(&mut tag, "Rotation", Tag::List(floats.into()));
+                let i = self
+                    .ominous_spawners
+                    .iter()
+                    .position(|s| s.id == id)
+                    .ok_or_else(stale)?;
+                self.ominous_spawners.update(i, |s| {
+                    s.item = item;
+                    s.position = [at.x, at.y, at.z];
+                    s.spawn_item_after = spawn_item_after;
+                    set_key(&mut tag, "UUID", Tag::IntArray(s.uuid.to_vec()));
+                    s.raw = Some(Box::new(tag.clone()));
+                });
+            }
             _ => return Err(stale()),
         }
         if let Target::Mob(id)
@@ -816,6 +871,8 @@ impl Game<'_> {
         | Target::Cloud(id)
         | Target::Other(id)
         | Target::Fangs(id)
+        | Target::Crystal(id)
+        | Target::Dragon(id)
         | Target::Projectile(id) = t
         {
             // Entity.load: only the kinds whose data reads overlay the live
@@ -829,6 +886,7 @@ impl Game<'_> {
                     | Target::Cart(_)
                     | Target::Rocket(_)
                     | Target::Trident(_)
+                    | Target::Crystal(_)
             ) {
                 self.restore_portal_cooldown(id, &tag);
             }

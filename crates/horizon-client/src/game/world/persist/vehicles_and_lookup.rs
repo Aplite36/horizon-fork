@@ -333,6 +333,18 @@ impl Game<'_> {
         self.persist.raw.remove(&id);
         self.last_hurt_by_player.remove(&id);
     }
+    /// Drops the compound entity `id` of `kind` was loaded with at `at`, once a
+    /// `/data` write replaced all of it.
+    pub(in crate::game) fn forget_loaded_record(&mut self, kind: &str, at: Vec3, id: u32) {
+        let own = self.persist.uuids.get(&id).copied();
+        let key = anon_key(kind, at);
+        // The place alone may name another entity's record.
+        if let Some((_, raw)) = self.persist.anon.get(&key)
+            && entity_nbt::uuid(raw).is_none_or(|uuid| Some(uuid) == own)
+        {
+            self.persist.anon.remove(&key);
+        }
+    }
     /// The compound a crystal or the dragon was loaded with, found again by type
     /// and position.
     pub(super) fn persist_anon(&self, kind: &str, p: Vec3) -> Option<&Tag> {
