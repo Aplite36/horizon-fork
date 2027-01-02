@@ -106,10 +106,9 @@ impl Game<'_> {
         let Some(mut new) = Crystal::from_nbt(tag, c.time) else {
             return false;
         };
-        let position = new.position;
         (new.id, new.join) = (c.id, c.join);
         horizon_client::join_seq::store_back(c, new);
-        self.forget_loaded_record("minecraft:end_crystal", position, id);
+        self.forget_loaded_record("minecraft:end_crystal", id);
         true
     }
     /// `EndCrystal.tick`'s `applyEffectsFromBlocks` for crystal `i`, which never

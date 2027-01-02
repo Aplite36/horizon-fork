@@ -974,10 +974,9 @@ impl Game<'_> {
         }
     }
 }
-/// `Entity.isSilent` from an entity's saved compound: `Silent`, written only
-/// when set.
+/// `Entity.isSilent` from an entity's saved compound.
 fn saved_silent(raw: Option<&Tag>) -> bool {
-    matches!(raw.and_then(|t| t.get("Silent")), Some(Tag::Byte(b)) if *b != 0)
+    raw.is_some_and(|tag| horizon_client::entity_nbt::flag(tag, "Silent"))
 }
 /// Saving and loading the dragon and the crystals as chunk entities.
 impl Dragon {
@@ -1081,7 +1080,7 @@ impl Game<'_> {
         let max = d.max_health(&catalog);
         d.health = nbt_value::float(tag.get("Health")).map_or(max, |h| (h as f32).clamp(0.0, max));
         d.read_plain_fields(tag);
-        self.forget_loaded_record("minecraft:ender_dragon", position, id);
+        self.forget_loaded_record("minecraft:ender_dragon", id);
         // `EnderDragonPhaseManager.setPhase` keeps the phase it already holds, and leaves the
         // dying flight, which only a mod's hook may not (`change_dragon_phase`).
         if let Some(phase) = nbt_value::number(tag.get("DragonPhase")) {

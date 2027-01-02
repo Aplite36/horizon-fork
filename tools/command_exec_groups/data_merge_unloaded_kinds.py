@@ -78,6 +78,23 @@ def later_cases(cmd, setup, at):
         merge(first, '{Glowing:1b}', 'CustomName', 'Silent')
         read(second, 'CustomName', 'Silent')
         remove(first, second)
+        # `/summon` gives these a random UUID, so they are found by tag.
+        for number, edit in enumerate(('{CustomName:"C"}', f'{{Silent:0b,Pos:[{at + 3}.5d,200d,{at}.5d]}}')):
+            tag = f'lab_{kind}_{number}'
+            unnamed = f'@e[tag={tag},limit=1]'
+            ops.extend(setup(f'/summon {kind} {at}.5 200 {at}.5 {{Tags:["{tag}"],CustomName:"Bob",Silent:1b{extra}}}'))
+            if number == 0:
+                ops.extend(setup(f'/tp {unnamed} {at + 3}.5 200 {at}.5'))
+            ops.append(cmd(f'/data merge entity {unnamed} {edit}'))
+            ops.extend(setup(f'/tp {unnamed} {at}.5 200 {at}.5'))
+            read(unnamed, 'CustomName', 'Silent')
+            remove(unnamed)
+    for flag in ('1', '2b', '0'):
+        dragon = spawn('ender_dragon', 'NoAI:1b')
+        merge(dragon, f'{{Invulnerable:{flag}}}', 'Invulnerable')
+        ops.extend(setup(f'/damage {dragon} 40 minecraft:explosion'))
+        read(dragon, 'Health')
+        remove(dragon)
     return ops
 
 

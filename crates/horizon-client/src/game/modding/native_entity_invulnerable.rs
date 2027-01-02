@@ -24,7 +24,9 @@ pub(in crate::game) fn saved_invulnerability_in(
     static WINDOW: LazyLock<JavaString> = LazyLock::new(|| "invulnerable_time".into());
     match raw.get(&id) {
         Some(Tag::Compound(map)) => (
-            matches!(map.get(&*FLAG), Some(Tag::Byte(1))),
+            map.get(&*FLAG)
+                .and_then(horizon_client::nbt_path::byte_value)
+                .is_some_and(|value| value != 0),
             match map.get(&*WINDOW) {
                 Some(Tag::Int(ticks)) => *ticks,
                 _ => 0,
