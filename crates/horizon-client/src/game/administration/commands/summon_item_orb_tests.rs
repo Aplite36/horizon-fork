@@ -5,7 +5,6 @@
 use super::super::{Audio, Game, Options, Progress, Settings, execution_role, load_resources};
 use super::Target;
 use horizon_client::chunk::Chunk;
-use horizon_client::text::Text;
 use horizon_core::geometry::Vec3;
 use std::sync::Arc;
 

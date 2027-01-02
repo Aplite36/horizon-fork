@@ -40,6 +40,11 @@ def cases(cmd, setup):
         ops += [*setup('/team join shown 00000009-0000-0009-0000-000200000001'),
                 cmd(f'/summon {kind} {x} {y + 40} {z} {{UUID:[I;9,9,2,1]}}')]
     ops += [cmd('/kill @e[type=ender_dragon]')]
+    # `/waypoint list` puts the waypoint's colour over the team's.
+    ops += [*setup(f'/summon armor_stand {x}.5 {y} {z}.5 {{Tags:["shown"],NoGravity:1b,'
+                   'attributes:[{id:"minecraft:waypoint_transmit_range",base:100}]}',
+                   '/team join shown @e[tag=shown]', '/waypoint modify @e[tag=shown,limit=1] color green'),
+            {'op': 'tick', 'n': 3}, cmd('/waypoint list'), *setup('/kill @e[tag=shown]')]
     # An item that the world dropped has no name or UUID of ours.
     item = f'@e[type=item,x={x},y={y},z={z},distance=..8]'
     ops += [*setup(f'/setblock {x} {y} {z} oak_planks', f'/setblock {x} {y} {z} air destroy'),
