@@ -359,6 +359,12 @@ pub fn saved_key(species: Species) -> &'static str {
         "horizon:leash"
     }
 }
+/// Takes a saved lead, under either [`saved_key`], off a mob that leaves its level.
+pub fn remove_saved(mob: &mut horizon_core::nbt::Compound) {
+    for key in ["leash", "horizon:leash"] {
+        mob.remove(&key.into());
+    }
+}
 
 /// Whether a mob can be put on a lead (`Mob.canBeLeashed` and overrides), unless a mod switched
 /// the lead off for it (`BehaviourFlags::unleashable`).

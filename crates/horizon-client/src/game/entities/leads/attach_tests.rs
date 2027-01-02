@@ -214,7 +214,7 @@ fn no_lead_goes_on_a_mannequin() {
     use horizon_client::entity_nbt::{mob_from_nbt, mob_to_nbt};
     use horizon_client::mobs::{
         Mob,
-        leash::{Holder, Pending},
+        leash::{Holder, Pending, remove_saved},
     };
     use horizon_core::nbt::Tag;
 
@@ -251,4 +251,12 @@ fn no_lead_goes_on_a_mannequin() {
     game.put_leash(&game.mobs[0], &mut tag);
     let loaded = mob_from_nbt(&tag, game.res.mob_types(), 1, None).unwrap();
     assert_eq!(loaded.extra.leash_pending, Some(Pending::Knot(fence)));
+
+    // `Entity.removeAfterChangingDimensions` leaves the lead behind.
+    let Tag::Compound(fields) = &mut tag else {
+        unreachable!()
+    };
+    remove_saved(fields);
+    let arrived = mob_from_nbt(&tag, game.res.mob_types(), 1, None).unwrap();
+    assert_eq!(arrived.extra.leash_pending, None);
 }
