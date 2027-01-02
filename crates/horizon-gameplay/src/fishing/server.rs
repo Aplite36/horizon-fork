@@ -32,7 +32,10 @@ pub fn hook_nbt<H: FishingHost + ?Sized>(h_host: &H, h: &Hook) -> Tag {
     );
     if let Tag::Compound(map) = &mut tag {
         map.remove(&"Rotation".into());
-        map.remove(&"fall_distance".into());
+        map.insert(
+            "fall_distance".into(),
+            Tag::Double(h.fall_distance.to_bits()),
+        );
         map.insert("Fire".into(), Tag::Short(h.base.fire_ticks as i16));
         map.insert("OnGround".into(), Tag::Byte(i8::from(h.on_ground)));
         map.insert(

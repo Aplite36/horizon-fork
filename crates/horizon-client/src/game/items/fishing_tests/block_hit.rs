@@ -103,7 +103,8 @@ fn a_bobber_powers_a_target_block_and_counts_the_hit() {
 }
 
 /// `target_hit`'s projectile is the bobber's saved compound: `FishingHook`
-/// saves nothing of its own, so the common entity fields (its UUID here).
+/// saves nothing of its own, so the common entity fields: its UUID and how far it fell here,
+/// 0.03 and then 0.0576 in its two moves before the target.
 #[test]
 #[ignore = "daily"]
 fn a_bobber_on_a_target_is_tested_by_its_compound() {
@@ -114,7 +115,7 @@ fn a_bobber_on_a_target_is_tested_by_its_compound() {
         format!(
             r#"{{"trigger": "minecraft:target_hit", "conditions": {{"projectile":
                 {{"type": "minecraft:entity_properties", "entity": "this",
-                 "predicate": {{"minecraft:nbt": "{{UUID:[I;0,0,0,{uuid}]}}"}}}}}}}}"#
+                 "predicate": {{"minecraft:nbt": "{{UUID:[I;0,0,0,{uuid}],fall_distance:0.0875999980419806d}}"}}}}}}}}"#
         )
     };
     std::fs::write(
