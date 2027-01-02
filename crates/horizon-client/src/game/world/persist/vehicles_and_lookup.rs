@@ -333,17 +333,19 @@ impl Game<'_> {
         self.persist.raw.remove(&id);
         self.last_hurt_by_player.remove(&id);
     }
-    /// Drops the compound entity `id` of `kind` was loaded with at `at`, once a
-    /// `/data` write replaced all of it.
+    /// Drops the compound entity `id` of `kind`, now at `at`, was loaded with, once a
+    /// `/data` write replaced all of it. The entity may have left the place that names
+    /// the compound, and come back there later.
     pub(in crate::game) fn forget_loaded_record(&mut self, kind: &str, at: Vec3, id: u32) {
         let own = self.persist.uuids.get(&id).copied();
-        let key = anon_key(kind, at);
-        // The place alone may name another entity's record.
-        if let Some((_, raw)) = self.persist.anon.get(&key)
-            && entity_nbt::uuid(raw).is_none_or(|uuid| Some(uuid) == own)
-        {
-            self.persist.anon.remove(&key);
-        }
+        let here = anon_key(kind, at);
+        self.persist.anon.retain(|key, (_, raw)| {
+            key.0 != kind
+                || match entity_nbt::uuid(raw) {
+                    Some(uuid) => Some(uuid) != own,
+                    None => *key != here,
+                }
+        });
     }
     /// The compound a crystal or the dragon was loaded with, found again by type
     /// and position.

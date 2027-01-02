@@ -815,8 +815,11 @@ impl Game<'_> {
                 if !self.reload_crystal(id, &tag) {
                     return Err(stale());
                 }
+                // The crystal writes these itself, `beam_target` only while it is set.
                 if let Tag::Compound(map) = &mut tag {
-                    map.remove(&"beam_target".into());
+                    for key in ["beam_target", "Fire", "Invulnerable"] {
+                        map.remove(&key.into());
+                    }
                 }
                 set_key(&mut tag, "UUID", Tag::IntArray(self.uuid_for(id).to_vec()));
             }

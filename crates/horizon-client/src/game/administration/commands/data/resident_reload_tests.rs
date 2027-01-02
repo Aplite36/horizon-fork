@@ -54,6 +54,11 @@ fn data_merge_loads_over_the_live_dragon() {
         assert!(game.run_command(&format!("data remove entity {UUID} CustomName")));
         assert_eq!(saved(game, target, "CustomName"), None);
         assert!(!game.run_command(&format!("data merge entity {UUID} {{DragonPhase:3}}")));
+        // A write leaves the dying phase too.
+        for phase in [9, 0] {
+            assert!(game.run_command(&format!("data merge entity {UUID} {{DragonPhase:{phase}}}")));
+            assert_eq!(game.dragon.get(id).unwrap().native_phase().id(), phase);
+        }
     });
 }
 

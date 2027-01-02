@@ -64,10 +64,7 @@ impl Crystal {
             position,
             show_bottom: horizon_client::entity_nbt::flag_or(tag, "ShowBottom", true),
             time,
-            beam: match tag.get("beam_target") {
-                Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
-                _ => None,
-            },
+            beam: horizon_client::entity_nbt::home_block_pos(tag.get("beam_target")),
             invulnerable: horizon_client::entity_nbt::flag(tag, "Invulnerable"),
             fire_ticks: horizon_client::save::number(tag.get("Fire")).unwrap_or(0) as i16 as i32,
             fall: horizon_client::entity_nbt::ground_from_nbt(tag),
@@ -109,10 +106,10 @@ impl Game<'_> {
         let Some(mut new) = Crystal::from_nbt(tag, c.time) else {
             return false;
         };
-        let from = c.position;
+        let position = new.position;
         (new.id, new.join) = (c.id, c.join);
         horizon_client::join_seq::store_back(c, new);
-        self.forget_loaded_record("minecraft:end_crystal", from, id);
+        self.forget_loaded_record("minecraft:end_crystal", position, id);
         true
     }
     /// `EndCrystal.tick`'s `applyEffectsFromBlocks` for crystal `i`, which never

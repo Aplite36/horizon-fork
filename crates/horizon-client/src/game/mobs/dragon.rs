@@ -1063,7 +1063,6 @@ impl Game<'_> {
         let Some(d) = self.dragon.get_mut(id) else {
             return false;
         };
-        let from = d.position;
         (d.position, d.previous, d.velocity) = (position, position, velocity);
         d.yaw = horizon_client::entity_nbt::loaded_rotation_over(tag, [d.yaw, 0.0])[0];
         (d.previous_yaw, d.head_yaw, d.body_yaw) = (d.yaw, d.yaw, d.yaw);
@@ -1081,16 +1080,18 @@ impl Game<'_> {
         let max = d.max_health(&catalog);
         d.health = nbt_value::float(tag.get("Health")).map_or(max, |h| (h as f32).clamp(0.0, max));
         d.read_plain_fields(tag);
-        self.forget_loaded_record("minecraft:ender_dragon", from, id);
-        // `EnderDragonPhaseManager.setPhase` keeps the phase it already holds.
+        self.forget_loaded_record("minecraft:ender_dragon", position, id);
+        // `EnderDragonPhaseManager.setPhase` keeps the phase it already holds, and leaves the
+        // dying flight, which only a mod's hook may not (`change_dragon_phase`).
         if let Some(phase) = nbt_value::number(tag.get("DragonPhase")) {
             self.with_dragon(id, |game| {
                 let phase = Phase::from_id(phase as i32);
-                if game
-                    .dragon
-                    .as_ref()
-                    .is_some_and(|d| d.phase.id() != phase.id())
-                {
+                let Some(d) = game.dragon.as_mut() else {
+                    return;
+                };
+                if matches!(d.phase, Phase::Dying { .. }) {
+                    d.set_phase(phase);
+                } else if d.phase.id() != phase.id() {
                     game.change_dragon_phase(phase);
                 }
             });
