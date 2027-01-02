@@ -736,6 +736,7 @@ impl Game<'_> {
     }
 
     pub(in crate::game) fn guest_disconnected(&mut self, conn: u32) {
+        self.wake_leaving_guest(conn);
         self.guest_remove_menus(conn, MenuRemoval::Disconnected);
         // A hit, alert or target switch can rebind a mob between its last
         // player view and logout. Remember the final binding before the

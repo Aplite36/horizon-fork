@@ -28,6 +28,9 @@ impl Game<'_> {
             .filter(|g| g.placed && g.participates_in_player_simulation())
             .map(|g| (g.conn, super::Dim::from_name(g.dimension)))
             .collect();
+        // `IntegratedServer.halt` takes its guests off with `PlayerList.remove` alone, without
+        // `ServerPlayer.disconnect`: when the owner stops the world they stay asleep.
+        let owner = host.owner.as_ref().map(|owner| owner.uuid);
         for (conn, dim) in open {
             let placed = |game: &Self| {
                 let host = game.lan.as_ref();
@@ -39,6 +42,10 @@ impl Game<'_> {
             }
             let closed = catch_unwind(AssertUnwindSafe(|| {
                 if self.enter_level(dim).is_ok() {
+                    let guest = self.lan.as_ref().and_then(|host| host.hub.guest(conn));
+                    if owner.is_none() || guest.map(|g| g.uuid) == owner {
+                        self.wake_leaving_guest(conn);
+                    }
                     self.guest_close_all(conn);
                     // The inventory menu's own 2x2 grid too (`InventoryMenu.removed`):
                     // `guest_close_all` closes the open container only, and the grid is

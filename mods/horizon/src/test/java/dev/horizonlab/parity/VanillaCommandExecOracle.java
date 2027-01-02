@@ -1434,7 +1434,8 @@ public final class VanillaCommandExecOracle {
                         var hit = new net.minecraft.world.phys.BlockHitResult(
                             new net.minecraft.world.phys.Vec3(pos.getX() + at[0], pos.getY() + at[1], pos.getZ() + at[2]),
                             net.minecraft.core.Direction.from3DDataValue(face), pos, false);
-                        player.gameMode.useItemOn(player, player.level(), player.getMainHandItem(),
+                        ServerPlayer user = op.has("player") ? named(op) : player;
+                        user.gameMode.useItemOn(user, user.level(), user.getMainHandItem(),
                             net.minecraft.world.InteractionHand.MAIN_HAND, hit);
                     }
                     case "crafter_tick" -> {

@@ -1477,13 +1477,15 @@ impl Game<'_> {
             .ok_or("command harness: no server")?
             .owner;
         self.harness_accept_teleport(deadline)?;
+        let named = match op["player"].as_str() {
+            Some(name) => Some(self.harness_conn(name)?),
+            None => None,
+        };
         self.in_owner_level(|g| -> Result<()> {
-            let conn = g
-                .lan
-                .as_ref()
-                .and_then(|h| {
-                    h.hub
-                        .guests
+            let conn = named
+                .or_else(|| {
+                    let guests = &g.lan.as_ref()?.hub.guests;
+                    guests
                         .iter()
                         .find(|guest| guest.uuid == owner && guest.placed)
                         .map(|guest| guest.conn)
@@ -1509,7 +1511,7 @@ impl Game<'_> {
                 .and_then(|h| h.hub.guest(conn))
                 .is_some_and(|p| p.ack_up_to.get() >= sequence)
             {
-                return Err("use block: owner packet was not acknowledged".into());
+                return Err("use block: the packet was not acknowledged".into());
             }
             Ok(())
         })

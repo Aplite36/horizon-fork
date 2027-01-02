@@ -89,6 +89,22 @@ impl Game<'_> {
         }
     }
 
+    /// `ServerPlayer.disconnect`'s `stopSleepInBed(true, false)`: a guest who leaves gets up
+    /// before they are saved, and their bed is free. Their level must be the one in place.
+    pub(in crate::game) fn wake_leaving_guest(&mut self, conn: u32) {
+        let Some(gi) = self.guest_index(conn) else {
+            return;
+        };
+        let asleep = self
+            .lan
+            .as_ref()
+            .is_some_and(|host| host.hub.guests[gi].bed.is_some());
+        if asleep {
+            self.wake_guest(gi, true, false);
+            self.free_left_beds();
+        }
+    }
+
     /// `Player.tick`'s sleep counter, and `LivingEntity.tick`'s wake-up of a
     /// sleeper who died or whose bed is gone.
     pub(crate) fn guest_sleep_tick(&mut self, gi: usize) {
@@ -419,6 +435,9 @@ impl Game<'_> {
     }
 }
 
+#[cfg(test)]
+#[path = "tests/leave_bed_tests.rs"]
+mod leave_bed_tests;
 #[cfg(test)]
 #[path = "tests/sleep_hooks_tests.rs"]
 mod sleep_hooks_tests;
