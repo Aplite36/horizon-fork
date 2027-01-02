@@ -41,7 +41,7 @@ pub(super) const PLAYER_DELAY: i32 = 10;
 /// `VehicleEntity.getDimensionChangingDelay`: boats and minecarts.
 const VEHICLE_DELAY: i32 = 10;
 /// `Projectile.getDimensionChangingDelay`.
-const PROJECTILE_DELAY: i32 = 2;
+pub(super) const PROJECTILE_DELAY: i32 = 2;
 
 /// Where in its portal a traveller stood, and where its exit is to be found.
 #[derive(Clone, Copy, Debug)]
@@ -229,13 +229,24 @@ pub(super) fn pearl_owner(p: &horizon_client::projectiles::Projectile) -> Option
 /// Which of a tick's portal passes: a kind takes part in the one that comes
 /// where its own tick calls `Entity.handlePortal`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PortalPass {
+pub(in crate::game) enum PortalPass {
     /// Before anything moves ([`Entity::portal_opens_tick`]).
     Opening,
     /// Before the items, mobs and other projectiles move.
     BeforeMove,
     /// After the projectiles moved ([`Entity::portal_after_move`]).
     AfterMove,
+}
+impl PortalPass {
+    pub(in crate::game) fn of(entity: &impl super::entity::Entity) -> Self {
+        if entity.portal_after_move() {
+            Self::AfterMove
+        } else if entity.portal_opens_tick() {
+            Self::Opening
+        } else {
+            Self::BeforeMove
+        }
+    }
 }
 /// Width and height of a projectile that goes through a portal.
 pub(super) fn projectile_box(p: &horizon_client::projectiles::Projectile) -> (f32, f32) {

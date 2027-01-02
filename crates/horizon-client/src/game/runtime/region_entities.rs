@@ -1228,7 +1228,9 @@ impl Game<'_> {
             .filter(|t| here.contains(t))
             .map(|t| (t, self.uuid_for(t)))
             .collect();
-        let pinned_vehicles = self.player_vehicles();
+        // So do the entities that wait at a gateway.
+        let mut pinned_vehicles = self.player_vehicles();
+        pinned_vehicles.extend(gateway_waiting.iter().copied());
         // The End fight's own dragon goes with the fight.
         let fight_dragon = self.fight_dragon_id();
         let chunks = &self.world.chunks;
@@ -1264,7 +1266,9 @@ impl Game<'_> {
         self.tickets
             .retain_ender_pearls(|c| held(c) || owner(c).is_none());
         let falling = take_from(&mut self.falling, &route, |f| aboard(f.id, v3(&f.position)));
-        let armor_stands = take_from(&mut self.armor_stands, &route, |s| v3(&s.position));
+        let armor_stands = take_from(&mut self.armor_stands, &route, |s| {
+            aboard(s.id, v3(&s.position))
+        });
         let cushions = take_from(&mut self.cushions, &route, |c| {
             aboard(c.id, v3(&c.position))
         });
@@ -2449,15 +2453,26 @@ impl Game<'_> {
             for (r, m) in take_by_id(&mut self.mobs, &live_dest, |m| m.id) {
                 parcels[r].mobs.push(m);
             }
-            for (r, d) in take_by_id(&mut self.dropped, &live_dest, |d| d.id) {
-                parcels[r].dropped.push(d);
+            macro_rules! take {
+                ($($field:ident: $($list:ident).+,)*) => {
+                    $(for (r, entity) in take_by_id(&mut self.$($list).+, &live_dest, |e| e.id) {
+                        parcels[r].$field.push(entity);
+                    })*
+                };
             }
-            for (r, b) in take_by_id(&mut self.boats, &live_dest, |b| b.id) {
-                parcels[r].boats.push(b);
-            }
-            for (r, c) in take_by_id(&mut self.carts, &live_dest, |c| c.id) {
-                parcels[r].carts.push(c);
-            }
+            take!(
+                dropped: dropped,
+                boats: boats,
+                carts: carts,
+                orbs: orbs,
+                projectiles: creatures.projectiles,
+                falling: falling,
+                armor_stands: armor_stands,
+                crystals: crystals,
+                tridents: tridents,
+                rockets: rockets,
+                tnts: tnts,
+            );
             let handed: FxHashSet<u32> = parcels
                 .iter()
                 .flat_map(|p| p.mobs.iter().map(|m| m.id))

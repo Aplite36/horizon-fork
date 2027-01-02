@@ -15,6 +15,7 @@ impl Game<'_> {
     /// tick does.
     pub(super) fn handle_vehicle_portals(&mut self) {
         self.handle_portals(PortalPass::Opening);
+        self.handle_gateways(PortalPass::Opening);
     }
     fn handle_portals(&mut self, pass: PortalPass) {
         let opening = pass == PortalPass::Opening;
@@ -75,19 +76,16 @@ impl Game<'_> {
             if has_portal_state {
                 present.insert(entity.id());
             }
-            let own_pass = if entity.portal_after_move() {
-                PortalPass::AfterMove
-            } else if entity.portal_opens_tick() {
-                PortalPass::Opening
-            } else {
-                PortalPass::BeforeMove
-            };
+            let own_pass = PortalPass::of(entity);
             let again = pass == PortalPass::AfterMove
                 && entity.portal_again_after_move()
                 && state.is_some_and(|state| state.process.is_some_and(|process| process.inside));
             // Entity.processPortalCooldown still runs for entities this
             // portal pass cannot send, such as an ender pearl.
-            if (own_pass == pass || again) && (can_sweep || has_portal_state) {
+            if (own_pass == pass || again)
+                && (can_sweep || has_portal_state)
+                && !entity.skips_base_tick()
+            {
                 // It ticks by where that tick began, however far it moved since.
                 let moved_from = entity.portal_from().filter(|_| pass == PortalPass::AfterMove);
                 let at = moved_from.unwrap_or(entity.position());

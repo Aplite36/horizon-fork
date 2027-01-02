@@ -5,7 +5,10 @@
 //! `TheEndGatewayBlockEntity.getPortalPosition` (where it lands).
 use crate::nether_portal::{ENTITY_DELAY, PortalState};
 use crate::projectiles::{Projectile, ProjectileKind};
-use horizon_core::{geometry::Vec3, position::BlockPos};
+use horizon_core::{
+    geometry::{Aabb, Vec3},
+    position::BlockPos,
+};
 
 /// The End gateway travel of one entity.
 #[derive(Clone, Copy, Debug, Default)]
@@ -40,6 +43,11 @@ impl Traveller {
     /// `Entity.load` updates its counter without replacing the portal process.
     pub fn set_cooldown(&mut self, cooldown: i32) {
         self.state.cooldown = cooldown;
+    }
+
+    /// `PortalProcessor.isInsidePortalThisTick`.
+    pub fn is_inside(&self) -> bool {
+        self.state.process.is_some_and(|process| process.inside)
     }
 
     /// Whether the entity's travel is over: it has no portal process left and
@@ -96,14 +104,24 @@ pub fn swept_gateway(
     to: Vec3,
     width: f32,
     height: f32,
-    mut is_gateway: impl FnMut(BlockPos) -> bool,
+    is_gateway: impl FnMut(BlockPos) -> bool,
 ) -> Option<BlockPos> {
     let half = f64::from(width) / 2.0;
-    let bounds = horizon_core::geometry::Aabb::new(
+    let bounds = Aabb::new(
         Vec3::new(to.x - half, to.y, to.z - half),
         Vec3::new(to.x + half, to.y + f64::from(height), to.z + half),
-    )
-    .deflate(Vec3::new(1.0e-5, 1.0e-5, 1.0e-5));
+    );
+    swept_gateway_box(from, to, bounds, is_gateway)
+}
+
+/// [`swept_gateway`] for an entity whose box at `to` is `bounds`.
+pub fn swept_gateway_box(
+    from: Vec3,
+    to: Vec3,
+    bounds: Aabb,
+    mut is_gateway: impl FnMut(BlockPos) -> bool,
+) -> Option<BlockPos> {
+    let bounds = bounds.deflate(Vec3::new(1.0e-5, 1.0e-5, 1.0e-5));
     let mut found = None;
     let _ =
         horizon_core::geometry::sweep_intersected_blocks(from, to, bounds, 1_000_000, |p, _| {
@@ -316,8 +334,6 @@ mod tests {
             pearl.tick(&Open);
             assert_eq!(pearl_gateway(&pearl, is_gateway), None);
         }
-        // Only the pearl travels: a snowball on the same path is not taken in.
-        assert_eq!(thrown_at_gateway(ProjectileKind::Snowball).1, None);
     }
 
     #[test]

@@ -474,7 +474,7 @@ impl Game<'_> {
             self.crystals[i].time += 1;
             // ServerLevel.tick: the server ticks one only in an entity-ticking chunk.
             let at = self.crystals[i].position;
-            if !ticking(at.x.floor() as i32, at.z.floor() as i32) {
+            if !ticking(at.x.floor() as i32, at.z.floor() as i32) || self.waiting_at_gateway(id) {
                 continue;
             }
             if self.crystal_block_effects(i) {

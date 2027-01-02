@@ -405,7 +405,9 @@ impl Game<'_> {
         while i < self.rockets.len() {
             // ServerLevel.tick: only entities in entity-ticking chunks tick.
             let at = self.rockets[i].position;
-            if !ticking(at.x.floor() as i32, at.z.floor() as i32) {
+            if !ticking(at.x.floor() as i32, at.z.floor() as i32)
+                || self.waiting_at_gateway(self.rockets[i].id)
+            {
                 self.rockets[i].previous = at;
                 i += 1;
                 continue;

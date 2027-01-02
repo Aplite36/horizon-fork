@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Every kind of entity through a Nether portal, tick by tick, on Mojang's dedicated server and on Horizon's.
+"""Every kind of entity through a Nether portal and an End gateway, tick by tick, on Mojang's dedicated server and on
+Horizon's.
 
 Both servers get the same scene: a flat world, eight pairs of linked portals, and ticks that are stepped one at a
 time. After each tick the harness asks the console which level each entity is in, and for its `Pos`, `Motion`,
@@ -10,6 +11,8 @@ time. After each tick the harness asks the console which level each entity is in
 - fast: a projectile at 2.6 blocks a tick through the portal, with a wall or a husk right behind it or a husk before
   it: it goes through or hits, whichever comes first. The husk's health tells. Once more with nothing there, out of the
   chunks that tick.
+- gateway: both again through an End gateway of the Overworld with an exact exit in the same chunks, and two entities
+  in one gateway, which takes only the one that joined first.
 
   test_portal_entities_parity.py [--binary HORIZON] [--out DIR] [--only KIND,KIND]
 """
@@ -39,6 +42,9 @@ LANES = 8
 # The inner lower corner of each lane's portal, two blocks wide along x and three high. A lane is 64 blocks of the
 # Nether from the next, so that a portal only finds its own.
 CORNER = {OVERWORLD: lambda lane: (4096 + 512 * lane, 101, 4096), NETHER: lambda lane: (512 + 64 * lane, 101, 512)}
+
+# An End gateway of each lane and its exit, from the lane's corner. What leaves the exit flies over the portal.
+GATEWAY, GATEWAY_EXIT = (0, 1, 5), (5, 9, -6)
 
 DRIFT = 'Motion:[0.0d,0.0d,0.3d]'
 FLOATS = 'NoGravity:1b,' + DRIFT
@@ -138,6 +144,16 @@ class World:
                 f'fill {x - 1} {y - 1} {z} {x + 2} {y + 3} {z} obsidian',
                 f'fill {x} {y} {z} {x + 1} {y + 2} {z} nether_portal[axis=x]')))
         self('tick freeze')
+
+    def gateways(self, lanes, behind='air'):
+        """A new End gateway, which is not cooling down, in each of so many lanes, with a block right behind it."""
+        for lane in range(lanes):
+            corner = CORNER[OVERWORLD](lane)
+            x, y, z = (a + b for a, b in zip(corner, GATEWAY, strict=True))
+            to = ','.join(str(a + b) for a, b in zip(corner, GATEWAY_EXIT, strict=True))
+            self(*(f'execute in {OVERWORLD} run {command}' for command in (
+                f'setblock {x} {y} {z} air', f'setblock {x} {y} {z + 1} {behind}',
+                f'setblock {x} {y} {z} end_gateway{{Age:300L,ExactTeleport:1b,exit_portal:[I;{to}]}}')))
 
     def front_row(self, way):
         """Takes the chunks before the Overworld's portals from the ones that tick (`remove`), or back to them (`add`).
@@ -246,9 +262,61 @@ def run(command, out, label, only):
                     world.summon(OVERWORLD, kind, start, nbt)
                     lanes.append(f'{kind} at 2.6 blocks a tick, {scene}')
                 seen.update(world.follow(lanes, 3))
+        seen.update(through_gateways(world, slowly, fast))
         return seen
     finally:
         world.server.stop()
+
+
+def through_gateways(world, slowly, fast):
+    """The trips of `run` through an End gateway, which has no side that matters."""
+    def at(lane, dy, dz):
+        x, y, z = (a + b for a, b in zip(CORNER[OVERWORLD](lane), GATEWAY, strict=True))
+        return x + 0.5, y + dy, z + dz
+
+    seen = {}
+    for younger in (False, True):
+        for kinds in groups(slowly):
+            world.gateways(len(kinds))
+            lanes = []
+            for lane, kind in enumerate(kinds):
+                world.summon(OVERWORLD, kind, at(lane, 0.2, 0.5), f'{{{slowly[kind]},Tags:["t{lane}"]}}')
+                lanes.append(f'{kind} in a gateway' + (', with a younger boat' if younger else ''))
+            if younger:
+                x, y, z = CORNER[OVERWORLD](0)
+                world.summon(OVERWORLD, 'oak_boat', (x + 6.5, y - 1.0, z + 6.5), '{}')
+            seen.update(world.follow(lanes, 6))
+    for scene in ('nothing behind', 'a wall behind', 'a husk behind', 'a husk before'):
+        for kinds in groups(fast):
+            world.gateways(len(kinds), 'obsidian' if scene == 'a wall behind' else 'air')
+            lanes = []
+            for lane, kind in enumerate(kinds):
+                before = scene == 'a husk before'
+                if 'husk' in scene:
+                    world.summon(OVERWORLD, 'husk', at(lane, -1.0, -0.6 if before else 1.6), HUSK % f'h{lane}')
+                nbt = f'{{{fast[kind]}Motion:[0.0d,0.0d,2.6d],Tags:["t{lane}"]}}'
+                world.summon(OVERWORLD, kind, at(lane, 0.3, -2.0 if before else -1.0), nbt)
+                lanes.append(f'{kind} at 2.6 blocks a tick into a gateway, {scene}')
+            seen.update(world.follow(lanes, 3))
+    pairs = [pair for pair in (('arrow', 'tnt'), ('tnt', 'arrow'), ('experience_orb', 'snowball'),
+                               ('falling_block', 'item'), ('chicken', 'experience_orb'), ('end_crystal', 'chicken'))
+             if all(kind in slowly for kind in pair)]
+    for pair_group in groups(pairs):
+        world.gateways(len(pair_group))
+        lanes = {}
+        for lane, pair in enumerate(pair_group):
+            for tag, kind in zip('th', pair, strict=True):
+                world.summon(OVERWORLD, kind, at(lane, 0.2, 0.5), f'{{{slowly[kind]},Tags:["{tag}{lane}"]}}')
+            lanes[f'{pair[0]} and a younger {pair[1]} in one gateway'] = lane
+        pair_seen = {name: [] for name in lanes}
+        for _ in range(6):
+            world.step()
+            entities = world.read([f'{tag}{lane}' for lane in lanes.values() for tag in 'th'])
+            for name, lane in lanes.items():
+                pair_seen[name].append(dict(entity=entities[f't{lane}'], other=entities[f'h{lane}']))
+        world.clear()
+        seen.update(pair_seen)
+    return seen
 
 
 def same(a, b):

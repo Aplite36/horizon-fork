@@ -853,6 +853,9 @@ impl Game<'_> {
         {
             return Ok(FallStep::Gone);
         }
+        if teleported.is_none() && self.falling_through_gateway(f) {
+            return Ok(FallStep::Falling);
+        }
         let y = next.y.floor() as i32;
         let outside = y <= self.world.bottom_y() || y >= self.world.top_y();
         // isStuckInWater: concrete powder in water lands there like on the

@@ -1,0 +1,4 @@
+# End gateways for the kinds beside items, mobs, boats and minecarts.
+horizon-client game::end::entities_tests::primed_tnt_keeps_its_fuse_while_its_exit_loads lib daily resources
+horizon-client game::end::entities_tests::a_riding_arrow_stays_out_of_the_gateway_and_a_riding_snowball_goes_in lib daily resources
+horizon-client game::end::entities_tests::a_shot_that_hits_behind_the_gateway_uses_up_the_gateway lib daily resources

@@ -251,6 +251,12 @@ impl Game<'_> {
         let mut portal_sections = std::mem::take(&mut self.portals.level.sections);
         let has_portals = self.remote.is_none() && self.level_may_hold_portal(&mut portal_sections);
         let portal_sections = std::cell::RefCell::new(portal_sections);
+        let mut gateway_sections = std::mem::take(&mut self.end.gateway_sections);
+        let has_gateways =
+            self.remote.is_none() && self.level_may_hold_gateway(&mut gateway_sections);
+        let gateway_sections = std::cell::RefCell::new(gateway_sections);
+        // The shots that come out of an End gateway and hit something there.
+        let mut came_out = Vec::new();
         let mut i = 0;
         while i < projectiles.len() {
             if projectiles[i].join < lo || projectiles[i].join >= hi {
@@ -264,6 +270,11 @@ impl Game<'_> {
             // ServerLevel.tick: losing an entity-ticking ticket must not
             // advance projectile flags or motion while its chunk unloads.
             let mut at = projectiles[i].position;
+            if self.waiting_at_gateway(projectiles[i].id) {
+                projectiles.update(i, |p| p.previous = at);
+                i += 1;
+                continue;
+            }
             // `AbstractHurtingProjectile.tick`'s discard, applied here
             // because a projectile outside the ticking area never reaches
             // its tick: on the server a hurting projectile in a chunk that
@@ -372,6 +383,7 @@ impl Game<'_> {
                 .then(|| Self::chunk_of(at));
             let mut redirect = None;
             let met = std::cell::Cell::new(None);
+            let gateway_met = std::cell::Cell::new(None);
             let to_ask = has_portals && travel_asked && answer.is_none();
             let unflown = to_ask.then(|| projectiles[i].clone());
             {
@@ -379,20 +391,40 @@ impl Game<'_> {
                 // every entity ran once per projectile (`mob_teams`).
                 let w = self.mob_world_base_without_teams(&[]);
                 let rain = self.arrow_rain();
-                let leaves = |p: &Projectile, from: Vec3| {
+                let trip = |p: &Projectile, from: Vec3| {
+                    use horizon_client::arrows::PortalTrip;
                     let owner = super::nether_portal::pearl_owner(p);
                     let sections = &mut portal_sections.borrow_mut();
-                    if answer != Some(false) {
+                    if has_portals && answer != Some(false) {
                         met.set(self.portal_in_flight(p, from, p.position, owner, sections));
                     }
-                    met.get().is_some()
+                    if met.get().is_some() {
+                        return Some(PortalTrip::LeavesLevel);
+                    }
+                    let (gateway, exit) = has_gateways
+                        .then(|| {
+                            self.gateway_in_flight(
+                                p,
+                                from,
+                                p.position,
+                                &mut gateway_sections.borrow_mut(),
+                            )
+                        })
+                        .flatten()?;
+                    let Some(exit) = exit else {
+                        return Some(PortalTrip::Waits);
+                    };
+                    gateway_met.set(Some((gateway, exit)));
+                    Some(PortalTrip::ComesOut(exit))
                 };
                 let mut scene = self.arrow_scene(&rain);
-                if has_portals {
-                    scene.portals = Some(&leaves);
+                if has_portals || has_gateways {
+                    scene.portals = Some(&trip);
                 }
                 projectiles.update(i, |p| {
-                    use horizon_client::arrows::{ArrowEvent, ArrowSound, BlockReaction};
+                    use horizon_client::arrows::{
+                        ArrowEvent, ArrowSound, BlockReaction, PortalTrip,
+                    };
                     if vanish
                         && matches!(p.kind, ProjectileKind::EnderPearl)
                         && (p.owner == Some(Who::Player)
@@ -500,17 +532,31 @@ impl Game<'_> {
                             result => result,
                         }
                     };
-                    if has_portals && p.arrow.is_none() && hit != Hit::None {
+                    if (has_portals || has_gateways) && p.arrow.is_none() && hit != Hit::None {
                         let hit_at = p.position;
                         if matches!(p.kind, ProjectileKind::ShulkerBullet { .. }) {
                             // `ShulkerBullet.tick` goes the whole way of its motion.
                             p.position = p.previous.add_vector(p.velocity);
                         }
-                        if leaves(p, p.previous) {
-                            (keep, hit) = (true, Hit::None);
-                        } else {
-                            p.position = hit_at;
+                        match trip(p, p.previous) {
+                            Some(PortalTrip::LeavesLevel | PortalTrip::Waits) => {
+                                (keep, hit) = (true, Hit::None);
+                            }
+                            Some(PortalTrip::ComesOut(exit)) => {
+                                if p.kind == ProjectileKind::EnderPearl {
+                                    horizon_client::end_gateway::place_pearl(p, exit);
+                                } else {
+                                    (p.position, p.previous) = (exit, exit);
+                                }
+                            }
+                            None => p.position = hit_at,
                         }
+                    }
+                    if hit != Hit::None
+                        && let Some((gateway, exit)) = gateway_met.get()
+                    {
+                        p.needs_sync = true;
+                        came_out.push((p.id, gateway, exit));
                     }
                     if shooter.is_some() {
                         p.owner = Some(Who::Player);
@@ -801,6 +847,7 @@ impl Game<'_> {
         }
         horizon_threads::work::clear_work();
         self.portals.level.sections = portal_sections.into_inner();
+        self.end.gateway_sections = gateway_sections.into_inner();
         self.creatures.pickable_projectile_targets = winds;
         for (block, position, movement) in snow_contacts {
             self.powder_snow_particle(block, position, movement);
@@ -811,6 +858,7 @@ impl Game<'_> {
             .map(|p| p.join)
             .max();
         let listed = keep_flags.clone();
+        let judged: Vec<u32> = impacts.iter().map(|impact| impact.before.id).collect();
         let mut idx = 0;
         if impacts.is_empty() {
             projectiles.retain(|_| {
@@ -877,6 +925,12 @@ impl Game<'_> {
             horizon_client::join_seq::RestoreOrder::SpawnsFirst,
         );
         section_steps::finish(self, section_steps);
+        for (id, gateway, exit) in came_out {
+            // One whose impact a mod canceled flew on without it, from before the gateway.
+            if !judged.contains(&id) || hits.iter().any(|(p, _)| p.id == id) {
+                self.shot_through_gateway(id, gateway, exit);
+            }
+        }
         for mut p in burned {
             // `ShulkerBullet.hurtServer`: the hurt sound and crit burst, then
             // `destroy` (its entity_damage game event) as the bullet goes.

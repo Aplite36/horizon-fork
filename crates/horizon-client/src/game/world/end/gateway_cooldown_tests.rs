@@ -2,6 +2,7 @@
 use crate::game::{
     boats::Boat,
     minecarts::{CartKind, Minecart},
+    nether_portal::PortalPass,
 };
 use horizon_client::{
     end_gateway::Traveller,
@@ -173,10 +174,10 @@ fn game_gateway_phases() -> [[i32; 2]; 4] {
     };
     let mut rows = [[0; 2]; 4];
     for tick in 0..2 {
-        game.handle_end_gateway_portals();
+        game.handle_gateways(PortalPass::Opening);
         rows[tick * 2] = counters(&game);
         assert_eq!(rows[tick * 2], [4 - tick as i32, 5 - tick as i32]);
-        game.handle_end_gateway_portals_phase(true);
+        game.handle_gateways(PortalPass::AfterMove);
         rows[tick * 2 + 1] = counters(&game);
         assert_eq!(rows[tick * 2 + 1], [4 - tick as i32, 4 - tick as i32]);
     }
