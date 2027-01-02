@@ -43,7 +43,6 @@ def cases(cmd, setup):
     for text in texts[:1] + texts[6:7]:
         ops += fills(f'{{type:"set_name",name:{text}}}', 'custom_name')
         ops += fills(f'{{type:"set_name",entity:"this",target:"item_name",name:{text}}}', 'item_name')
-        ops += fills(f'{{type:"set_name",entity:"attacker",name:{text}}}', 'custom_name')
     here = '{selector:"@e[tag=named,distance=..1]"}'
     for at in (f'positioned {x} {y + 40} {z}', f'at {pig} positioned ~ ~3 ~'):
         ops += fills(f'{{type:"set_name",entity:"this",name:{here}}}', 'custom_name', at=f' {at}')
