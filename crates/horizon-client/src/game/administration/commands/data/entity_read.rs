@@ -15,6 +15,38 @@ impl Game<'_> {
     pub(in crate::game) fn entity_tag_to_compare(&mut self, t: Target) -> Option<Tag> {
         self.command_target_nbt(t).map(without_id)
     }
+    /// A cloud as saved, which may be out of the level's list while it ticks.
+    pub(in crate::game) fn cloud_compound(
+        &self,
+        c: &crate::game::dragon::Breath,
+        uuid: [i32; 4],
+    ) -> Tag {
+        let [x, y, z] = c.at;
+        let [yaw, pitch] = (self.persist.raw.get(&c.id))
+            .map_or([0.0; 2], horizon_client::entity_nbt::loaded_rotation);
+        // Read the live cloud, including its current radius and age;
+        // the raw compound alone does not contain generated clouds.
+        let mut tag = self.other_to_nbt(
+            &super::OtherEntity {
+                attachment_lifetime: Default::default(),
+                join: Default::default(),
+                id: c.id,
+                kind: "minecraft:area_effect_cloud".into(),
+                item_transformation: None,
+                interaction: None,
+                knot_check: None,
+                eye: None,
+                position: horizon_core::geometry::Vec3::new(x, y, z),
+                yaw,
+                pitch,
+            },
+            uuid,
+        );
+        // Entity.saveWithoutId's common fields, also for a cloud never saved.
+        crate::game::persist::write_static_entity_fields(&mut tag);
+        crate::game::potions::write_cloud_data_fields(&mut tag, c);
+        tag
+    }
     /// The entity as saved, including its type id. An entity
     /// in another level is read in the level that holds it.
     pub(in crate::game) fn command_target_nbt(&mut self, t: Target) -> Option<Tag> {
@@ -343,35 +375,7 @@ impl Game<'_> {
             }
             Target::Cloud(id) => {
                 let uuid = self.uuid_for(id);
-                let c = self.breath_clouds.iter().find(|c| c.id == id)?;
-                let [x, y, z] = c.at;
-                let [yaw, pitch] = self
-                    .persist
-                    .raw
-                    .get(&id)
-                    .map_or([0.0; 2], horizon_client::entity_nbt::loaded_rotation);
-                // Read the live cloud, including its current radius and age;
-                // the raw compound alone does not contain generated clouds.
-                let mut tag = self.other_to_nbt(
-                    &super::OtherEntity {
-                        attachment_lifetime: Default::default(),
-                        join: Default::default(),
-                        id,
-                        kind: "minecraft:area_effect_cloud".into(),
-                        item_transformation: None,
-                        interaction: None,
-                        knot_check: None,
-                        eye: None,
-                        position: horizon_core::geometry::Vec3::new(x, y, z),
-                        yaw,
-                        pitch,
-                    },
-                    uuid,
-                );
-                // Entity.saveWithoutId's common fields, also for a cloud never saved.
-                crate::game::persist::write_static_entity_fields(&mut tag);
-                crate::game::potions::write_cloud_data_fields(&mut tag, c);
-                tag
+                self.cloud_compound(self.breath_clouds.iter().find(|c| c.id == id)?, uuid)
             }
             Target::Trident(id) => {
                 let uuid = self.uuid_for(id);

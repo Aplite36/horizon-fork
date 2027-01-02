@@ -299,12 +299,16 @@ impl Game<'_> {
                     ),
                     None => {
                         let mut direct = source.clone();
-                        // A blast, a snowball or a spit is not its sender.
+                        let damage_type = source_damage_type(d);
+                        // A blast, a snowball or a spit is not its sender. A guardian's beam is.
                         if let Some(direct) = &mut direct
-                            && !horizon_client::health::direct_entity_source(source_damage_type(d))
+                            && !horizon_client::health::direct_entity_source(damage_type)
+                            && damage_type != "minecraft:magic"
                         {
                             direct.effects.clear();
                             direct.nbt = None;
+                            direct.living &=
+                                !horizon_client::health::names_its_projectile(damage_type);
                         }
                         (direct, Some(true))
                     }

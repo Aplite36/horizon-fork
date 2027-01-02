@@ -235,6 +235,7 @@ fn a_guests_harming_cloud_credits_the_kill() {
             [22.5, 100.0, 9.5],
             &Text::literal("cloud"),
             (Some(Who::Player), Some(KILLER_CONN)),
+            None,
         );
         game.lan.as_ref().unwrap().hub.guests[0].health
     };

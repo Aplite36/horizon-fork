@@ -29,6 +29,7 @@ def _probes():
     for name, want in (('dead', '{Health:0f}'), ('hurt', '{HurtTime:10s}'), ('death time', '{DeathTime:0s}'),
                        ('id', '{id:"minecraft:cow"}'), ('empty', '{}'), ('data', '{data:{a:1}}')):
         yield f'this nbt {name}', _is('this', nbt=want)
+    yield 'direct_attacker living', _is('direct_attacker', effects={})
     yield 'vehicle effect', _is('this', vehicle={'minecraft:effects': {'minecraft:speed': {}}})
     yield 'vehicle nbt', _is('this', vehicle={'minecraft:nbt': '{Tags:["death_probe_vehicle"]}'})
     yield 'attacker held', _is('attacker', nbt='{SelectedItem:{id:"minecraft:stick"}}')
@@ -81,6 +82,9 @@ def cases(cmd, setup):
          [husk.replace('{', '{UUID:[I;33055,0,0,1],', 1),
           f'/summon llama_spit {x0 + 6}.5 {y0}.7 {z0 + 8}.5 {{Tags:["death_probe"],Motion:[1d,0d,0d],Owner:[I;33055,0,0,1]}}'],
          None),
+        ('cloud', oozing + ',Health:1f',
+         [f'/summon area_effect_cloud {spot} {{Tags:["death_probe"],Radius:3f,Age:3,Duration:100,WaitTime:0,'
+          'potion_contents:{potion:"harming"}}'], None),
         ('kill', oozing, [], f'/kill {cow}'),
         ('shot', oozing + ',Health:1f',
          [f'/summon arrow {x0 + 6}.5 {y0}.7 {z0 + 8}.5 {{Tags:["death_probe"],Motion:[1.5d,0d,0d],damage:2d}}'], None),
