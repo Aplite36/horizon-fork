@@ -74,4 +74,5 @@ def cases(cmd, setup):
                 *setup(f'/tp {uuid} {x + 8} -200 {z + 8}', f'/kill {uuid}'), {'op': 'tick', 'n': 22}]
     ops += [*setup('/kill @e[type=item]', '/kill @e[type=experience_orb]'), {'op': 'tick', 'n': 2}]
     return ops + setup(f'/fill {x} {y - 1} {z} {x + 15} {y - 1} {z + 15} air', '/tp @s 8.5 230 8.5 0 0',
-                       f'/forceload remove {x} {z}')
+                       f'/forceload remove {x} {z}') + [
+        {'op': 'settle'}, {'op': 'tick', 'n': 2}]  # the next group's mobs then tick on time
