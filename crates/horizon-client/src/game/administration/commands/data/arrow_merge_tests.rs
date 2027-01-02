@@ -245,7 +245,7 @@ fn merging_id_cannot_change_an_arrows_class_and_removing_owner_clears_it() {
 
 #[test]
 #[ignore = "daily"]
-fn a_merged_compound_leaves_a_non_arrow_projectile_on_the_partial_read() {
+fn a_merged_compound_reloads_a_snowball() {
     with_command_game("projectile-merge-plain", |game| {
         assert!(game.run_command(
             "summon minecraft:snowball 4.5 200 4.5 {UUID:[I;4660,0,0,3],Motion:[0d,0d,0d]}"
@@ -267,6 +267,92 @@ fn a_merged_compound_leaves_a_non_arrow_projectile_on_the_partial_read() {
         assert!(p.arrow.is_none());
         assert_eq!(p.velocity, Vec3::new(1.0, 2.0, 3.0));
         assert!(p.no_gravity);
+    });
+}
+
+/// `LargeFireball.readAdditionalSaveData` and the reads above it.
+#[test]
+#[ignore = "daily"]
+fn a_merged_compound_reloads_every_saved_fireball_field() {
+    with_command_game("fireball-merge-fields", |game| {
+        assert!(game.run_command("summon minecraft:pig 9.5 200 4.5 {UUID:[I;4660,0,0,8],NoAI:1b}"));
+        assert!(game.run_command(
+            "summon minecraft:fireball 4.5 200 4.5 {UUID:[I;4660,0,0,3],NoGravity:1b,Motion:[0d,0d,0d]}"
+        ));
+        let id = arrow(game).id;
+        let index = (game.creatures.projectiles.iter())
+            .position(|p| p.id == id)
+            .unwrap();
+        // Not saved, so `Entity.load` leaves it.
+        game.creatures.projectiles.update(index, |p| p.age = 42);
+        assert!(game.run_command(&format!(
+            "data merge entity {ARROW} {{ExplosionPower:5b,acceleration_power:0.5d,Item:{{id:\"minecraft:diamond\",count:3}},Fire:100s,Air:7,HasVisualFire:1b,fall_distance:3d,LeftOwner:1b,HasBeenShot:1b,Owner:[I;4660,0,0,8]}}"
+        )));
+        let p = arrow(game);
+        assert_eq!((p.id, p.age), (id, 42));
+        assert_eq!(p.kind, ProjectileKind::LargeFireball { power: 5 });
+        assert_eq!(p.acceleration, 0.5);
+        let item = p.item.as_ref().unwrap();
+        assert_eq!((&*item.item, item.count), ("minecraft:diamond", 1));
+        assert_eq!((p.fire_ticks, p.air_supply, p.fall_distance), (100, 7, 3.0));
+        assert!(p.has_visual_fire && p.left_owner && p.has_been_shot);
+        let pig = game.mobs.iter().find(|m| m.kind.id == "minecraft:pig");
+        assert_eq!(p.owner, pig.map(|m| Who::Mob(m.id)));
+        // The chunk's save takes `Fire` from the kept compound when it has one, so an old value must not stay there.
+        assert!(
+            game.persist
+                .raw
+                .get(&id)
+                .is_none_or(|raw| raw.get("Fire").is_none())
+        );
+        // Removed keys read as the defaults of a fireball.
+        for key in ["ExplosionPower", "Item", "Owner"] {
+            assert!(game.run_command(&format!("data remove entity {ARROW} {key}")));
+        }
+        let p = arrow(game);
+        assert_eq!(p.kind, ProjectileKind::LargeFireball { power: 1 });
+        assert_eq!(&*p.item.as_ref().unwrap().item, "minecraft:fire_charge");
+        assert_eq!(p.owner, None);
+    });
+}
+
+/// `Entity.load` reads `Team` whatever the kind, and the scoreboard keeps the member.
+#[test]
+#[ignore = "daily"]
+fn a_merged_team_is_joined_only_when_it_exists() {
+    with_command_game("merge-team", |game| {
+        for team in ["red", "blue"] {
+            assert!(game.run_command(&format!("team add {team}")));
+        }
+        for kind in [
+            "pig",
+            "fireball",
+            "arrow",
+            "tnt",
+            "item_frame",
+            "falling_block",
+        ] {
+            assert!(game.run_command(&format!(
+                "summon minecraft:{kind} 4.5 200 4.5 {{UUID:[I;4660,0,0,3],NoGravity:1b}}"
+            )));
+            let on = |game: &mut Game<'_>, team: &str| {
+                game.run_command(&format!("execute if entity @e[type={kind},team={team}]"))
+            };
+            assert!(!on(game, "red"), "{kind}");
+            assert!(game.run_command(&format!("data merge entity {ARROW} {{Team:\"red\"}}")));
+            assert!(on(game, "red"), "{kind}");
+            assert!(
+                !game.run_command(&format!("data get entity {ARROW} Team")),
+                "{kind}"
+            );
+            assert!(game.run_command(&format!(
+                "data modify entity {ARROW} Team set value \"blue\""
+            )));
+            assert!(on(game, "blue"), "{kind}");
+            assert!(game.run_command(&format!("data merge entity {ARROW} {{Team:\"none\"}}")));
+            assert!(on(game, "blue"), "{kind}");
+            assert!(game.run_command(&format!("kill {ARROW}")));
+        }
     });
 }
 

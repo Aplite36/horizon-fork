@@ -85,7 +85,6 @@ impl Game<'_> {
     /// rebuilt from its compound, keeping its id and UUID. Also what
     /// `TypedEntityData.loadInto` is: a spawn egg's data on the mob it spawned.
     pub(in crate::game) fn apply_entity_nbt(&mut self, t: Target, mut tag: Tag) -> R<()> {
-        let stale = || err("commands.data.merge.failed", &[]);
         // `Entity.load` reads `Tags` into the entity's set whatever the kind, and
         // the compound kept below is what commands and saves read it back from.
         Self::normalize_loaded_tags(&mut tag);
@@ -103,10 +102,27 @@ impl Game<'_> {
                 c.remove(&"CustomName".into());
             }
         }
+        // `Team` is read, never written: the team keeps its members itself.
+        let team = match &mut tag {
+            Tag::Compound(c) => c.remove(&"Team".into()),
+            _ => None,
+        };
         if self.left_entity(t).is_some() {
             self.load_left_entity(t, tag);
-            return Ok(());
+        } else {
+            self.load_resident_entity(t, tag)?;
         }
+        if let Some(team) = team
+            && let Some(name) = self.holder_name(t)
+        {
+            self.join_saved_team_as(&name, &Tag::compound([("Team", team)]));
+        }
+        Ok(())
+    }
+
+    /// [`Self::apply_entity_nbt`] of an entity its level still holds.
+    fn load_resident_entity(&mut self, t: Target, mut tag: Tag) -> R<()> {
+        let stale = || err("commands.data.merge.failed", &[]);
         match t {
             // EntityDataAccessor.setData: players can't be modified, guests neither.
             Target::Player | Target::Guest(_) => {
@@ -465,7 +481,8 @@ impl Game<'_> {
                 // instance: loading/spawning would allocate a new id and join.
                 let (state, position, velocity, age, fall_distance) =
                     entity_nbt::falling_block_from_nbt(&tag).ok_or_else(stale)?;
-                let state = self.state_from_nbt(&state).ok_or_else(stale)?;
+                let state = entity_nbt::falling_state_from_nbt(&self.pack.assets.registry, &state)
+                    .ok_or_else(stale)?;
                 let (no_gravity, drop_item) = entity_nbt::falling_block_flags(&tag);
                 let damage = horizon_client::falling_block::Damage::from_nbt(
                     &tag,
@@ -642,20 +659,20 @@ impl Game<'_> {
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
             Target::Projectile(id) => {
-                let uuid = self.uuid_for(id);
                 let index = self
                     .creatures
                     .projectiles
                     .iter()
                     .position(|p| p.id == id)
                     .ok_or_else(stale)?;
+                // `Entity.load`: no readable `Pos` is the origin.
+                if entity_nbt::position(&tag).is_none() {
+                    set_key(&mut tag, "Pos", Tag::List(vec![Tag::Double(0); 3]));
+                }
                 // `EntityDataAccessor.setData` is `Entity.load` on the resident
-                // entity: for an arrow (or spectral arrow) that runs the whole
-                // `Projectile` + `AbstractArrow` (+ `SpectralArrow`) read, the
-                // same decode a chunk load runs. Adopt its decoded fields on
-                // the resident projectile, whose runtime id, join, random,
-                // tick counters and unsaved arrow state stay. Other
-                // projectiles keep the partial read below.
+                // entity, which runs the same read as a chunk load. Adopt what
+                // that decodes on the resident projectile, whose runtime id,
+                // join, random, tick counters and unsaved state stay.
                 let is_arrow = matches!(
                     self.creatures.projectiles[index].kind,
                     horizon_client::projectiles::ProjectileKind::Arrow { .. }
@@ -691,45 +708,12 @@ impl Game<'_> {
                     if let Some(a) = fresh.arrow.as_mut() {
                         self.clean_stack(&mut a.pickup_item);
                     }
-                    self.claim_owner(&mut fresh);
-                    // An unchanged `Owner` keeps the resident binding (guest
-                    // attribution, vehicle); a changed one takes the loaded
-                    // projectile's, as `Projectile.readAdditionalSaveData`'s
-                    // `setOwner` resolves it on a fresh load. A removed
-                    // `Owner` (no UUID decoded) clears the binding even
-                    // when the resident never kept one (a live-shot arrow's
-                    // `owner` with no `owner_uuid`).
-                    let adopt_owner = fresh.owner_uuid.is_none()
-                        || fresh.owner_uuid != self.creatures.projectiles[index].owner_uuid;
                     let last_state = in_block.and_then(|t| self.state_from_nbt(&t));
+                    self.reload_projectile(index, &mut fresh);
                     self.creatures.projectiles.update(index, move |p| {
                         p.kind = fresh.kind.clone();
-                        p.position = fresh.position;
-                        // `Entity.load`'s `setOldPosAndRot`.
-                        p.previous = fresh.position;
-                        p.velocity = fresh.velocity;
-                        p.yaw = fresh.yaw;
-                        p.pitch = fresh.pitch;
-                        p.previous_yaw = fresh.yaw;
-                        p.previous_pitch = fresh.pitch;
                         p.stuck = fresh.stuck;
-                        p.left_owner = fresh.left_owner;
-                        p.no_gravity = fresh.no_gravity;
-                        p.on_ground = fresh.on_ground;
-                        if !p.on_ground {
-                            p.support = Default::default();
-                        }
                         p.air_supply = fresh.air_supply;
-                        if adopt_owner {
-                            p.owner = fresh.owner;
-                            p.guest = fresh.guest;
-                            p.owner_vehicle = fresh.owner_vehicle;
-                            p.owner_uuid = fresh.owner_uuid;
-                        }
-                        p.needs_sync = true;
-                        // `Projectile.readAdditionalSaveData`'s `can_break`
-                        // (on the projectile itself, not the arrow state).
-                        p.can_break = fresh.can_break.clone();
                         if let (Some(a), Some(fa)) = (p.arrow.as_mut(), fresh.arrow.as_deref()) {
                             // `AbstractArrow.readAdditionalSaveData` (+ the
                             // spectral `Duration`): every saved arrow field.
@@ -758,41 +742,25 @@ impl Game<'_> {
                     });
                 } else {
                     self.clean_saved_stack(&mut tag, "Item");
-                    self.creatures.projectiles.update(index, |p| {
-                        if let Some(pos) = entity_nbt::position(&tag) {
-                            p.position = pos;
-                            p.previous = pos;
-                        }
-                        p.velocity = entity_nbt::loaded_motion(&tag);
-                        let [yaw, pitch] = entity_nbt::rotation(&tag);
-                        p.yaw = yaw;
-                        p.pitch = pitch;
-                        p.no_gravity = entity_nbt::flag(&tag, "NoGravity");
-                        p.on_ground = entity_nbt::flag(&tag, "OnGround");
-                        if !p.on_ground {
-                            p.support = Default::default();
-                        }
-                        // `Projectile.readAdditionalSaveData`'s can_break
-                        // (`orElse(null)` when absent/invalid): the
-                        // predicate lives on the projectile, and the save
-                        // writes only it, so a `/data` edit here must adopt
-                        // it (including clearing it) for every kind.
-                        p.can_break = tag
-                            .get("can_break")
-                            .and_then(horizon_client::projectiles::can_break_predicate);
-                    });
+                    // `Entity.load` cannot change the entity's class.
+                    let class = self.creatures.projectiles[index].kind.id();
+                    set_key(&mut tag, "id", Tag::String(class.into()));
+                    let player = self.saved_player_uuid();
+                    let mut fresh = entity_nbt::fireball_from_nbt(&tag, player)
+                        .or_else(|| entity_nbt::throwable_from_nbt(&tag, player))
+                        // `ShulkerBullet.tick` resolves the `Target` it keeps.
+                        .or_else(|| entity_nbt::spit_or_bullet_from_nbt(&tag, player, None))
+                        .ok_or_else(stale)?;
+                    self.reload_projectile(index, &mut fresh);
+                    self.creatures
+                        .projectiles
+                        .update(index, |p| entity_nbt::adopt_projectile_fields(p, fresh));
                 }
-                // Entity.load reads portalCooldown and leaves the portal
-                // process as it is; the read path writes the live value back.
-                if let Some(portal) = self.portals.level.entities.get_mut(&id) {
-                    portal.cooldown = tag
-                        .get("PortalCooldown")
-                        .and_then(horizon_client::nbt_path::int_value)
-                        .unwrap_or(0);
-                } else {
-                    self.restore_portal_cooldown(id, &tag);
-                }
-                set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
+                self.reload_portal_cooldown(id, &tag);
+                // What a load keeps of the compound; the projectile writes the rest.
+                self.persist.raw.remove(&id);
+                self.remember_tags(id, &tag);
+                return Ok(());
             }
             Target::Cloud(id) => {
                 let uuid = self.uuid_for(id);
@@ -890,8 +858,7 @@ impl Game<'_> {
         | Target::Other(id)
         | Target::Fangs(id)
         | Target::Crystal(id)
-        | Target::Dragon(id)
-        | Target::Projectile(id) = t
+        | Target::Dragon(id) = t
         {
             // Entity.load: only the kinds whose data reads overlay the live
             // counter, so an unrelated merge writes back what it just read.
@@ -926,6 +893,47 @@ impl Game<'_> {
             }
         }
         Ok(())
+    }
+
+    /// What `Entity.load` and `Projectile.readAdditionalSaveData` read for every
+    /// projectile, from `fresh` onto the one at `index`.
+    fn reload_projectile(
+        &mut self,
+        index: usize,
+        fresh: &mut horizon_client::projectiles::Projectile,
+    ) {
+        self.claim_owner(fresh);
+        // An unchanged `Owner` keeps the resident binding (guest attribution,
+        // vehicle); a changed one takes the loaded projectile's, as
+        // `Projectile.setOwner` resolves it on a fresh load. A removed `Owner`
+        // clears the binding even when the resident never kept a UUID (a
+        // live-shot arrow's `owner` with no `owner_uuid`).
+        let adopt_owner = fresh.owner_uuid.is_none()
+            || fresh.owner_uuid != self.creatures.projectiles[index].owner_uuid;
+        self.creatures.projectiles.update(index, |p| {
+            p.position = fresh.position;
+            // `Entity.load`'s `setOldPosAndRot`.
+            p.previous = fresh.position;
+            p.velocity = fresh.velocity;
+            p.yaw = fresh.yaw;
+            p.pitch = fresh.pitch;
+            p.previous_yaw = fresh.yaw;
+            p.previous_pitch = fresh.pitch;
+            p.left_owner = fresh.left_owner;
+            p.no_gravity = fresh.no_gravity;
+            p.on_ground = fresh.on_ground;
+            if !p.on_ground {
+                p.support = Default::default();
+            }
+            if adopt_owner {
+                p.owner = fresh.owner;
+                p.guest = fresh.guest;
+                p.owner_vehicle = fresh.owner_vehicle;
+                p.owner_uuid = fresh.owner_uuid;
+            }
+            p.needs_sync = true;
+            p.can_break = fresh.can_break.clone();
+        });
     }
 
     fn raw_mut(&mut self, t: Target) -> Option<&mut Tag> {

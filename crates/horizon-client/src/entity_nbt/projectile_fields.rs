@@ -57,6 +57,33 @@ pub(super) fn load_arrow_entity_fields(p: &mut Projectile, tag: &Tag) {
     }
 }
 
+/// `Entity.load` on a live projectile that is no arrow: what its own class and
+/// `Entity` read of the saved fields, from `fresh`, which was decoded from the
+/// same compound.
+pub fn adopt_projectile_fields(p: &mut Projectile, fresh: Projectile) {
+    let old = std::mem::replace(&mut p.kind, fresh.kind);
+    // `Entity.random` is not saved.
+    if let (
+        ProjectileKind::ShulkerBullet { seed, .. },
+        ProjectileKind::ShulkerBullet { seed: own, .. },
+    ) = (&mut p.kind, &old)
+    {
+        *seed = *own;
+    }
+    p.target_uuid = fresh.target_uuid;
+    p.has_been_shot = fresh.has_been_shot;
+    p.fire_ticks = fresh.fire_ticks;
+    p.air_supply = fresh.air_supply;
+    p.has_visual_fire = fresh.has_visual_fire;
+    p.fall_distance = fresh.fall_distance;
+    p.acceleration = fresh.acceleration;
+    match &fresh.item {
+        // An egg also hatches what its item names.
+        Some(item) if p.kind == ProjectileKind::Egg => p.set_thrown_stack(item),
+        _ => p.item = fresh.item,
+    }
+}
+
 #[cfg(test)]
 #[path = "projectile_fields_tests.rs"]
 mod tests;

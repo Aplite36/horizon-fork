@@ -21,6 +21,7 @@ use std::{collections::HashMap, sync::Arc};
 mod boat_load;
 pub use boat_load::boat_from_nbt;
 mod projectile_fields;
+pub use projectile_fields::adopt_projectile_fields;
 use projectile_fields::{load_projectile_entity_fields, put_projectile_entity_fields};
 mod ai_pause;
 pub use ai_pause::write_ai_paused;

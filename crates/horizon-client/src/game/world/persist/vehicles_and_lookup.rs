@@ -368,7 +368,7 @@ impl Game<'_> {
     /// crystals and the dragon) still keeps its `Tags`, by entity id, so
     /// `@e[tag=]`, `/tag` and `/data get` see them, and the `Item` a
     /// fireball or a thrown item projectile was loaded with.
-    pub(super) fn remember_tags(&mut self, id: u32, tag: &Tag) {
+    pub(in crate::game) fn remember_tags(&mut self, id: u32, tag: &Tag) {
         let mut map = horizon_core::nbt::Compound::new();
         if let Some(tags @ Tag::List(_)) = tag.get("Tags") {
             map.insert("Tags".into(), tags.clone());
@@ -459,8 +459,12 @@ impl Game<'_> {
     fn join_saved_team(&mut self, id: u32, tag: &Tag) {
         if tag.get("Team").is_some() {
             let name = uuid_text(self.uuid_for(id));
-            join_saved_team(&mut self.score.board, &name, tag);
+            self.join_saved_team_as(&name, tag);
         }
+    }
+    /// `Entity.load`'s `Team` for the entity the scoreboard holds as `name`.
+    pub(in crate::game) fn join_saved_team_as(&mut self, name: &str, tag: &Tag) {
+        join_saved_team(&mut self.score.board, name, tag);
     }
     /// The entity a UUID read back from a save names, while it is in the level:
     /// the player, or a mob loaded or saved with that UUID. `None` for nothing
