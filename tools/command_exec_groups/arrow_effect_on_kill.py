@@ -72,6 +72,7 @@ def cases(cmd, setup):
                 cmd(f'/fill {x0 - 5} {y} {z0 - 5} {x0 + 5} {y + 4} {z0 + 5} air replace cobweb'),
                 *setup('/kill @e[type=!player]', '/kill @e[type=!player]'),
                 {'op': 'tick', 'n': 25},
-                *setup('/kill @e[type=!player]')]
+                # Size 1, or the dying slimes split in the next group.
+                *setup('/execute as @e[type=slime] run data merge entity @s {Size:0}', '/kill @e[type=!player]')]
     return [*ops, *setup(f'/fill {x0 - 5} {y - 1} {z0 - 5} {x0 + 5} {y - 1} {z0 + 5} air',
                          f'/forceload remove {x0 - 16} {z0 - 16} {x0 + 16} {z0 + 16}')]
