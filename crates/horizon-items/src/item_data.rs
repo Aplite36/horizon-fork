@@ -635,13 +635,19 @@ impl StackData {
     }
     /// `SetNameFunction.run`: retain a loot name as its original component.
     pub fn set_loot_name(&mut self, id: &str, text: &serde_json::Value) {
-        let tag = horizon_client_core::scoreboard::json_to_tag(text);
+        let mut tag = horizon_client_core::scoreboard::json_to_tag(text);
+        horizon_client_core::scoreboard::entity_uuids(&mut tag);
         self.set_other(id, Some(tag));
     }
     /// Apply an ordered loot component patch without changing its NBT type.
     /// None removes the component. Trim retains its modelled representation.
     pub fn set_loot_component(&mut self, id: &str, value: &Option<Tag>) {
-        let tag = value.clone();
+        let mut tag = value.clone();
+        if id == "minecraft:lore"
+            && let Some(lines) = &mut tag
+        {
+            horizon_client_core::scoreboard::entity_uuids(lines);
+        }
         match id {
             // `set_banner_pattern` (and `set_components`) write the layers a
             // banner or shield wears; the renderer and the tooltip read them

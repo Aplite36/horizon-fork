@@ -640,7 +640,9 @@ impl Game<'_> {
         let level = std::mem::replace(&mut self.ui.registries.permission, 2);
         let resolved = self.with_source(source, |g| g.resolve_stored_component(text.clone()));
         self.ui.registries.permission = level;
-        resolved.ok()
+        Some(horizon_client::scoreboard::canonical_component(
+            &resolved.ok()?,
+        ))
     }
     /// The loot functions have no entities to resolve with, so the texts of the modifiers inside
     /// a function (`modify_contents`, `set_contents`) resolve before it runs.

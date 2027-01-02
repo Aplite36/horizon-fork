@@ -106,10 +106,13 @@ fn decompose(c: &Value) -> (Map<String, Value>, Vec<Value>) {
                     }
                     "hover_event" => {
                         let mut h = v.clone();
-                        if let Some(value) = h.get("value").cloned()
-                            && h.get("action").and_then(Value::as_str) == Some("show_text")
-                        {
-                            h["value"] = canonical_component(&value);
+                        let text = match h.get("action").and_then(Value::as_str) {
+                            Some("show_text") => "value",
+                            Some("show_entity") => "name",
+                            _ => "",
+                        };
+                        if let Some(value) = h.get(text).cloned() {
+                            h[text] = canonical_component(&value);
                         }
                         node.insert(k.clone(), h);
                     }

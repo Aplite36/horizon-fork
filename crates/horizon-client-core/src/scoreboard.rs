@@ -1737,7 +1737,7 @@ pub fn component_tag(c: &Comp) -> Tag {
     tag
 }
 /// `HoverEvent.ShowEntity` writes its UUID with `UUIDUtil.CODEC`: an int array.
-fn entity_uuids(tag: &mut Tag) {
+pub fn entity_uuids(tag: &mut Tag) {
     match tag {
         Tag::Compound(c) => {
             let show_entity = matches!(c.get(&"action".into()), Some(Tag::String(a)) if a.to_string_lossy() == "show_entity");
