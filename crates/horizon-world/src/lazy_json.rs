@@ -27,6 +27,10 @@ impl LazyJson {
             value: OnceLock::new(),
         })
     }
+    /// The JSON text.
+    pub(crate) fn text(&self) -> &str {
+        &self.json
+    }
     /// The value, read once and kept.
     pub fn get(&self) -> &Value {
         self.value

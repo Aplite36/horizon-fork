@@ -1,15 +1,19 @@
 // Entity NBT read helpers for `/data` and command target inspection.
+/// An entity's saved compound as `Entity.saveWithoutId` writes it.
+pub(in crate::game) fn without_id(mut saved: Tag) -> Tag {
+    if let Tag::Compound(c) = &mut saved {
+        c.remove(&"id".into());
+    }
+    saved
+}
+
 impl Game<'_> {
     // ---- entity data ---------------------------------------------------
 
     /// `NbtPredicate.getEntityTagToCompare` uses `Entity.saveWithoutId`.
     /// Omit the entity's type id but keep the ids in its passenger tree.
     pub(in crate::game) fn entity_tag_to_compare(&mut self, t: Target) -> Option<Tag> {
-        let mut tag = self.command_target_nbt(t)?;
-        if let Tag::Compound(c) = &mut tag {
-            c.remove(&"id".into());
-        }
-        Some(tag)
+        self.command_target_nbt(t).map(without_id)
     }
     /// The entity as saved, including its type id. An entity
     /// in another level is read in the level that holds it.

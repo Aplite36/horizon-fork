@@ -1,0 +1,1 @@
+horizon-client game::stand_break_loot_tests::a_death_table_reads_the_dying_entitys_effects_and_nbt lib daily resources

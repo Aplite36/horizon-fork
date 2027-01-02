@@ -217,6 +217,7 @@ impl Game<'_> {
         pos: [f64; 3],
         source: Option<(&'static str, u32)>,
     ) {
+        use crate::game::commands::{Target, without_id};
         use horizon_client::mobs::{Who, drops};
         use horizon_world::loot::{LootDamage, LootEntity};
         let accepted = m
@@ -232,14 +233,17 @@ impl Game<'_> {
             return;
         };
         let player = || killer.clone();
+        let mut direct_nbt = m.last_direct_nbt.as_deref().cloned().map(without_id);
+        // The mob that caused the blow, read before the roll borrows the game.
+        let mut causing_mob = match m.last_damage.and_then(|(d, _)| d.attacker) {
+            Some(Who::Mob(id)) => self.death_loot_entity(Target::Mob(id)),
+            _ => None,
+        };
         let damage = m.last_damage.map(|(d, _)| {
             let source = match d.attacker {
                 Some(Who::Player) => Some(player()),
-                Some(Who::Mob(id)) => self
-                    .mobs
-                    .iter()
-                    .find(|o| o.id == id)
-                    .map(|o| self.mob_loot_entity(o))
+                Some(Who::Mob(id)) => causing_mob
+                    .take()
                     // A charged creeper's blast kills after the creeper left the list.
                     .or_else(|| {
                         self.combat
@@ -252,7 +256,7 @@ impl Game<'_> {
                     }),
                 None => None,
             };
-            let (direct, is_direct) = match &m.last_direct {
+            let (mut direct, is_direct) = match &m.last_direct {
                 // A command or mod's explicit direct entity, which the damage type cannot name.
                 // Equal entity types do not imply equal score holders.
                 Some(Some(kind)) => {
@@ -280,6 +284,9 @@ impl Game<'_> {
                     None => (source.clone(), Some(true)),
                 },
             };
+            if let Some(direct) = direct.as_mut().filter(|_| is_direct != Some(true)) {
+                direct.nbt = direct_nbt.take();
+            }
             LootDamage {
                 kind: source_damage_type(d).into(),
                 source,
@@ -288,6 +295,11 @@ impl Game<'_> {
             }
         });
         let vehicle = self.vehicle_loot_entity(m.extra.mount);
+        let mut this = LootEntity {
+            vehicle: vehicle.map(Box::new),
+            ..LootEntity::default()
+        };
+        self.put_loot_nbt(&mut this, Target::Mob(m.id));
         let kind = crate::game::native_hooks::mob_kind(m);
         let death = drops::Death {
             loot: &loot,
@@ -295,7 +307,8 @@ impl Game<'_> {
             player: player_uuid.is_some().then(player),
             player_killed,
             luck: 0.0,
-            vehicle,
+            vehicle: this.vehicle.map(|vehicle| *vehicle),
+            nbt: this.nbt,
             mob_drops: self
                 .ui
                 .rules
