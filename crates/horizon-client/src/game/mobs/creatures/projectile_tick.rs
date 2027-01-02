@@ -392,6 +392,7 @@ impl Game<'_> {
                     scene.portals = Some(&leaves);
                 }
                 projectiles.update(i, |p| {
+                    use horizon_client::arrows::{ArrowEvent, ArrowSound, BlockReaction};
                     if vanish
                         && matches!(p.kind, ProjectileKind::EnderPearl)
                         && (p.owner == Some(Who::Player)
@@ -479,9 +480,18 @@ impl Game<'_> {
                             border,
                         };
                         let owner = shooter.map_or(p.owner, |_| Some(Who::Player));
+                        // Snow that an earlier shot of this pass melted still stands here: a shot
+                        // that meets it breaks on it, as it would on the block below.
+                        let melting = |pos: [i32; 3]| {
+                            arrow_events.iter().any(|(_, event)| {
+                                matches!(event, ArrowEvent::Block { pos: at, reaction: BlockReaction::PutOut, .. }
+                                    if [at.x, at.y, at.z] == pos)
+                            })
+                        };
                         match p.tick(&world) {
                             (_, Hit::Block { pos, .. })
-                                if p.put_out_at(pos)
+                                if p.put_out_by_hit(pos)
+                                    && !melting(pos)
                                     && self
                                         .shot_melts_snow((owner, p.guest, p.owner_uuid), pos) =>
                             {
@@ -532,7 +542,6 @@ impl Game<'_> {
                     if p.take_fire_destroyed() {
                         burned.push(p.clone());
                     }
-                    use horizon_client::arrows::{ArrowEvent, ArrowSound, BlockReaction};
                     let (pitch, blocks) = p.take_put_out();
                     let owner = (p.owner, p.guest, p.owner_uuid);
                     for pos in blocks {

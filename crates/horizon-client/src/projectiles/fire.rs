@@ -171,9 +171,10 @@ impl Projectile {
     pub fn take_fire_destroyed(&mut self) -> bool {
         std::mem::take(&mut self.fire_destroyed)
     }
-    /// Whether the block at `pos` put the fire out this tick.
-    pub fn put_out_at(&self, pos: [i32; 3]) -> bool {
-        self.put_out.1.iter().any(|p| [p.x, p.y, p.z] == pos)
+    /// Whether the block at `pos`, which this tick's move hit, put the fire out. A hit on the world
+    /// border is not one on its block.
+    pub fn put_out_by_hit(&self, pos: [i32; 3]) -> bool {
+        !self.hit_border && self.put_out.1.iter().any(|p| [p.x, p.y, p.z] == pos)
     }
     /// `Projectile.hitTargetOrDeflectSelf` of a tick whose fire melted the block it hit: no `onHit`,
     /// and the projectile flies on from there. Returns whether it stays in the level.

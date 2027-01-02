@@ -9,7 +9,8 @@ def cases(cmd, setup):
     else a 0.9 high one, which a shot that lands on top is not inside. Only a shot inside the snow goes out and
     melts it, and then `Projectile.hitTargetOrDeflectSelf` finds no block to hit. Each burning shot goes down onto
     snow: through a cobweb or through air, with a saved fall that is long or short, and over a drop that is itself
-    long or short. The last ones are shot with `mob_griefing` off, which keeps the snow."""
+    long or short. Some are shot with `mob_griefing` off, which keeps the snow. Two snowballs share one block of
+    snow. The last ones hit the world border beside snow, and `isWorldBorderHit` skips the look at the block."""
     x0, y0, z0 = 9728, 250, 2752
     chunk = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-2, 5) for dz in range(-2, 3)]
     kinds = ['arrow', 'spectral_arrow', 'trident', 'snowball', 'egg', 'ender_pearl', 'splash_potion',
@@ -35,7 +36,29 @@ def cases(cmd, setup):
                     f'fall_distance:{fall}d,acceleration_power:0d,Motion:[0d,-6d,0d]}}', expect_result=1)]
     for _ in range(3):
         ops += [{'op': 'tick', 'n': 1}, *look(range(len(shots)))]
+    x, z = x0 + 42, z0 + 26
+    ops += setup('/gamerule mob_griefing true', f'/setblock {x} {y0} {z} powder_snow',
+                 f'/setblock {x} {y0 + 1} {z} cobweb')
+    pair = [f'@e[tag=web_snow_pair_{i},limit=1]' for i in range(2)]
+    ops += [cmd(f'/summon snowball {x}.5 {y0 + 2.5} {z}.5 {{Tags:["web_snow","web_snow_pair_{i}"],Fire:200s,'
+                'fall_distance:3d,Motion:[0d,-6d,0d]}', expect_result=1) for i in range(2)]
+    ops += [{'op': 'tick', 'n': 1}, cmd(f'/execute if block {x} {y0} {z} powder_snow'),
+            cmd(f'/data get entity {pair[1]} Pos'), {'op': 'tick', 'n': 1},
+            *(cmd(f'/data get entity {each} Pos') for each in pair)]
+    edge = x0 + 40
+    ops += setup(f'/worldborder center {edge - 8} {z0 + 16}', '/worldborder set 16')
+    thrown = ('snowball', 'egg', 'small_fireball', 'arrow', 'trident')
+    for i, kind in enumerate(thrown):
+        z = z0 + 10 + 3 * i
+        ops += [*setup(f'/setblock {edge} {y0 + 4} {z} powder_snow'),
+                cmd(f'/summon {kind} {edge - 2}.5 {y0 + 4}.5 {z}.5 {{Tags:["web_snow","web_snow_edge_{i}"],Fire:200s,'
+                    'NoGravity:1b,acceleration_power:0d,Motion:[6d,0d,0d]}', expect_result=1)]
+    for _ in range(2):
+        ops.append({'op': 'tick', 'n': 1})
+        for i in range(len(thrown)):
+            ops += [cmd(f'/execute if block {edge} {y0 + 4} {z0 + 10 + 3 * i} powder_snow'),
+                    cmd(f'/data get entity @e[tag=web_snow_edge_{i},limit=1] Pos')]
+    ops += setup('/worldborder center 0 0', '/worldborder set 59999968')
     return ops + setup('/kill @e[tag=web_snow]', '/kill @e[type=item]',
-                       f'/fill {x0} {y0 - 1} {z0} {x0 + 46} {y0 + 1} {z0 + 26} air', '/gamerule random_tick_speed 3',
-                       '/gamerule mob_griefing true',
+                       f'/fill {x0} {y0 - 1} {z0} {x0 + 46} {y0 + 4} {z0 + 26} air', '/gamerule random_tick_speed 3',
                        f'/forceload remove {x0} {z0} {x0 + 47} {z0 + 31}')

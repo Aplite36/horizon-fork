@@ -70,8 +70,8 @@ impl ProjectileWorld for ProjWorld<'_, '_> {
         from: Vec3,
         to: Vec3,
         fall_distance: f64,
-    ) -> Option<(Vec3, [i32; 3], [i32; 3])> {
-        self.clip_to_border(from, to, fall_distance).0
+    ) -> (Option<(Vec3, [i32; 3], [i32; 3])>, bool) {
+        self.clip_to_border(from, to, fall_distance)
     }
     fn clip_with_border_flag(
         &self,
