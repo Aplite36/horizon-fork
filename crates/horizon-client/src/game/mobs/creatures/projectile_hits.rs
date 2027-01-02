@@ -154,6 +154,20 @@ impl Game<'_> {
         {
             self.bind_mob_attacker(id, Some(conn));
         }
+        // A shot sent back that hit another player: its blast follows their death, in the
+        // thrower's turn again.
+        if let Some(Ok(())) = result
+            && projectile_impact::shot_kind_explodes(&p.kind)
+            && let Hit::Entity {
+                who: Who::Mob(id),
+                at,
+            } = hit
+            && self.settle_shot_player(id)
+        {
+            return self
+                .as_guest(conn, |g| g.shot_explodes(p, [at.x, at.y, at.z]))
+                .unwrap_or(Ok(()));
+        }
         match result {
             Some(r) => r,
             None => {

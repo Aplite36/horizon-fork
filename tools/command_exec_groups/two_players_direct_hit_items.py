@@ -16,6 +16,8 @@ SHOTS = [
     ('blue skull', 'wither_skull', 'dangerous:1b,Motion:[1.5d,0d,0d]', 1),
     ('fireball of a cow', 'fireball', f'Owner:{uuid_tag(OWNER)},Motion:[1.5d,0d,0d]', 1),
     ('skull of a cow', 'wither_skull', f'Owner:{uuid_tag(OWNER)},Motion:[1.5d,0d,0d]', 1),
+    ('fireball sent back by a player', 'fireball', 'Motion:[1.5d,0d,0d]', 1),
+    ('skull sent back by a player', 'wither_skull', 'Motion:[1.5d,0d,0d]', 1),
     # The direct hit leaves the player alive and the explosion, at the feet, kills: these items drop after it.
     ('fireball that kills by its explosion', 'fireball', 'ExplosionPower:3b,Motion:[1.5d,0d,0d]', 7),
     ('skull that kills by its explosion', 'wither_skull', 'Motion:[1.5d,0d,0d]', 5.5),
@@ -44,6 +46,8 @@ def cases(cmd, setup):
                 '/experience set Second 5 levels',
                 f'/attribute Second max_health base set {health}', '/tp Second 10.5 210 8.5',
                 f'/summon {shot} {8 if shot != "tnt" else 9}.5 {210.2 if "explosion" in name else 211} 8.5 {{{fields}}}')
+            if 'sent back' in name:
+                ops += setup(f'/data modify entity @e[type={shot},limit=1] Owner set from entity Player UUID')
             ops.append(tick(3))
             ops += [cmd(f'/execute if entity @e[type={kind}]') for kind in ('item', 'experience_orb', shot)]
             ops += [cmd('/execute if items entity Second container.* *'), cmd('/scoreboard players get Second deaths'),
