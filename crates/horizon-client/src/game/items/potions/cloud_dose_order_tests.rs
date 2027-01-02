@@ -239,9 +239,11 @@ fn a_cloud_gives_a_wither_only_its_instant_effects() {
         let late = "summon minecraft:wither 12.5 100 8.5 {NoAI:1b,Silent:1b,Health:100f}";
         for command in [
             wither.to_owned(),
-            format!("summon minecraft:area_effect_cloud 2.5 100 8.5 {CLOUD}"),
+            // Doses in the mob loop, before the wither that joined after it.
             format!("summon minecraft:area_effect_cloud 12.5 100 8.5 {CLOUD}"),
             late.to_owned(),
+            // Doses after the loop.
+            format!("summon minecraft:area_effect_cloud 2.5 100 8.5 {CLOUD}"),
         ] {
             assert!(game.run_command(&command), "{command}");
         }
