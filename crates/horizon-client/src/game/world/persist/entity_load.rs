@@ -280,6 +280,7 @@ impl Game<'_> {
             }
             self.remember_tags(d.id, &tag);
             self.remember_uuid(d.id, uuid, &tag);
+            self.name_loaded_record("minecraft:ender_dragon", d.position, d.id);
             d.join = horizon_client::join_seq::JoinSeq::next();
             self.dragon.push(d);
         }
@@ -307,6 +308,7 @@ impl Game<'_> {
             self.restore_portal_cooldown(c.id, &tag);
             self.remember_tags(c.id, &tag);
             self.remember_uuid(c.id, uuid, &tag);
+            self.name_loaded_record("minecraft:end_crystal", c.position, c.id);
             self.crystals.push(c);
         }
     }
@@ -412,7 +414,9 @@ impl Game<'_> {
 
     /// [`Self::normalize_loaded_mob_tags`] for every kind that keeps `Tags`, not
     /// only a mob: the same `Entity.load` set for a retained raw compound.
+    /// The compound's attribute ids are in full too, as the live attributes name them.
     pub(in crate::game) fn normalize_loaded_tags(tag: &mut Tag) {
+        entity_nbt::name_attribute_ids(tag);
         let Tag::Compound(raw) = tag else {
             return;
         };

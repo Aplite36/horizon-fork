@@ -234,13 +234,11 @@ fn block_of(p: Vec3) -> [i32; 3] {
 
 impl Game<'_> {
     /// `Heightmap.Types.WORLD_SURFACE`: the first free block above the
-    /// highest non-air one.
-    pub(super) fn surface_height(&self, x: i32, z: i32) -> i32 {
-        let top = if self.dim == Dim::Nether { 127 } else { 319 };
-        (self.world.bottom_y()..=top)
-            .rev()
-            .find(|&y| !self.res.facts().is_air(self.world.block(x, y, z)))
-            .map_or(self.world.bottom_y(), |y| y + 1)
+    /// highest non-air one. Cave air and void air are air too (`Heightmap.NOT_AIR`).
+    pub(in crate::game) fn surface_height(&self, x: i32, z: i32) -> i32 {
+        self.world
+            .world_surface(x, z, |state| self.res.facts().is_air(state))
+            .max(self.world.shape.min_y)
     }
     /// Process POI removals before either omens or raids look up the village.
     /// The mob pass already logs every block edit for navigation, including
@@ -1697,40 +1695,6 @@ impl Game<'_> {
     ) -> Option<[f64; 3]> {
         horizon_gameplay::village_siege::find_spawn_pos(self, centers, spot)
     }
-    /// A raider's ominous banner (drop chance 2.0: always dropped) and a
-    /// patrol captain's ominous bottle (`entities/pillager`).
-    /// `OminousBottleAmplifier.onConsume`: Bad Omen for 100 minutes at the
-    /// bottle's amplifier, then the dispose sound; the bottle is used up.
-    pub(super) fn drink_ominous_bottle(
-        &mut self,
-        slot: usize,
-        stack: &horizon_client::items::ItemStack,
-    ) {
-        let amplifier = stack.data().and_then(|d| d.ominous_amplifier).unwrap_or(0);
-        let mut effect =
-            horizon_client::effects::EffectInstance::new("bad_omen", 120_000, i32::from(amplifier));
-        effect.visible = false;
-        let new = self.potions.effects.get("bad_omen").is_none();
-        self.potions.effects.add(effect);
-        let eye = self.eye_position().unwrap_or_default();
-        // MobEffect.onEffectAdded: Bad Omen's sound when it is new, at the
-        // player's feet.
-        if new && let Some(p) = self.player.as_ref() {
-            let at = [p.position.x, p.position.y, p.position.z];
-            self.audio
-                .play("minecraft:event.mob_effect.bad_omen", Some(at), 1.0, 1.0);
-        }
-        self.audio
-            .play("minecraft:item.ominous_bottle.dispose", Some(eye), 1.0, 1.0);
-        if !self.creative
-            && let Some(s) = self.stack_in_mut(slot).as_mut()
-        {
-            s.count -= 1;
-            if s.count == 0 {
-                *self.stack_in_mut(slot) = None;
-            }
-        }
-    }
 }
 
 /// Which part of `PatrolSpawner.tick` a pass runs.
@@ -1905,7 +1869,7 @@ mod walk_to_village_tests;
 
 #[cfg(test)]
 mod entity_ticking_tests {
-    use super::{Lvl, RaidLevel};
+    use super::{Dim, Lvl, RaidLevel};
     use crate::game::native_entity_refs::tests::with_game;
     use horizon_client::{chunk::Chunk, ticket_levels::Sources};
     use std::{collections::HashSet, sync::Arc};
@@ -1940,6 +1904,24 @@ mod entity_ticking_tests {
                 !level.is_position_entity_ticking([-40, 64, 8]),
                 "not loaded"
             );
+        });
+    }
+
+    /// `Raid.findRandomSpawnPos` reads WORLD_SURFACE, which reaches the top of the
+    /// level: on the Nether's roof too, and 0 (its lowest Y) where a column is empty.
+    #[test]
+    #[ignore = "daily"]
+    fn a_raid_finds_the_surface_above_the_nether_roof() {
+        with_game(|game| {
+            game.dim = Dim::Nether;
+            game.world.shape = Dim::Nether.shape();
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let stone = game.pack.assets.registry.default_state("minecraft:stone");
+            game.world.set(8, 200, 8, stone.unwrap()).unwrap();
+            assert_eq!(game.surface_height(8, 8), 201);
+            assert_eq!(game.surface_height(9, 8), 0);
         });
     }
 }

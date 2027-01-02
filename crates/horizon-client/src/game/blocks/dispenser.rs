@@ -245,9 +245,10 @@ fn mob_can_dispenser_equip(m: &Mob, slot: Slot) -> bool {
         _ => loot,
     }
 }
-/// `getEquipSound`: the saddle overrides of pigs, striders, horses, camels and nautili.
+/// `LivingEntity.getEquipSound`: a mob's own saddle sound (`Saddleable.getSaddleEquipSound`) in
+/// place of a saddle's (`DEFAULT_EQUIP_SOUND`); a stack with another sound, or none, keeps it.
 pub(super) fn equip_sound(m: &Mob, slot: Slot, default: Option<String>) -> Option<String> {
-    if slot != Slot::Saddle {
+    if slot != Slot::Saddle || default.as_deref() != Some("minecraft:entity.horse.saddle") {
         return default;
     }
     let s = m.species();
@@ -2521,11 +2522,11 @@ impl Game<'_> {
             }
             let at = self.mobs[i].position;
             let (id, kind) = (self.mobs[i].id, self.mobs[i].kind.id.clone());
-            let target = self.mob_loot_entity(&self.mobs[i]);
+            let target = self.death_loot_entity(super::commands::Target::Mob(id));
             let mut drops = self.sequence_loot_entity_interact(
                 "minecraft:brush/armadillo",
                 Some(&stack),
-                Some(&target),
+                target.as_ref(),
                 None,
             );
             // The interact-drop route the player brush takes, with the

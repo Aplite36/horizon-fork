@@ -1237,8 +1237,8 @@ struct TickScratch {
     later: Vec<BlockPos>,
     /// Per-chunk section palettes holding an entity-sensing block, and a big
     /// dripleaf: with no such block in a section, the `entity_inside` sweep
-    /// reads nothing there. Kept here (not per level) because the caches
-    /// re-read a level whose chunks or reload changed under them.
+    /// reads nothing there. Each level keeps its own (`Game::swap_level`): one
+    /// cache asked by two levels in turn reads every palette of both again.
     sensing_sections: horizon_client::portal_sections::PortalSections,
     dripleaf_sections: horizon_client::portal_sections::PortalSections,
 }
@@ -2602,6 +2602,9 @@ struct Game<'a> {
     /// The last `use_hand` that ended the click did so with `FAIL`, which
     /// does not consume the action (handleUseItemOn's ANY_BLOCK_USE).
     use_failed: bool,
+    /// The last `use_hand` ended with a mod block's own answer (`use_item_on` or
+    /// `use_without_item` of a `BlockPart`), which the clicking client couldn't foresee.
+    part_took_click: bool,
     block_use_original: Vec<(Hand, Option<ItemStack>)>,
     level_outbox: LevelOutbox,
     hub_outbox: HubOutbox,

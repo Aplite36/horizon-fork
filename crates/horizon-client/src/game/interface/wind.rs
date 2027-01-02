@@ -4,6 +4,7 @@
 use super::Game;
 use super::dragon::{CRYSTAL_IDS, Crystal};
 use super::entity::{Blast, Entity as _, finite_velocity_add, for_each_entity_mut};
+use super::lan_particles::ExplosionPush;
 use horizon_client::advancements::EntityView;
 use horizon_client::chunk::LevelShape;
 use horizon_client::join_seq::Joined as _;
@@ -487,7 +488,7 @@ impl Game<'_> {
         }
         self.drop_no_physics_stands(&again.kind, &mut targets);
         let border = Some(self.border.bounds());
-        let (mut keep, mut hit) = {
+        let (keep, hit) = {
             let w = self.mob_world_base(&[]);
             again.tick(&super::creatures::ProjWorld {
                 w: &w,
@@ -498,18 +499,6 @@ impl Game<'_> {
         // The first run of this tick already gave these.
         again.take_shoot_event();
         again.bubble_surfaces.clear();
-        // AbstractWindCharge.tick: above the world's top it bursts.
-        if keep
-            && !matches!(again.kind, ProjectileKind::EnderPearl)
-            && above_the_top(self.world.shape, again.position.y)
-        {
-            keep = false;
-            hit = Hit::Block {
-                pos: [0; 3],
-                at: again.position,
-                face: [0; 3],
-            };
-        }
         if keep {
             self.add_projectile(again.clone());
         }
@@ -521,11 +510,7 @@ impl Game<'_> {
             if self.mobs.iter().any(|m| m.id == id && m.species() == Species::Breeze));
         match who {
             Who::Player => {
-                self.attack_hits_player(
-                    1.0,
-                    [p.previous.x, p.previous.y, p.previous.z],
-                    "minecraft:wind_charge",
-                );
+                self.attack_hits_player(1.0, p.hit_source_position(), "minecraft:wind_charge");
             }
             // An ender dragon part takes the point of damage too; a crystal is
             // not hit (`AbstractWindCharge.canHitEntity`).
@@ -697,8 +682,8 @@ impl Game<'_> {
     }
     /// `ServerExplosion.hurtEntities` for a calculator that damages nothing:
     /// knockback scaled by distance, exposure and the multiplier. Returns the
-    /// guests it pushed and by how much (`hitPlayers`), which their clients
-    /// apply from the burst's packet.
+    /// pushes the guests' clients add themselves: their own and the vehicle's
+    /// they drive.
     fn wind_knockback(
         &mut self,
         center: [f64; 3],
@@ -706,7 +691,7 @@ impl Game<'_> {
         multiplier: f32,
         src: Source,
         blocks: &[[i32; 3]],
-    ) -> Vec<(u32, [f64; 3])> {
+    ) -> Vec<ExplosionPush> {
         // ServerExplosion.shouldAffectBlocklikeEntities
         let blocklike = !src.breeze
             && !src.wind_charge
@@ -718,7 +703,13 @@ impl Game<'_> {
         // each swapped in as the player. In a guest's turn (a mace's wind
         // burst) the player is that guest.
         let own = self.wind_push_player(center, radius, multiplier, src, blocks);
-        let mut pushed: Vec<_> = self.lan_acting.zip(own).into_iter().collect();
+        let pushes_player = |(conn, push)| ExplosionPush {
+            conn,
+            vehicle: None,
+            push,
+        };
+        let own = self.lan_acting.zip(own).map(pushes_player);
+        let mut pushed: Vec<_> = own.into_iter().collect();
         {
             let guests = self.wind_reach_guests(center, radius);
             for conn in guests {
@@ -726,7 +717,7 @@ impl Game<'_> {
                     g.wind_push_player(center, radius, multiplier, src, blocks)
                 });
                 if let Some(Some(push)) = push {
-                    pushed.push((conn, push));
+                    pushed.push(pushes_player((conn, push)));
                 }
             }
         }
@@ -747,6 +738,7 @@ impl Game<'_> {
         let source = self.creatures.wind_source;
         let (done, announced) = (self.ordered.done, self.ordered.announced);
         let mut waiting_ids = BTreeSet::new();
+        let driven = self.vehicles_clients_move();
         let mut entities = self.take_entities();
         for_each_entity_mut!(entities, entity => {
             // ServerLevel ticks entities in the order they joined. One that
@@ -762,7 +754,19 @@ impl Game<'_> {
                 done,
                 announced,
             );
-            if push_waits_for_tick(waiting, key, source) {
+            let driver = driven.iter().find(|&&(vehicle, _)| vehicle == entity.id());
+            if let Some(&(vehicle, conn)) = driver {
+                // The push goes to the driver, whose client moves the vehicle.
+                if let Some(push) =
+                    self.wind_push_on(&*entity, center, radius, multiplier, &burst, blocks)
+                {
+                    pushed.push(ExplosionPush {
+                        conn,
+                        vehicle: Some(vehicle),
+                        push: [push.x, push.y, push.z],
+                    });
+                }
+            } else if push_waits_for_tick(waiting, key, source) {
                 waiting_ids.insert(entity.id());
             } else if let Some(push) =
                 self.wind_push_on(&*entity, center, radius, multiplier, &burst, blocks)
@@ -929,16 +933,20 @@ impl Game<'_> {
         } else {
             eye.map(|d| d / l * power)
         };
-        self.native_explosion_knockback(self.dim.id(), center, blocks, None, &mut push);
+        // `Player.isPushedByExplosions`: a passenger isn't, its vehicle is.
+        let rides = self.riding.is_some();
+        if !rides {
+            self.native_explosion_knockback(self.dim.id(), center, blocks, None, &mut push);
+        }
         let p = self.player.as_mut()?;
         // A rejected (non-finite) push leaves the velocity standing and is
         // not reported in the packet; the burst still reaches the player.
         let applied = match finite_velocity_add(p.velocity, Vec3::new(push[0], push[1], push[2])) {
-            Some(summed) => {
+            Some(summed) if !rides => {
                 p.velocity = summed;
                 true
             }
-            None => false,
+            _ => false,
         };
         // ServerPlayer.onExplosionHit: a wind charge's burst cancels the
         // fall; any other burst ends the grace of the last impulse.

@@ -305,7 +305,7 @@ impl Game<'_> {
                 let hurt = match who {
                     Who::Player => self.attack_hits_player(
                         amount,
-                        [p.previous.x, p.previous.y, p.previous.z],
+                        p.hit_source_position(),
                         "minecraft:trident",
                     ),
                     Who::Mob(id) => self.damage_projectile_with_weapon(p, id, amount, source, aim),
@@ -387,11 +387,7 @@ impl Game<'_> {
                     who: Who::Player, ..
                 } = hit
                 {
-                    self.mob_hits_player(
-                        0.0,
-                        [p.previous.x, p.previous.y, p.previous.z],
-                        "minecraft:thrown",
-                    );
+                    self.mob_hits_player(0.0, p.hit_source_position(), "minecraft:thrown");
                 } else if let Hit::Entity {
                     who: Who::Mob(id), ..
                 } = hit
@@ -469,7 +465,7 @@ impl Game<'_> {
                         }
                         let hurt = self.attack_hits_player(
                             5.0,
-                            [p.previous.x, p.previous.y, p.previous.z],
+                            p.hit_source_position(),
                             // `DamageSources.fireball`: unattributed without an owner.
                             damage_type(DamageKind::Fireball, p.owner.is_some()),
                         );
@@ -550,7 +546,7 @@ impl Game<'_> {
                         Who::Player => {
                             self.attack_hits_player(
                                 6.0,
-                                [p.previous.x, p.previous.y, p.previous.z],
+                                p.hit_source_position(),
                                 // `DamageSources.fireball`: unattributed without an owner.
                                 damage_type(DamageKind::Fireball, p.owner.is_some()),
                             );
@@ -664,11 +660,7 @@ impl Game<'_> {
             (ProjectileKind::LlamaSpit, Hit::Entity { .. }) if p.owner.is_none() => {}
             (ProjectileKind::LlamaSpit, Hit::Entity { who, .. }) => match who {
                 Who::Player => {
-                    self.attack_hits_player(
-                        1.0,
-                        [p.previous.x, p.previous.y, p.previous.z],
-                        "minecraft:spit",
-                    );
+                    self.attack_hits_player(1.0, p.hit_source_position(), "minecraft:spit");
                 }
                 Who::Mob(id) => {
                     if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
@@ -692,7 +684,7 @@ impl Game<'_> {
                     // Only a hit that hurt (`wasHurt`) brings the levitation.
                     if self.attack_hits_player(
                         4.0,
-                        [p.previous.x, p.previous.y, p.previous.z],
+                        p.hit_source_position(),
                         "minecraft:mob_projectile",
                     ) {
                         self.give_player_effect("minecraft:levitation", 200, 0);
