@@ -64,11 +64,21 @@ impl Game<'_> {
             Hit::Entity {
                 who: Who::Player, ..
             } => {
-                let from = [p.previous.x, p.previous.y, p.previous.z];
+                let from = p.hit_source_position();
+                let refused = self.combat.refuse_player_hit || self.own_projectile_refused(p);
+                let saved = std::mem::replace(&mut self.combat.refuse_player_hit, refused);
                 self.mob_hits_player(amount, from, "minecraft:thrown");
+                self.combat.refuse_player_hit = saved;
             }
             Hit::None | Hit::Block { .. } => {}
         }
+    }
+    /// `ServerPlayer.hurtServer` asks `canHarmPlayer` of the thrower too, when `p` comes back
+    /// to them.
+    fn own_projectile_refused(&self, p: &Projectile) -> bool {
+        p.owner == Some(Who::Player)
+            && p.guest == self.lan_acting
+            && !self.player_may_harm(self.player_team(), self.player_team())
     }
     /// `ThrownEnderpearl.onHitEntity` asks the struck player to take
     /// zero damage. The teleport belongs to the thrower independently.
@@ -78,20 +88,12 @@ impl Game<'_> {
             Some(Who::Mob(id)) => Some(id),
             _ => None,
         };
-        self.combat.projectile_direct =
-            Some(self.target_name(super::commands::Target::Projectile(p.id)));
+        self.combat.projectile_direct = Some(self.projectile_display_name(p));
         // A pearl that comes back to its thrower still checks PvP and
         // friendly fire before the zero-damage contact.
-        let refused = refused
-            || (p.owner == Some(Who::Player)
-                && p.guest == self.lan_acting
-                && !self.player_may_harm(self.player_team(), self.player_team()));
+        let refused = refused || self.own_projectile_refused(p);
         let saved = std::mem::replace(&mut self.combat.refuse_player_hit, refused);
-        self.mob_hits_player(
-            0.0,
-            [p.previous.x, p.previous.y, p.previous.z],
-            "minecraft:thrown",
-        );
+        self.mob_hits_player(0.0, p.hit_source_position(), "minecraft:thrown");
         self.combat.refuse_player_hit = saved;
     }
     /// A pearl that lands here whose thrower, the player `uuid`, another region holds: it lands here, and takes
@@ -194,12 +196,75 @@ impl Game<'_> {
             self.projectile_weapon_post_attack(p.owner, &weapon, who, direct, damage_type);
         }
     }
+    /// `LivingEntity.die` of the mob `id`, if the hit it just took killed it:
+    /// vanilla runs it inside `hurtServer`, after the hurt's own sounds and
+    /// armour wear. A shot that explodes needs the loot in the level before
+    /// `ServerExplosion.hurtEntities` lists what is in reach.
+    pub(in crate::game) fn settle_direct_kill(&mut self, id: u32) -> Result<()> {
+        let Some(mob) = self
+            .mobs
+            .iter_mut()
+            .find(|m| m.id == id && !m.alive() && !m.removed)
+        else {
+            return Ok(());
+        };
+        let hurt = std::mem::take(&mut mob.outbox);
+        self.handle_mob_events(hurt)?;
+        self.mob_dies_now(id);
+        Ok(())
+    }
     /// A projectile's hurt of `amount` on the boat or minecart `id`
     /// (`VehicleEntity.hurtServer`): even 0 shakes it (`Snowball`, `ThrownEgg`,
     /// `ThrownEnderpearl` `.onHitEntity`), 5 from a small fireball destroys it.
     pub(in crate::game) fn hurt_vehicle(&mut self, p: &Projectile, id: u32, amount: f32) {
+        self.hurt_vehicle_as(p, id, amount, self.projectile_damage_kind(p));
+    }
+    /// `Projectile.getOwner`: none once the owner is gone.
+    pub(in crate::game) fn live_owner(&self, p: &Projectile) -> Option<Who> {
+        p.owner.filter(|owner| match owner {
+            Who::Mob(id) => self.mobs.iter().any(|m| m.id == *id && !m.removed),
+            Who::Player => true,
+        })
+    }
+    /// The direct hit of a shot that then explodes (`LargeFireball.onHitEntity`,
+    /// `WitherSkull.onHitEntity`) on the boat, minecart or item frame `id`, whose
+    /// drops the explosion then finds in the level. True when the hit broke it.
+    pub(in crate::game) fn direct_hit_breaks(
+        &mut self,
+        p: &Projectile,
+        id: u32,
+        amount: f32,
+        kind: DamageKind,
+    ) -> bool {
+        let in_level = |g: &Self| {
+            g.boats.iter().any(|b| b.id == id)
+                || g.carts.iter().any(|c| c.id == id)
+                || g.item_frames.iter().any(|f| f.id == id)
+        };
+        if !in_level(self) {
+            return false;
+        }
+        let mut p = p.clone();
+        p.owner = self.live_owner(&p);
+        if self.item_frames.iter().any(|f| f.id == id) {
+            let (cause, creative) = self.projectile_source(p.owner, p.guest);
+            let damage_type = horizon_client::health::damage_type(kind, cause.is_some());
+            self.projectile_hurts_frame_from(id, cause, creative, damage_type);
+        } else {
+            self.hurt_vehicle_as(&p, id, amount, kind);
+        }
+        !in_level(self)
+    }
+    /// [`Self::hurt_vehicle`] with the damage source's own kind: a wither skull's
+    /// is `wither_skull`, or `magic` without an owner.
+    pub(in crate::game) fn hurt_vehicle_as(
+        &mut self,
+        p: &Projectile,
+        id: u32,
+        amount: f32,
+        damage_kind: DamageKind,
+    ) {
         let (cause, creative) = self.projectile_source(p.owner, p.guest);
-        let damage_kind = self.projectile_damage_kind(p);
         let damage_type = source_damage_type(Damage {
             kind: damage_kind,
             attacker: p.owner,
@@ -220,7 +285,7 @@ impl Game<'_> {
                     i,
                     amount,
                     creative,
-                    false,
+                    p.on_fire(),
                     super::minecarts::CartHit::projectile(p.owner, p.guest),
                 );
             }
@@ -896,5 +961,8 @@ pub(super) fn arrow_miss(dodged: bool) -> EntityHit {
 impl horizon_client::arrows::OwnerLookup for Game<'_> {
     fn non_player_entity(&self, uuid: [i32; 4]) -> bool {
         self.non_player_owner(Some(uuid)).is_some()
+    }
+    fn player_shot_may_interact(&self, shot: &Projectile, pos: BlockPos) -> bool {
+        self.player_shot_may_interact(shot.owner, shot.guest, shot.owner_uuid, pos) != Some(false)
     }
 }

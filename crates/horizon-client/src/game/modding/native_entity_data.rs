@@ -37,8 +37,8 @@ impl Game<'_> {
     /// Merges `nbt` into the entity's data and loads the entity from it, as
     /// `/data merge entity` does (`EntityDataAccessor.setData`): true when it
     /// changed. False for a player (vanilla refuses them too), a kind Horizon
-    /// can't reload yet (only mobs, dropped items, armor stands and item
-    /// frames), data nested too deep, or data that changes nothing. API
+    /// can't reload yet (natural leash knots, dragon parts and entities a mod adds),
+    /// data nested too deep, or data that changes nothing. API
     /// 386.
     pub(super) fn entity_merge_nbt(&mut self, entity: EntityRef, nbt: Compound) -> bool {
         if self.remote.is_some() {
@@ -151,7 +151,7 @@ impl Game<'_> {
                 return Some(name.plain());
             }
         }
-        Some(self.target_name(t).plain())
+        Some(self.target_plain_name(t))
     }
     /// The entity's custom display name as stored (`Entity.getCustomName`),
     /// keeping style and click/hover events, or `None` when unnamed, a player,

@@ -386,6 +386,8 @@ pub struct Projectile {
     /// What put the fire out this tick: the extinguish sound's pitch and the
     /// powder snow and cauldrons that did it, for the caller to act on.
     put_out: (Option<f32>, Vec<BlockPos>),
+    /// This tick's move stopped on the world border (`BlockHitResult.isWorldBorderHit`).
+    hit_border: bool,
     /// The destroying hurt was lava's (`Entity.lavaHurt` after `LAVA_IGNITE`),
     /// so the caller also plays its generic burn sound. Reset with
     /// [`Self::fire_destroyed`]'s tick.
@@ -713,6 +715,7 @@ impl Projectile {
             shoot_event: None,
             fire_destroyed: false,
             put_out: (None, Vec::new()),
+            hit_border: false,
             lava_destroyed: false,
             bonus: Default::default(),
             acceleration,
@@ -1126,6 +1129,17 @@ impl Projectile {
             ProjectileKind::Thrown(t) => Some(t.item),
             _ => None,
         }
+    }
+    /// `Entity.position` while it hurts what it hit, which `DamageSource.getSourcePosition`
+    /// answers: where it hit. `LlamaSpit.tick` hits before it moves, `ShulkerBullet.tick`
+    /// after its whole step.
+    pub fn hit_source_position(&self) -> [f64; 3] {
+        let at = match self.kind {
+            ProjectileKind::LlamaSpit => self.previous,
+            ProjectileKind::ShulkerBullet { .. } => self.previous.add_vector(self.velocity),
+            _ => self.position,
+        };
+        [at.x, at.y, at.z]
     }
     /// Whether the carried stack is not the kind's default item (or carries
     /// components, or is not one of it): a server syncs it as
