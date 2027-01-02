@@ -613,7 +613,7 @@ impl Game<'_> {
                 let mut cart = self.carts[i].clone();
                 cart.load(&tag).ok_or_else(stale)?;
                 crate::game::minecarts::forget_unreadable_display(&mut cart, |t| {
-                    self.state_from_nbt(t).is_some()
+                    self.state_from_nbt(t).map(|s| self.state_to_nbt(s))
                 });
                 if !self.store_cart_back(i, cart) {
                     return Err(stale());

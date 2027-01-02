@@ -462,17 +462,21 @@ fn an_unreadable_display_state_is_dropped_and_not_saved() {
     let bad = Tag::String("mod:gone".into());
     let saved = saved_cart(CartKind::Rideable, &[("DisplayState", bad)]);
     let mut cart = Minecart::from_nbt(&saved, 1, CartKind::Rideable).unwrap();
-    forget_unreadable_display(&mut cart, |_| false);
+    forget_unreadable_display(&mut cart, |_| None);
     assert!(cart.custom_display.is_none());
     assert!(
         cart.to_nbt([0; 4], Some(&saved))
             .get("DisplayState")
             .is_none()
     );
-    // A readable one is kept.
+    // A readable one is saved as it was read.
     let mut cart = Minecart::from_nbt(&saved, 1, CartKind::Rideable).unwrap();
-    forget_unreadable_display(&mut cart, |_| true);
-    assert!(cart.custom_display.is_some());
+    let read = Tag::String("minecraft:stone".into());
+    forget_unreadable_display(&mut cart, |_| Some(read.clone()));
+    assert_eq!(
+        cart.to_nbt([0; 4], Some(&saved)).get("DisplayState"),
+        Some(&read)
+    );
 }
 
 #[test]
