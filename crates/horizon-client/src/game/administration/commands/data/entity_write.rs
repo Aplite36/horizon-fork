@@ -805,7 +805,7 @@ impl Game<'_> {
                 }
                 // The dragon writes these itself, and only while they are set.
                 if let Tag::Compound(map) = &mut tag {
-                    for key in ["NoAI", "PersistenceRequired", "attributes", "equipment"] {
+                    for key in ["NoAI", "attributes", "equipment"] {
                         map.remove(&key.into());
                     }
                 }

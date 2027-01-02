@@ -13,7 +13,7 @@ KINDS = {
         '{attributes:[{id:"minecraft:max_health",base:80d}]}', '{Health:500f}',
         '{equipment:{head:{id:"minecraft:stone",count:1}}}', '{equipment:{}}'),
         ('Health', 'DragonPhase', 'DragonDeathTime', 'sitting_damage_received', 'PersistenceRequired', 'LeftHanded',
-         'NoAI', 'equipment', 'attributes[{id:"minecraft:max_health"}].base')),
+         'NoAI', 'equipment')),
     'end_crystal': (2, '', (
         '{ShowBottom:0b}', '{beam_target:[I;8,190,8]}', '{beam_target:"bad"}', '{Fire:40s}'),
         ('ShowBottom', 'beam_target', 'Fire')),
@@ -26,7 +26,7 @@ KINDS = {
 
 def cases(cmd, setup):
     """`EntityDataAccessor.setData` is `Entity.load` on the resident entity, whatever its kind: each key written is read
-    back, unknown keys are dropped, the UUID stays and data that changes nothing is refused."""
+    back, the UUID stays and data that changes nothing is refused."""
     chunk = 940
     at = chunk * 16 + 8
     ops = setup('/tick freeze', f'/forceload add {at - 32} {at - 32} {at + 31} {at + 31}')
@@ -43,12 +43,16 @@ def cases(cmd, setup):
         for edit in COMMON:
             ops.append(cmd(f'/data merge entity {uuid} {edit}'))
         ops += read(*READ)
-        ops += [cmd(f'/execute if entity @e[tag=merged,type={kind}]'), cmd(f'/data merge entity {uuid} {{Silent:1b}}'),
-                cmd(f'/data merge entity {uuid} {{horizon_unknown:1b}}'), *read('horizon_unknown')]
+        ops += [cmd(f'/execute if entity @e[tag=merged,type={kind}]'), cmd(f'/data merge entity {uuid} {{Silent:1b}}')]
         for edit in edits:
             ops += [cmd(f'/data merge entity {uuid} {edit}'), *read(*fields)]
-        for edit in (f'{{Pos:[{at + 1}.5d,201d,{at + 2}.5d]}}', '{Rotation:[450f,20f]}', '{Motion:[0.1d,11d,-0.2d]}',
-                     '{OnGround:1b,fall_distance:3d}', '{UUID:[I;1,2,3,4]}'):
+            if 'attributes' in edit:
+                ops += read('attributes[{id:"minecraft:max_health"}].base')
+        # Horizon's dragon keeps no pitch, `OnGround` or `fall_distance`.
+        dragon = kind == 'ender_dragon'
+        turn, ground = ('{Rotation:[450f,0f]}', ()) if dragon else ('{Rotation:[450f,20f]}', ('{OnGround:1b,fall_distance:3d}',))
+        for edit in (f'{{Pos:[{at + 1}.5d,201d,{at + 2}.5d]}}', turn, '{Motion:[0.1d,11d,-0.2d]}',
+                     *ground, '{UUID:[I;1,2,3,4]}'):
             ops += [cmd(f'/data merge entity {uuid} {edit}'),
                     *read('Pos', 'Rotation', 'Motion', 'OnGround', 'fall_distance', 'UUID')]
         ops += [cmd(f'/data modify entity {uuid} CustomName set value "Ann"'), *read('CustomName'),

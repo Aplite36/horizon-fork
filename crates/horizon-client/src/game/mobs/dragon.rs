@@ -1000,10 +1000,11 @@ impl Dragon {
             map.insert("HurtTime".into(), Tag::Short(self.hurt_time as i16));
             map.insert("DragonPhase".into(), Tag::Int(self.phase.id()));
             map.insert("DragonDeathTime".into(), Tag::Int(self.death_time));
-            if self.persistent {
-                map.insert("PersistenceRequired".into(), Tag::Byte(1));
-            }
-            // Mob.addAdditionalSaveData always writes LeftHanded and writes NoAI only when set.
+            // Mob.addAdditionalSaveData writes NoAI only when set, and the other two always.
+            map.insert(
+                "PersistenceRequired".into(),
+                Tag::Byte(i8::from(self.persistent)),
+            );
             map.insert("LeftHanded".into(), Tag::Byte(i8::from(self.left_handed)));
             if self.no_ai {
                 map.insert("NoAI".into(), Tag::Byte(1));
