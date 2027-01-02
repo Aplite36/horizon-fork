@@ -71,6 +71,11 @@ def cases(cmd, setup):
         ('husk', oozing, [husk], f'/damage {cow} 100 mob_attack by {by}'),
         ('arrow by nobody', oozing, [arrow], f'/damage {cow} 100 arrow by {by}'),
         ('arrow by the player', oozing, [arrow], f'/damage {cow} 100 arrow by {by} from @s'),
+        ('trident by nobody', oozing, [arrow.replace('arrow', 'trident')], f'/damage {cow} 100 trident by {by}'),
+        ('husk by the player', oozing, [husk], f'/damage {cow} 100 mob_attack by {by} from @s'),
+        ('splash', oozing + ',Health:1f',
+         [f'/summon splash_potion {x0 + 9}.5 {y0}.3 {z0 + 8}.5 {{Tags:["death_probe"],Motion:[0d,-0.5d,0d],'
+          'Item:{id:"splash_potion",components:{potion_contents:{potion:"harming"}}}}'], None),
         ('kill', oozing, [], f'/kill {cow}'),
         ('shot', oozing + ',Health:1f',
          [f'/summon arrow {x0 + 6}.5 {y0}.7 {z0 + 8}.5 {{Tags:["death_probe"],Motion:[1.5d,0d,0d],damage:2d}}'], None),
@@ -81,9 +86,9 @@ def cases(cmd, setup):
     ops += setup('/tick unfreeze', '/gamerule mob_drops true', f'/tp @s {x0 + 8}.5 {y0} {z0 + 2}.5',
                  f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} stone', '/clear @s',
                  '/item replace entity @s weapon.mainhand with stick', '/effect give @s speed 30 2', '/tag @s add death_probe')
-    # Horizon names no attacker for an arrow nobody shot and for `/loot ... kill`.
+    # Horizon names no attacker for an arrow or a trident nobody shot and for `/loot ... kill`.
     ownerless = ('attacker tags', 'damage source_entity')
-    unnamed = {'arrow by nobody': ownerless, 'shot': ownerless,
+    unnamed = {'arrow by nobody': ownerless, 'trident by nobody': ownerless, 'shot': ownerless,
                'loot command': ('attacker', 'attacking_player', 'direct_attacker')}
     near = f'x={x0},y={y0 - 2},z={z0},dx=15,dy=30,dz=15'
     for riding in ('', 'pig', 'oak_boat'):

@@ -737,7 +737,15 @@ impl Game<'_> {
                     .and_then(|c| c.player_credit(self.world.game_time));
                 let hurt = super::death_state::death_source(hit.as_deref(), damage_type, *causing);
                 let killer = credit.and_then(|credit| self.resolve_player_credit(credit));
-                let projectile = hit.as_ref().and_then(|hit| hit.projectile);
+                let projectile = hit
+                    .as_ref()
+                    .and_then(|hit| hit.projectile.zip(Some(hit)))
+                    .map(|(kind, hit)| horizon_world::loot::LootEntity {
+                        kind: kind.into(),
+                        nbt: (hit.projectile_nbt.as_deref().cloned())
+                            .map(crate::game::commands::without_id),
+                        ..Default::default()
+                    });
                 loot = self.guest_death_loot(conn, id, &hurt, projectile, killer);
                 if !loot.is_empty() && self.provenance_on() {
                     let killer = self.provenance_player_actor(credit.map(|credit| credit.0));

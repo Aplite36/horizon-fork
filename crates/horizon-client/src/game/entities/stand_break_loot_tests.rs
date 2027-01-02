@@ -205,7 +205,7 @@ fn a_death_table_reads_the_dying_entitys_effects_and_nbt() {
             "predicate":{"minecraft:effects":{"minecraft:oozing":{}}}},
             "entries":[{"type":"minecraft:item","name":"minecraft:emerald"}]},
         {"rolls":1,"condition":{"type":"minecraft:entity_properties","entity":"this",
-            "predicate":{"minecraft:nbt":"{Tags:[\"boss\"]}"}},
+            "predicate":{"minecraft:nbt":"{Tags:[\"boss\"],PortalCooldown:0}"}},
             "entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]}]}"#;
     with_tables(
         &mut game,

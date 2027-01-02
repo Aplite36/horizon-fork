@@ -25,7 +25,7 @@ impl Game<'_> {
         attack
     }
     /// [`Attack::direct_nbt`] of the projectile `shot`: its compound while a
-    /// criterion may test `nbt`.
+    /// criterion or a loot table may test `nbt`.
     pub(in crate::game) fn projectile_attack_nbt(
         &mut self,
         shot: &Projectile,
@@ -239,6 +239,11 @@ impl Game<'_> {
             Some(Who::Mob(id)) => self.death_loot_entity(Target::Mob(id)),
             _ => None,
         };
+        // A command's direct entity that did not cause the blow is still in the level.
+        let mut live_direct = (m.last_direct_holder.as_deref())
+            .filter(|(_, caused)| !caused)
+            .and_then(|(name, _)| self.target_of_holder(name))
+            .and_then(|direct| self.death_loot_entity(direct));
         let damage = m.last_damage.map(|(d, _)| {
             let source = match d.attacker {
                 Some(Who::Player) => Some(player()),
@@ -262,10 +267,13 @@ impl Game<'_> {
                 Some(Some(kind)) => {
                     let holder = m.last_direct_holder.as_deref();
                     let same = holder.map(|(_, same)| *same);
-                    let mut direct = source
-                        .as_ref()
-                        .filter(|s| same != Some(false) && s.kind == *kind)
-                        .cloned()
+                    let mut direct = live_direct
+                        .take()
+                        .or_else(|| {
+                            source
+                                .clone()
+                                .filter(|s| same != Some(false) && s.kind == *kind)
+                        })
                         .unwrap_or_else(|| LootEntity::new(kind));
                     direct.scores = holder
                         .map(|(name, _)| self.holder_scores(name))
@@ -284,8 +292,8 @@ impl Game<'_> {
                     None => (source.clone(), Some(true)),
                 },
             };
-            if let Some(direct) = direct.as_mut().filter(|_| is_direct != Some(true)) {
-                direct.nbt = direct_nbt.take();
+            if let Some((direct, nbt)) = direct.as_mut().zip(direct_nbt.take()) {
+                direct.nbt = Some(nbt);
             }
             LootDamage {
                 kind: source_damage_type(d).into(),

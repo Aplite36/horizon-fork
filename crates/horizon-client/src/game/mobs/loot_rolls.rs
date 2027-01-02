@@ -117,14 +117,14 @@ impl Game<'_> {
     }
     /// `LivingEntity.dropFromLootTable` for guest `conn`, who died as `entity` of `hurt`: what
     /// `minecraft:entities/player` gives, an empty table that data packs fill. `projectile` is
-    /// the type of the one that hit them, gone by now. `killer` is the player who hurt them
+    /// the one that hit them, gone by now. `killer` is the player who hurt them
     /// last, `None` inside for the one in place.
     pub(in crate::game) fn guest_death_loot(
         &mut self,
         conn: u32,
         entity: i32,
         hurt: &HurtSource<'_>,
-        projectile: Option<&str>,
+        projectile: Option<LootEntity>,
         killer: Option<Option<u32>>,
     ) -> Vec<ItemStack> {
         const TABLE: &str = "minecraft:entities/player";
@@ -135,10 +135,7 @@ impl Game<'_> {
         }
         let source = self.blow_loot_entity(hurt.causing);
         let direct = match projectile {
-            Some(kind) => Some(LootEntity {
-                kind: kind.into(),
-                ..Default::default()
-            }),
+            Some(projectile) => Some(projectile),
             None if hurt.direct == hurt.causing => source.clone(),
             None => self.blow_loot_entity(hurt.direct),
         };
@@ -228,6 +225,7 @@ impl Game<'_> {
         let Some((items, entity)) = listened else {
             // Without a listener the target cannot change during the roll.
             if let Some(entity) = &mut live_target
+                && entity.nbt.is_none()
                 && world_items!(self).loot_may_copy_data(table)
             {
                 entity.nbt = self.entity_tag_to_compare(target);

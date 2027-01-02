@@ -695,9 +695,10 @@ impl Game<'_> {
         let nbt = self.loot_reads_nbt().then(|| {
             let uuid = self.uuid_for(stand.id);
             let raw = self.persist.raw.get(&stand.id);
-            super::commands::without_id(horizon_client::entity_nbt::armor_stand_to_nbt(
-                stand, uuid, raw,
-            ))
+            let mut nbt = horizon_client::entity_nbt::armor_stand_to_nbt(stand, uuid, raw);
+            self.save_portal_cooldown(stand.id, &mut nbt);
+            self.put_landed_projectile_passengers(&mut nbt, stand.id);
+            super::commands::without_id(nbt)
         });
         let dying = super::creatures::DyingDrops {
             entity: stand.id,
