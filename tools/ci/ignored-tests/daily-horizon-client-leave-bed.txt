@@ -1,3 +1,4 @@
 # #33110: a player who leaves gets up from their bed before they are saved (prepared vanilla resources).
 horizon-client game::lan_actions::sleep::leave_bed_tests::a_guest_who_leaves_gets_up_and_the_others_sleep_on lib daily resources
 horizon-client game::lan_actions::sleep::leave_bed_tests::a_server_stop_gets_up_the_players_it_disconnects lib daily resources
+horizon-client game::lan::tests::a_mod_may_remove_a_fake_player_as_a_sleeper_leaves lib daily resources

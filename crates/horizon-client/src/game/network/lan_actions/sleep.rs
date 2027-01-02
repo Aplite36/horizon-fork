@@ -95,11 +95,10 @@ impl Game<'_> {
         let Some(gi) = self.guest_index(conn) else {
             return;
         };
-        let asleep = self
-            .lan
-            .as_ref()
-            .is_some_and(|host| host.hub.guests[gi].bed.is_some());
-        if asleep {
+        let bed = self.lan.as_ref().and_then(|host| host.hub.guests[gi].bed);
+        if let Some(head) = bed {
+            // A sleeper who leaves before the first sleep tick after a load is not registered yet.
+            self.occupy_bed(head);
             self.wake_guest(gi, true, false);
             self.free_left_beds();
         }

@@ -29,8 +29,9 @@ impl Game<'_> {
     /// `pos` (`Player.stopSleepInBed`), heard first, while they still read
     /// as sleeping there. `wake_immediately` is vanilla's flag for skipping
     /// the wake-up fade. Morning uses (false, false), explicit leave/sneak
-    /// and bed-rule refusal use (false, true), and generic stop-sleeping,
-    /// death and living-entity continuation failure use (true, true).
+    /// and bed-rule refusal use (false, true), generic stop-sleeping,
+    /// death and living-entity continuation failure use (true, true), and
+    /// a player who leaves the game uses (true, false).
     pub(in crate::game) fn native_player_bed_leave(
         &mut self,
         player: u128,

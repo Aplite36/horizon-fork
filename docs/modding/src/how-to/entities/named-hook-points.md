@@ -28,11 +28,13 @@ as a manual leave:
 | Morning after skipping the night | `(false, false)` |
 | Explicit leave or bed-rule refusal | `(false, true)` |
 | Generic stop-sleeping, missing bed or death | `(true, true)` |
+| The player leaves the game, or the server stops | `(true, false)` |
 
 `wake_immediately` resets the sleep counter to **0** when true, skipping the
 fade-out; false sets it to **100** for the normal fade-out. `update_level` is false
-for the morning wake because the sleeping list has already been handled, and
-true for the individual wakes above. The same pairs apply to the acting player
+for the morning wake because the sleeping list has already been handled, and for
+a player who leaves because the list is updated when they are removed. It is true
+for the other individual wakes above. The same pairs apply to the acting player
 and stored guests. Waking that same player again inside the callback does not
 emit a second notice.
 

@@ -525,6 +525,46 @@ fn a_guest_who_left_has_no_menu_owners() {
     });
 }
 
+/// A mod removes a fake player, who stands before the leaver in the hub's list, as the leaver
+/// gets up from bed (`ServerPlayer.disconnect`): the leaver still leaves, and nobody else.
+#[test]
+#[ignore = "daily"]
+fn a_mod_may_remove_a_fake_player_as_a_sleeper_leaves() {
+    use mod_api::{Hooks, ModEntry, PlayerBedLeaveEvent, ServerHost};
+    use std::sync::Mutex;
+
+    struct RemovesFake(Arc<Mutex<Vec<(bool, bool)>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for RemovesFake {
+        fn player_bed_leave(&self, host: &mut dyn ServerHost, event: &mut PlayerBedLeaveEvent<'_>) {
+            let flags = (event.wake_immediately, event.update_level);
+            self.0.lock().unwrap().push(flags);
+            assert!(host.player(1234).unwrap().remove_fake(host));
+        }
+    }
+
+    let heard = Arc::<Mutex<Vec<_>>>::default();
+    let mods: mod_api::Mods =
+        vec![ModEntry::new("fakes", Box::new(RemovesFake(heard.clone())))].into();
+    mod_platform::testing::with_mods(mods, || {
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            game.next_entity = 100;
+            let level = game.level(game.dim.id()).unwrap();
+            game.fake_player(level, 1234, "machine").unwrap();
+            let mut host = game.lan.take().unwrap();
+            let at = host.hub.guests.connection_index(12).unwrap();
+            let mut guest = host.hub.guests.remove(at);
+            guest.bed = Some([5, 64, 5]);
+            guest.sleeping = true;
+            let event = host.hub.leave_event(guest);
+            game.lan = game.lan_process_events(host, [event], &[], [0.5, 64.0, 0.5]);
+            assert_eq!(*heard.lock().unwrap(), [(true, false)]);
+            let guests = &game.lan.as_ref().unwrap().hub.guests;
+            assert_eq!(guests.iter().map(|g| g.conn).collect::<Vec<_>>(), [13]);
+        });
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn a_pending_logout_blocks_inventory_edits_during_autosave_completion() {

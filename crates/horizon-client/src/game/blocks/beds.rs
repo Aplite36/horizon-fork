@@ -144,10 +144,10 @@ impl Game<'_> {
         self.player_beds.iter().map(|(d, _)| *d)
     }
 
-    /// `PlayerList.removeAll` before the server's last save: every player
-    /// leaves (`ServerPlayer.disconnect` stops its sleep), so no bed is
-    /// saved occupied by a player who is not in it when the world opens
-    /// again. Each bed is freed in its own level.
+    /// Before the server's last save: no bed is saved occupied by a player
+    /// who is not in it when the world opens again. The players who leave
+    /// with `ServerPlayer.disconnect` have got up by now; these are the beds
+    /// of the others. Each bed is freed in its own level.
     pub(super) fn free_player_beds(&mut self) -> Result<()> {
         if self.player_beds.is_empty() {
             return Ok(());
