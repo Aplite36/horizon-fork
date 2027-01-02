@@ -5,6 +5,7 @@ use super::{
     DEFAULT_DROP_CHANCE, Death, Drop, EquipmentChoice, PlainRolls, die, finish_death, roll_death,
 };
 use crate::items::ItemStack;
+use crate::mobs::finalize::guarantee_equipped_drop;
 use crate::mobs::world::level_random;
 use crate::mobs::{Mob, Species};
 use crate::random_sequences::RandomSequences;
@@ -265,6 +266,8 @@ fn a_named_saddle_and_wolfs_armor_drop_with_their_names() {
     let mut wolf = mob("minecraft:wolf", Species::Wolf);
     wolf.extra
         .set_body_stack(Some(named("minecraft:wolf_armor", 1, "Fang")));
+    guarantee_equipped_drop(&mut horse, horizon_items::equipment::SADDLE);
+    guarantee_equipped_drop(&mut wolf, horizon_items::equipment::BODY);
     let mut names = Vec::new();
     for m in [&mut horse, &mut wolf] {
         let (out, _) = die(

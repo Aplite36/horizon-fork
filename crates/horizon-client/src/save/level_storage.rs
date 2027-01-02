@@ -3,6 +3,8 @@ use super::*;
 /// Entity records before this marker saved effects alone. Version 1 saved
 /// their modifiers except Absorption, whose bonus was computed at read time.
 /// Version 2 also saves Absorption. A removed modifier must stay removed.
+/// Version 3 also saves the drop chances of every saddle and body armour that
+/// always drops (`entity_nbt::mark_gear_without_drop_chances`).
 pub(super) const EFFECT_MODIFIERS_SAVED: &str = "horizon:effect_modifiers_saved";
 pub(super) const NATIVE_GUARD_SERIES: &str = "horizon:native";
 pub(super) const NATIVE_GUARD_VERSION: i32 = 0;

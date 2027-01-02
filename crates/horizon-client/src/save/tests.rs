@@ -7769,6 +7769,71 @@ fn max_absorption_only_repairs_the_missing_modifier_in_legacy_records() {
     }
 }
 
+/// A saddle and body armour always dropped in the builds that wrote version 2 or none, and a
+/// player's was saved without its chance. This build's records say what each chance is.
+#[test]
+fn gear_an_earlier_build_saved_without_drop_chances_still_always_drops() {
+    use crate::mobs::{Species, drops::drop_chance, sensor_scan_tests};
+    let kind = |id: &str, species| {
+        let mut kind = sensor_scan_tests::kind();
+        let own = Arc::make_mut(&mut kind);
+        own.id = id.into();
+        own.species = species;
+        (id.to_owned(), kind)
+    };
+    let types = HashMap::from([
+        kind("minecraft:horse", Species::Horse),
+        kind("minecraft:zombie", Species::Zombie),
+    ]);
+    let worn = |id: &str, chances: &str| {
+        let snbt = format!(
+            r#"{{id:"minecraft:{id}",Pos:[1d,80d,1d],equipment:{{saddle:{{id:"minecraft:saddle",count:1}},
+            body:{{id:"minecraft:iron_horse_armor",count:1}}}}{chances}}}"#
+        );
+        horizon_core::nbt::parse_snbt(&snbt).unwrap().0
+    };
+    let boat = Tag::compound([
+        ("id", string("minecraft:oak_boat")),
+        ("Passengers", Tag::List(vec![worn("horse", "")])),
+    ]);
+    let chances = |version: Option<i8>| {
+        let entities = vec![
+            worn("horse", ""),
+            worn("zombie", ""),
+            worn("horse", ",drop_chances:{saddle:0.5f}"),
+            boat.clone(),
+        ];
+        let mut record = entity_record((0, 0), entities).tag;
+        let Tag::Compound(root) = &mut record else {
+            unreachable!()
+        };
+        match version {
+            Some(version) => {
+                root.insert(EFFECT_MODIFIERS_SAVED.into(), Tag::Byte(version));
+            }
+            None => {
+                root.remove(&EFFECT_MODIFIERS_SAVED.into()).unwrap();
+            }
+        }
+        let mut read = record_entities(&record).unwrap();
+        let Some(Tag::List(riders)) = read.pop().unwrap().get("Passengers").cloned() else {
+            panic!("the boat lost its rider")
+        };
+        read.extend(riders);
+        read.iter()
+            .map(|tag| {
+                let mob = crate::entity_nbt::mob_from_nbt(tag, &types, 1, None).unwrap();
+                [drop_chance(&mob, "saddle"), drop_chance(&mob, "body")]
+            })
+            .collect::<Vec<_>>()
+    };
+    let old = [[2.0, 2.0], [2.0, 0.085], [0.5, 0.085], [2.0, 2.0]];
+    assert_eq!(chances(None), old);
+    assert_eq!(chances(Some(2)), old);
+    let new = [[0.085, 0.085], [0.085, 0.085], [0.5, 0.085], [0.085, 0.085]];
+    assert_eq!(chances(Some(3)), new);
+}
+
 /// Only a record that an earlier build wrote marks its mobs' effects for the load to repair.
 #[test]
 fn effects_are_marked_in_an_entity_record_an_earlier_build_wrote() {

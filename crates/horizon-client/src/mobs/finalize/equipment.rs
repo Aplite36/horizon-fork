@@ -166,9 +166,8 @@ pub fn equip_stack(
     }
 }
 /// `Mob.setDropChance`. The first chance a mob stores keeps what `drops::drop_chance` answered
-/// for the items it already wears (a saddle or body armour put on by `Equippable`, a captain's
-/// banner), so storing one slot's chance never turns another slot's guaranteed drop into the
-/// default.
+/// for the items it already wears (a captain's banner, a vex's sword), so storing one slot's
+/// chance never turns another slot's chance into the default.
 pub fn set_drop_chance(m: &mut Mob, slot: usize, chance: f32) {
     if m.extra.drop_chances.is_none() {
         let mut seeded = [super::super::drops::DEFAULT_DROP_CHANCE; 8];

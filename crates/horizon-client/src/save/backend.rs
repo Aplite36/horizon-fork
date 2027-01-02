@@ -387,13 +387,14 @@ pub(super) fn entity_record((x, z): (i32, i32), entities: Vec<Tag>) -> NamedTag 
             ("DataVersion", Tag::Int(WORLD_DATA_VERSION)),
             ("Position", Tag::IntArray(vec![x, z])),
             ("Entities", Tag::List(entities)),
-            (EFFECT_MODIFIERS_SAVED, Tag::Byte(2)),
+            (EFFECT_MODIFIERS_SAVED, Tag::Byte(3)),
         ]),
     }
 }
 
 /// The entities of a stored record, with the effects marked that an earlier build saved
-/// without their modifiers. None when it has no list of them.
+/// without their modifiers, and the mobs whose gear it saved without drop chances. None when
+/// it has no list of them.
 pub(super) fn record_entities(record: &Tag) -> Option<Vec<Tag>> {
     let Some(Tag::List(list)) = record.get("Entities") else {
         return None;
@@ -407,6 +408,13 @@ pub(super) fn record_entities(record: &Tag) -> Option<Vec<Tag>> {
             .iter_mut()
             .for_each(crate::entity_nbt::mark_legacy_absorption),
         _ => {}
+    }
+    if matches!(
+        record.get(EFFECT_MODIFIERS_SAVED),
+        None | Some(Tag::Byte(..=2))
+    ) {
+        list.iter_mut()
+            .for_each(crate::entity_nbt::mark_gear_without_drop_chances);
     }
     Some(list)
 }

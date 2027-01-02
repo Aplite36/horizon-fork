@@ -961,6 +961,7 @@ fn root_vehicle_tag(attach: [i32; 4], entity: Tag) -> Tag {
     Tag::compound([
         ("Attach", Tag::IntArray(attach.to_vec())),
         ("Entity", entity),
+        (entity_nbt::GEAR_DROPS_SAVED, Tag::Byte(1)),
     ])
 }
 /// `Entity.getPassengersAndSelf` of `root`, from each rider's mount.

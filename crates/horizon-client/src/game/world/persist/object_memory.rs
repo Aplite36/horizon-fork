@@ -603,6 +603,7 @@ impl Game<'_> {
         )?;
         if let Tag::Compound(c) = &mut tag {
             c.remove(&entity_nbt::EFFECTS_WITHOUT_MODIFIERS.into());
+            c.remove(&entity_nbt::GEAR_WITHOUT_DROP_CHANCES.into());
         }
         self.resolve_loaded_profession(&mut m);
         if horizon_client::mobs::camel::is_camel(m.species()) {

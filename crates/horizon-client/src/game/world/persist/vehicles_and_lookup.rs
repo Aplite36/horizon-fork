@@ -203,13 +203,15 @@ impl Game<'_> {
         if let Some(id) = self.vehicle_by_uuid(uuid) {
             return SavedVehicle::Restored(id);
         }
-        let Some(mut tag) = raw
-            .and_then(|raw| raw.get("RootVehicle"))
-            .and_then(|vehicle| vehicle.get("Entity"))
-            .cloned()
-        else {
+        let Some(saved) = raw.and_then(|raw| raw.get("RootVehicle")) else {
             return SavedVehicle::Retry;
         };
+        let Some(mut tag) = saved.get("Entity").cloned() else {
+            return SavedVehicle::Retry;
+        };
+        if saved.get(entity_nbt::GEAR_DROPS_SAVED).is_none() {
+            entity_nbt::mark_gear_without_drop_chances(&mut tag);
+        }
         let Some(root_uuid) = entity_nbt::uuid(&tag) else {
             return SavedVehicle::Retry;
         };

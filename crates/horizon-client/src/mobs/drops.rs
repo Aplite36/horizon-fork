@@ -404,19 +404,14 @@ fn loot_stack(item: &str, count: i32) -> LootStack {
     }
 }
 /// `Mob.dropChances.byEquipment(slot)`: the recorded chance, or the one the
-/// game's spawn and equip paths give (saddles and body armour are put on by
-/// `Equippable` and always drop; a captain's banner always drops; a vex
-/// never drops its sword).
+/// game's spawn paths give (a captain's banner always drops; a vex never
+/// drops its sword).
 pub fn drop_chance(m: &Mob, slot: &str) -> f32 {
     let index = SLOTS.iter().position(|s| *s == slot).unwrap_or(0);
     if let Some(chances) = &m.extra.drop_chances {
         return chances[index];
     }
     match slot {
-        // A saddle or a body-slot species' worn armour (put on by `Equippable`)
-        // always drops; a body item elsewhere came from a command or a save.
-        "saddle" => 2.0,
-        "body" if body_slot_species(m.species()) => 2.0,
         "head" if is_raider(m.species()) && m.extra.head_id() == Some(raider::BANNER) => 2.0,
         "mainhand" if m.species() == Species::Vex => 0.0,
         _ => DEFAULT_DROP_CHANCE,

@@ -31,8 +31,19 @@ fn a_wolfs_slots_read_apart() {
         ("minecraft:wolf_armor", 9)
     );
     assert_eq!(head.item, "minecraft:iron_helmet");
-    // The armor was put on by `Equippable`, so it always drops.
-    assert_eq!(drop_chance(&wolf, "body"), 2.0);
+}
+
+/// `DropChances.byEquipment`: a saddle or body armour that no player or dispenser put on (a
+/// command did) has the default chance of every other slot.
+#[test]
+fn a_commands_saddle_and_body_armour_have_the_default_chance() {
+    let mut horse = mob("minecraft:horse", Species::Horse);
+    horse.set_saddle(Some(crate::items::ItemStack::new("minecraft:saddle", 1)));
+    horse
+        .extra
+        .set_body(Some("minecraft:iron_horse_armor".into()));
+    assert_eq!(drop_chance(&horse, "saddle"), 0.085);
+    assert_eq!(drop_chance(&horse, "body"), 0.085);
 }
 
 /// A body item nothing equipped (a `/item replace ... armor.body` on a
@@ -131,13 +142,15 @@ fn experience_and_equipment_follow_the_hurt_memory_not_the_player_entity() {
     assert!(!helmet(&out), "no timer, no equipment: {out:?}");
 }
 
-/// The first chance a wolf stores (a helmet's guaranteed drop) keeps the 2.0 its worn body
-/// armour had from `Equippable`, and leaves an empty slot at the default.
+/// The next chance a wolf stores (a helmet's guaranteed drop) keeps the 2.0 of the body armour a
+/// player put on, and leaves an empty slot at the default.
 #[test]
 fn storing_one_chance_keeps_the_worn_body_armours_guaranteed_drop() {
+    use horizon_items::equipment::{BODY, HEAD};
     let mut wolf = mob("minecraft:wolf", Species::Wolf);
     wolf.extra.set_body(Some("minecraft:wolf_armor".into()));
-    crate::mobs::finalize::set_drop_chance(&mut wolf, horizon_items::equipment::HEAD, 2.0);
+    crate::mobs::finalize::guarantee_equipped_drop(&mut wolf, BODY);
+    crate::mobs::finalize::set_drop_chance(&mut wolf, HEAD, 2.0);
     assert_eq!(drop_chance(&wolf, "head"), 2.0);
     assert_eq!(drop_chance(&wolf, "body"), 2.0);
     assert_eq!(drop_chance(&wolf, "saddle"), DEFAULT_DROP_CHANCE);

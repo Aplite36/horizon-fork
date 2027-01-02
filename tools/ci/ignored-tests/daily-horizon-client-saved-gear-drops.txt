@@ -1,0 +1,2 @@
+# A mount in a player's file that an earlier build wrote still always drops its saddle (#33115).
+horizon-client game::persist::restored_vehicle_transfer_tests::a_saved_mounts_saddle_keeps_its_drop_chance_through_the_players_file lib daily resources
