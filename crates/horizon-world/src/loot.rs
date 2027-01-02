@@ -1109,7 +1109,7 @@ impl LootData {
             let any = |mut values: Box<dyn Iterator<Item = &Value> + '_>| {
                 values.any(|value| reads(&value.to_string()))
             };
-            self.tables.0.values().any(|table| reads(table.text()))
+            self.tables.0.values().any(|table| reads(table.json()))
                 || any(Box::new(self.modifiers.values()))
                 || any(Box::new(self.predicates.values()))
                 || any(Box::new(self.enchantments.iter().map(|e| &e.effects)))

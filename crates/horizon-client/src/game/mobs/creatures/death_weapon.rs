@@ -234,14 +234,19 @@ impl Game<'_> {
         };
         let player = || killer.clone();
         let mut direct_nbt = m.last_direct_nbt.as_deref().cloned().map(without_id);
-        // The mob that caused the blow, read before the roll borrows the game.
-        let mut causing_mob = match m.last_damage.and_then(|(d, _)| d.attacker) {
-            Some(Who::Mob(id)) => self.death_loot_entity(Target::Mob(id)),
+        // The entity that caused the blow, read before the roll borrows the game.
+        let attacker = m.last_damage.and_then(|(d, _)| d.attacker);
+        let mut causing_mob = match attacker {
+            Some(Who::Mob(id)) => {
+                let target = self.level_entity(id as i32).unwrap_or(Target::Mob(id));
+                self.death_loot_entity(target)
+            }
             _ => None,
         };
-        // A command's direct entity that did not cause the blow is still in the level.
+        // A command's direct entity is still in the level: read it unless the cause stands for it.
+        let caused = attacker == Some(Who::Player) || causing_mob.is_some();
         let mut live_direct = (m.last_direct_holder.as_deref())
-            .filter(|(_, caused)| !caused)
+            .filter(|(_, same)| !same || !caused)
             .and_then(|(name, _)| self.target_of_holder(name))
             .and_then(|direct| self.death_loot_entity(direct));
         let damage = m.last_damage.map(|(d, _)| {
@@ -274,7 +279,10 @@ impl Game<'_> {
                                 .clone()
                                 .filter(|s| same != Some(false) && s.kind == *kind)
                         })
-                        .unwrap_or_else(|| LootEntity::new(kind));
+                        .unwrap_or_else(|| LootEntity {
+                            kind: kind.clone(),
+                            ..LootEntity::default()
+                        });
                     direct.scores = holder
                         .map(|(name, _)| self.holder_scores(name))
                         .unwrap_or_default();
@@ -289,7 +297,17 @@ impl Game<'_> {
                         }),
                         Some(false),
                     ),
-                    None => (source.clone(), Some(true)),
+                    None => {
+                        let mut direct = source.clone();
+                        // A blast, a snowball or a spit is not its sender.
+                        if let Some(direct) = &mut direct
+                            && !horizon_client::health::direct_entity_source(source_damage_type(d))
+                        {
+                            direct.effects.clear();
+                            direct.nbt = None;
+                        }
+                        (direct, Some(true))
+                    }
                 },
             };
             if let Some((direct, nbt)) = direct.as_mut().zip(direct_nbt.take()) {

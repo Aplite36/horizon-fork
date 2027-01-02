@@ -76,6 +76,11 @@ def cases(cmd, setup):
         ('splash', oozing + ',Health:1f',
          [f'/summon splash_potion {x0 + 9}.5 {y0}.3 {z0 + 8}.5 {{Tags:["death_probe"],Motion:[0d,-0.5d,0d],'
           'Item:{id:"splash_potion",components:{potion_contents:{potion:"harming"}}}}'], None),
+        ('stand', oozing, [husk.replace('summon husk', 'summon armor_stand')], f'/damage {cow} 100 generic by {by}'),
+        ('spit', oozing + ',Health:1f',
+         [husk.replace('{', '{UUID:[I;33055,0,0,1],', 1),
+          f'/summon llama_spit {x0 + 6}.5 {y0}.7 {z0 + 8}.5 {{Tags:["death_probe"],Motion:[1d,0d,0d],Owner:[I;33055,0,0,1]}}'],
+         None),
         ('kill', oozing, [], f'/kill {cow}'),
         ('shot', oozing + ',Health:1f',
          [f'/summon arrow {x0 + 6}.5 {y0}.7 {z0 + 8}.5 {{Tags:["death_probe"],Motion:[1.5d,0d,0d],damage:2d}}'], None),
