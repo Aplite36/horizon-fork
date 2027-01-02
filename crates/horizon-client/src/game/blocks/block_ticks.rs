@@ -170,7 +170,10 @@ impl Game<'_> {
             self.regions.entity_id_end,
             self.next_entity,
         );
-        let joined = |id: u32| joined_this_pass(id, ticked_through, id_end, last_id);
+        let came_out = self.end.travel.came_out.clone();
+        let joined = |id: u32| {
+            joined_this_pass(id, ticked_through, id_end, last_id) || came_out.contains(&id)
+        };
         let carts = if players { &[][..] } else { &self.carts[..] };
         let carts = carts.iter().filter(|c| !joined(c.id));
         let boxes = triggering_player
@@ -530,6 +533,7 @@ impl Game<'_> {
             if e.waits_for_spawn_packet()
                 && e.join_seq() >= announced
                 && !self.entity_joined_this_pass(e.id())
+                && !self.end.travel.came_out.contains(&e.id())
                 && [e.position(), e.previous_position()]
                     .iter()
                     .any(|at| ticking(at.x.floor_i32(), at.z.floor_i32()))
@@ -562,8 +566,11 @@ impl Game<'_> {
     /// it moved (a snowball that breaks, a falling block that lands), which
     /// [`Self::tick_entity_contacts`] would no longer find. The blocks count
     /// it as if it were still there. What they emit stays queued for the
-    /// running pass.
+    /// running pass. A body that a gateway moved this tick had its contacts before that.
     pub(super) fn leaving_body_contacts(&mut self, body: BodyContact) {
+        if self.end.travel.came_out.contains(&body.id) {
+            return;
+        }
         self.body_contacts(body, true);
     }
     /// `leaving`: the body is in no list any more.

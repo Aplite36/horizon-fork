@@ -567,19 +567,20 @@ impl Game<'_> {
                             None => p.position = hit_at,
                         }
                     }
+                    if shooter.is_some() {
+                        p.owner = Some(Who::Player);
+                    }
                     // The move whose blocks it touched.
                     let (mut from, mut to) = (p.previous, p.position);
                     if hit == Hit::None {
                         if p.arrow.is_none() {
                             through(p, p.previous);
                         }
-                    } else if let Some(trip) = gateway_met.take() {
+                    } else if let Some(mut trip) = gateway_met.take() {
                         p.needs_sync = true;
+                        trip.flown.owner = p.owner;
                         (from, to) = (trip.flown.previous, trip.flown.position);
                         came_out.push(trip);
-                    }
-                    if shooter.is_some() {
-                        p.owner = Some(Who::Player);
                     }
                     if to_ask && met.get().is_some() {
                         return;
@@ -878,7 +879,11 @@ impl Game<'_> {
             .map(|p| p.join)
             .max();
         let listed = keep_flags.clone();
-        let judged: Vec<u32> = impacts.iter().map(|impact| impact.before.id).collect();
+        let judged: Vec<u32> = if came_out.is_empty() {
+            Vec::new()
+        } else {
+            impacts.iter().map(|impact| impact.before.id).collect()
+        };
         let mut idx = 0;
         if impacts.is_empty() {
             projectiles.retain(|_| {

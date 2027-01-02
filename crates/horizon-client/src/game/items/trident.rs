@@ -1659,6 +1659,7 @@ impl Game<'_> {
                         {
                             (t.position, t.previous) = (back_off(exit, flight), exit);
                         }
+                        let stop = t.position;
                         t.velocity = Vec3::ZERO;
                         t.in_ground = true;
                         t.shake = 7;

@@ -1328,9 +1328,11 @@ impl Ticker<'_, '_, '_> {
                     self.st.removed = true;
                     return Hit::None;
                 }
+                // Vanilla's loop goes on at once, from the exit back to the end of its way.
                 self.st.pierced.push(who);
+            } else {
+                self.come_out(trip);
             }
-            self.come_out(trip);
             return Hit::Entity { who, at };
         }
         let Some((at, pos, face)) = block else {

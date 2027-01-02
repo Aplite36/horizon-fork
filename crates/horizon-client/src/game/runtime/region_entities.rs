@@ -1253,11 +1253,7 @@ impl Game<'_> {
                 None => v3(&m.position),
             }
         });
-        let dropped = take_from(&mut self.dropped, &route, |d| {
-            (!pinned_vehicles.contains(&d.id) && !gateway_waiting.contains(&d.id))
-                .then_some(())
-                .and_then(|()| v3(&d.position))
-        });
+        let dropped = take_from(&mut self.dropped, &route, |d| aboard(d.id, v3(&d.position)));
         let orbs = take_from(&mut self.orbs, &route, |o| aboard(o.id, v3(&o.position)));
         let projectiles = take_from(&mut self.creatures.projectiles, &route, |p| {
             aboard(p.id, v3(&p.position))
@@ -1279,7 +1275,7 @@ impl Game<'_> {
                 .and_then(|()| v3(&g.position))
         });
         let boats = take_from(&mut self.boats, &route, |b| {
-            if pinned_vehicles.contains(&b.id) || gateway_waiting.contains(&b.id) {
+            if pinned_vehicles.contains(&b.id) {
                 return None;
             }
             anchors
@@ -1287,11 +1283,7 @@ impl Game<'_> {
                 .copied()
                 .unwrap_or_else(|| v3(&b.position))
         });
-        let carts = take_from(&mut self.carts, &route, |c| {
-            (!pinned_vehicles.contains(&c.id) && !gateway_waiting.contains(&c.id))
-                .then_some(())
-                .and_then(|()| v3(&c.position))
-        });
+        let carts = take_from(&mut self.carts, &route, |c| aboard(c.id, v3(&c.position)));
         let crystals = take_from(&mut self.crystals, &route, |c| {
             aboard(c.id, v3(&c.position))
         });

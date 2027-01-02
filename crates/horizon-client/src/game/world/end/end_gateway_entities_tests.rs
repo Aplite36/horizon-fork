@@ -6,6 +6,7 @@ use crate::game::game_tests::tests::server_game;
 use crate::game::{Dim, Game};
 use horizon_client::chunk::Chunk;
 use horizon_client::containers::{BlockEntity, EndGateway};
+use horizon_client::join_seq::JoinSeq;
 use horizon_client::projectiles::{Projectile, ProjectileKind};
 use horizon_core::geometry::Vec3;
 use horizon_core::position::BlockPos;
@@ -63,8 +64,8 @@ fn primed_tnt_keeps_its_fuse_while_its_exit_loads() {
     game.handle_vehicle_portals();
     let tick = |game: &mut Game<'_>| {
         game.begin_ordered_ticks();
-        game.ordered_before(crate::game::ordered_tick::Batch::ArmorStands)
-            .unwrap();
+        game.ordered.announced = JoinSeq::MAX;
+        game.finish_ordered_ticks().unwrap();
     };
     for _ in 0..5 {
         tick(&mut game);
@@ -101,9 +102,10 @@ fn a_riding_arrow_stays_out_of_the_gateway_and_a_riding_snowball_goes_in() {
         game.link_loaded_passenger(rider, vehicle);
         assert_eq!(game.passenger_vehicle(rider), Some(vehicle));
         game.find_end_gateway_portals();
-        let rider = game.creatures.projectiles.iter().find(|p| p.id == rider);
+        let shot = game.creatures.projectiles.iter().find(|p| p.id == rider);
         let expected = if travels { AT_EXIT } else { at };
-        assert_eq!(rider.unwrap().position, expected);
+        assert_eq!(shot.unwrap().position, expected);
+        assert_eq!(game.passenger_vehicle(rider).is_none(), travels);
     }
 }
 

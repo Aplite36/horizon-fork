@@ -13,8 +13,8 @@ time. After each tick the harness asks the console which level each entity is in
   chunks that tick.
 - gateway: both again through an End gateway of the Overworld with an exact exit in the same chunks, and two entities
   in one gateway, which takes only the one that joined first.
-- at a gateway: where a shot's blast or cloud is when it hits behind one, a tripwire before it, and the edge of the
-  chunks that tick.
+- at a gateway: where a shot's blast or cloud is when it hits behind one, tripwires at both ends, piercing arrows,
+  riders, entities on portal cooldown, and the edge of the chunks that tick.
 
   test_portal_entities_parity.py [--binary HORIZON] [--out DIR] [--only KIND,KIND]
 """
@@ -47,6 +47,12 @@ CORNER = {OVERWORLD: lambda lane: (4096 + 512 * lane, 101, 4096), NETHER: lambda
 
 # An End gateway of each lane and its exit, from the lane's corner. What leaves the exit flies over the portal.
 GATEWAY, GATEWAY_EXIT = (0, 1, 5), (5, 9, -6)
+
+
+def spot(lane, offset):
+    """A place of the Overworld's lane, from its corner."""
+    return tuple(a + b for a, b in zip(CORNER[OVERWORLD](lane), offset, strict=True))
+
 
 DRIFT = 'Motion:[0.0d,0.0d,0.3d]'
 FLOATS = 'NoGravity:1b,' + DRIFT
@@ -156,9 +162,8 @@ class World:
     def gateways(self, lanes, behind='air'):
         """A new End gateway, which is not cooling down, in each of so many lanes, with a block right behind it."""
         for lane in range(lanes):
-            corner = CORNER[OVERWORLD](lane)
-            x, y, z = (a + b for a, b in zip(corner, GATEWAY, strict=True))
-            to = ','.join(str(a + b) for a, b in zip(corner, GATEWAY_EXIT, strict=True))
+            x, y, z = spot(lane, GATEWAY)
+            to = ','.join(map(str, spot(lane, GATEWAY_EXIT)))
             self(*(f'execute in {OVERWORLD} run {command}' for command in (
                 f'setblock {x} {y} {z} air', f'setblock {x} {y} {z + 1} {behind}',
                 f'setblock {x} {y} {z} end_gateway{{Age:300L,ExactTeleport:1b,exit_portal:[I;{to}]}}')))
@@ -193,8 +198,8 @@ class World:
                     break
         return found
 
-    def follow(self, lanes, ticks):
-        """What each lane's entity, and the health of its husk if it has one, is after each of so many single ticks."""
+    def follow(self, lanes, ticks, pairs=False):
+        """What each lane's entity, and its second one or the health of its husk, is after each of so many single ticks."""
         seen = {name: [] for name in lanes}
         tags = [f'{prefix}{lane}' for lane in range(len(lanes)) for prefix in ('t', 'h')]
         for _ in range(ticks):
@@ -202,7 +207,8 @@ class World:
             entities = self.read(tags)
             for lane, name in enumerate(lanes):
                 entity, husk = entities[f't{lane}'], entities[f'h{lane}']
-                seen[name].append(dict(entity=entity, husk=husk and husk['Health']))
+                seen[name].append(dict(entity=entity, other=husk) if pairs else
+                                  dict(entity=entity, husk=husk and husk['Health']))
         self.clear()
         return seen
 
@@ -279,7 +285,7 @@ def run(command, out, label, only):
 def through_gateways(world, slowly, fast):
     """The trips of `run` through an End gateway, which has no side that matters."""
     def at(lane, dy, dz):
-        x, y, z = (a + b for a, b in zip(CORNER[OVERWORLD](lane), GATEWAY, strict=True))
+        x, y, z = spot(lane, GATEWAY)
         return x + 0.5, y + dy, z + dz
 
     seen = {}
@@ -312,19 +318,12 @@ def through_gateways(world, slowly, fast):
              if all(kind in slowly for kind in pair)]
     for pair_group in groups(pairs):
         world.gateways(len(pair_group))
-        lanes = {}
+        lanes = []
         for lane, pair in enumerate(pair_group):
             for tag, kind in zip('th', pair, strict=True):
                 world.summon(OVERWORLD, kind, at(lane, 0.2, 0.5), f'{{{slowly[kind]},Tags:["{tag}{lane}"]}}')
-            lanes[f'{pair[0]} and a younger {pair[1]} in one gateway'] = lane
-        pair_seen = {name: [] for name in lanes}
-        for _ in range(6):
-            world.step()
-            entities = world.read([f'{tag}{lane}' for lane in lanes.values() for tag in 'th'])
-            for name, lane in lanes.items():
-                pair_seen[name].append(dict(entity=entities[f't{lane}'], other=entities[f'h{lane}']))
-        world.clear()
-        seen.update(pair_seen)
+            lanes.append(f'{pair[0]} and a younger {pair[1]} in one gateway')
+        seen.update(world.follow(lanes, 6, pairs=True))
     return seen
 
 
@@ -334,8 +333,12 @@ def at_gateways(world, slowly, fast, at):
         return any('Test passed' in line for line in world(f'execute in {OVERWORLD} {command}'))
 
     def block(lane, dy, dz):
-        x, y, z = (a + b for a, b in zip(CORNER[OVERWORLD](lane), GATEWAY, strict=True))
+        x, y, z = spot(lane, GATEWAY)
         return f'{x} {y + dy} {z + dz}'
+
+    def exit_block(lane, dx=0, dy=0):
+        x, y, z = spot(lane, GATEWAY_EXIT)
+        return f'{x + dx} {y + dy} {z}'
 
     seen = {}
     shots = {kind: nbt for kind, nbt in IMPACTS.items() if kind in slowly}
@@ -344,14 +347,14 @@ def at_gateways(world, slowly, fast, at):
         world.gateways(len(kinds))
         for lane, kind in enumerate(kinds):
             world.summon(OVERWORLD, 'husk', at(lane, -1.0, 1.6), HUSK % f'h{lane}')
-            x, y, z = (a + b for a, b in zip(CORNER[OVERWORLD](lane), GATEWAY_EXIT, strict=True))
+            x, y, z = spot(lane, GATEWAY_EXIT)
             world.summon(OVERWORLD, 'husk', (x + 2.0, y, z + 0.5), HUSK % f'e{lane}')
             nbt = f'{{{shots[kind]}Motion:[0.0d,0.0d,2.6d],Tags:["t{lane}"]}}'
             world.summon(OVERWORLD, kind, at(lane, 0.3, -1.0), nbt)
         world.step(2)
         husks = world.read([f'{tag}{lane}' for lane in range(len(kinds)) for tag in 'he'])
         for lane, kind in enumerate(kinds):
-            x, y, z = (a + b for a, b in zip(CORNER[OVERWORLD](lane), GATEWAY_EXIT, strict=True))
+            x, y, z = spot(lane, GATEWAY_EXIT)
             near = 'run execute if entity @e[type=area_effect_cloud,distance=..4]'
             seen[f'{kind} hits a husk behind a gateway'] = [dict(
                 behind=husks[f'h{lane}'] and husks[f'h{lane}']['Health'],
@@ -360,18 +363,66 @@ def at_gateways(world, slowly, fast, at):
                 cloud_behind=there(f'positioned {block(lane, 0, 1)} {near}'))]
         world('kill @e[type=area_effect_cloud]')
         world.clear()
+    charges = [kind for kind in ('wind_charge', 'breeze_wind_charge') if kind in slowly]
+    if charges:
+        world.gateways(len(charges))
+        doors = [(block(lane, -1, 2), exit_block(lane, 1, -1)) for lane in range(len(charges))]
+        for lane, kind in enumerate(charges):
+            for door in doors[lane]:
+                world(f'execute in {OVERWORLD} run setblock {door} oak_trapdoor')
+            world.summon(OVERWORLD, 'husk', at(lane, -1.0, 1.6), HUSK % f'h{lane}')
+            nbt = f'{{acceleration_power:0.0d,Motion:[0.0d,0.0d,2.6d],Tags:["t{lane}"]}}'
+            world.summon(OVERWORLD, kind, at(lane, 0.3, -1.0), nbt)
+        world.step()
+        for lane, kind in enumerate(charges):
+            seen[f'{kind} hits a husk behind a gateway, trapdoors at both ends'] = [
+                {name: there(f'if block {door} oak_trapdoor[open=true]')
+                 for name, door in zip(('open_behind', 'open_at_exit'), doors[lane], strict=True)}]
+            for door in doors[lane]:
+                world(f'execute in {OVERWORLD} run setblock {door} air')
+        world.clear()
+    if 'arrow' in fast:
+        world.gateways(2)
+        lanes = []
+        for lane, speed in enumerate((2.6, 3.5)):
+            world.summon(OVERWORLD, 'husk', at(lane, -1.0, 1.6), HUSK % f'h{lane}')
+            nbt = f'{{NoGravity:1b,PierceLevel:1b,Motion:[0.0d,0.0d,{speed}d],Tags:["t{lane}"]}}'
+            world.summon(OVERWORLD, 'arrow', at(lane, 0.3, -1.0), nbt)
+            lanes.append(f'piercing arrow at {speed} blocks a tick through a gateway and a husk behind it')
+        # Horizon ends a piercing arrow's tick at what it hit, also without a gateway: not where it is, but that it stays.
+        for name, ticks in world.follow(lanes, 3).items():
+            seen[name] = [dict(husk=tick['husk'], height=tick['entity'] and tick['entity']['Pos'][1]) for tick in ticks]
+    riders = [kind for kind in ('ender_pearl', 'snowball', 'egg', 'experience_bottle', 'splash_potion', 'arrow',
+                                'trident', 'small_fireball') if kind in slowly]
+    if riders:
+        world.gateways(len(riders))
+        for lane, kind in enumerate(riders):
+            rider = f'{{id:"minecraft:{kind}",NoGravity:1b,Tags:["t{lane}"]}}'
+            world.summon(OVERWORLD, 'block_display', at(lane, 0.3, 0.5), f'{{Passengers:[{rider}]}}')
+        # One that got off ticks again at once on Mojang's server, so its cooldown is one lower there.
+        for name, ticks in world.follow([f'{kind} riding in a gateway' for kind in riders], 3).items():
+            seen[name] = [dict(pos=tick['entity'] and tick['entity']['Pos']) for tick in ticks]
+    for kinds in groups(kind for kind in slowly if kind not in ('marker', 'block_display', 'villager')):
+        world.gateways(len(kinds))
+        for lane, kind in enumerate(kinds):
+            nbt = f'{{{slowly[kind]},PortalCooldown:3,Tags:["t{lane}"]}}'
+            world.summon(OVERWORLD, kind, at(lane, 0.2, 0.5), nbt)
+        seen.update(world.follow([f'{kind} with a portal cooldown in a gateway' for kind in kinds], 4))
     wired = [kind for kind in ('arrow', 'snowball', 'trident') if kind in fast]
     if wired:
         world.gateways(len(wired), 'obsidian')
         for lane, kind in enumerate(wired):
-            world(f'execute in {OVERWORLD} run setblock {block(lane, 0, -1)} tripwire')
+            for wire in (block(lane, 0, -1), exit_block(lane)):
+                world(f'execute in {OVERWORLD} run setblock {wire} tripwire')
             nbt = f'{{NoGravity:1b,Motion:[0.0d,0.0d,2.9d],Tags:["t{lane}"]}}'
             world.summon(OVERWORLD, kind, at(lane, 0.05, -1.3), nbt)
         world.step()
         for lane, kind in enumerate(wired):
             seen[f'{kind} over a tripwire into a gateway, a wall behind'] = [
-                dict(powered=there(f'if block {block(lane, 0, -1)} tripwire[powered=true]'))]
-            world(f'execute in {OVERWORLD} run setblock {block(lane, 0, -1)} air')
+                {name: there(f'if block {wire} tripwire[powered=true]')
+                 for name, wire in (('powered', block(lane, 0, -1)), ('powered_at_exit', exit_block(lane)))}]
+            for wire in (block(lane, 0, -1), exit_block(lane)):
+                world(f'execute in {OVERWORLD} run setblock {wire} air')
         world.clear()
     pairs = [pair for pair in (('arrow', 'arrow'), ('tnt', 'arrow'), ('arrow', 'snowball'), ('trident', 'snowball'),
                                ('chicken', 'trident')) if all(kind in slowly for kind in pair)]
@@ -383,24 +434,26 @@ def at_gateways(world, slowly, fast, at):
                 nbt = 'NoGravity:1b,Motion:[0.0d,0.0d,2.6d]' if kind in fast else slowly[kind]
                 world.summon(OVERWORLD, kind, (x + dx, y, z), f'{{{nbt},Tags:["{tag}{lane}"]}}')
         names = [f'{a} and a younger {b} at one gateway, a wall behind' for a, b in pairs]
-        pair_seen = {name: [] for name in names}
-        for _ in range(4):
-            world.step()
-            entities = world.read([f'{tag}{lane}' for lane in range(len(pairs)) for tag in 'th'])
-            for lane, name in enumerate(names):
-                pair_seen[name].append(dict(entity=entities[f't{lane}'], other=entities[f'h{lane}']))
-        world.clear()
-        seen.update(pair_seen)
+        seen.update(world.follow(names, 4, pairs=True))
     if 'falling_block' in slowly:
         world.gateways(2)
         sand = 'NoGravity:1b,BlockState:{Name:"minecraft:sand"}'
         world.summon(OVERWORLD, 'falling_block', at(0, 0.2, 0.5), f'{{{sand},Time:1,PortalCooldown:1,Tags:["t0"]}}')
         world.summon(OVERWORLD, 'falling_block', at(1, 0.2, 0.5), f'{{{sand},Time:600,Tags:["t1"]}}')
-        x, y, z = (a + b for a, b in zip(CORNER[OVERWORLD](1), GATEWAY_EXIT, strict=True))
+        x, y, z = spot(1, GATEWAY_EXIT)
         world.step()
         seen['falling_block that times out in a gateway'] = [
             dict(item_at_exit=there(f'positioned {x} {y} {z} if entity @e[type=item,distance=..3]'))]
         seen.update(world.follow(['falling_block with a portal cooldown of 1 in a gateway'], 3))
+        world.gateways(1)
+        world(f'execute in {OVERWORLD} run setblock {block(0, 1, 0)} tripwire')
+        nbt = '{BlockState:{Name:"minecraft:sand"},Time:1,Motion:[0.0d,-2.0d,0.0d],Tags:["t0"]}'
+        world.summon(OVERWORLD, 'falling_block', at(0, 2.1, 0.5), nbt)
+        world.step()
+        seen['falling_block through a tripwire into a gateway'] = [
+            dict(powered=there(f'if block {block(0, 1, 0)} tripwire[powered=true]'))]
+        seen.update(world.follow(['falling_block after a tripwire and a gateway'], 2))
+        world(f'execute in {OVERWORLD} run setblock {block(0, 1, 0)} air')
     edge = [kind for kind in ('arrow', 'snowball', 'trident', 'ender_pearl') if kind in fast]
     if edge:
         # Each corner is at a chunk border, and the chunks before it do not tick.

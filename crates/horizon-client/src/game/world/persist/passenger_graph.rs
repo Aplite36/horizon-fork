@@ -128,7 +128,7 @@ impl Game<'_> {
         self.persist.passenger_slots.vehicle(id)
     }
 
-    /// Whether a server's boat or cart rides something: such a vehicle rides through its slot only.
+    /// Whether a server's entity rides something through its slot: all but an armor stand ride so.
     pub(in crate::game) fn vehicle_rides(&self, id: u32) -> bool {
         self.remote.is_none()
             && self

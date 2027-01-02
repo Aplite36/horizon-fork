@@ -14,6 +14,7 @@ impl Game<'_> {
     /// the position they ended the last tick at, as the start of their own
     /// tick does.
     pub(super) fn handle_vehicle_portals(&mut self) {
+        self.end.travel.came_out.clear();
         self.handle_portals(PortalPass::Opening);
         self.handle_gateways(PortalPass::Opening);
     }
