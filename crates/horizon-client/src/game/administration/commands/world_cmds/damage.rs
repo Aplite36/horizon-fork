@@ -332,7 +332,9 @@ impl Game<'_> {
             Target::Mob(id) => {
                 let attacker = self.combat.attack().living_cause;
                 let attacker_species = match attacker {
-                    Some(Who::Mob(i)) => self.mobs.iter().find(|m| m.id == i).map(|m| m.species()),
+                    Some(Who::Mob(i)) => self.where_held(Target::Mob(i), |g| {
+                        g.mobs.iter().find(|m| m.id == i).map(|m| m.species())
+                    }),
                     _ => None,
                 };
                 let damage = Damage {
@@ -347,17 +349,13 @@ impl Game<'_> {
                 };
                 // `Shulker.hurtServer`: damage tagged `is_projectile` whose direct entity is a shulker
                 // bullet is a hit by one, whatever sent it.
-                let bullet = matches!(by, Some(Target::Projectile(p)) if self
-                    .creatures
-                    .projectiles
-                    .iter()
-                    .any(|q| q.id == p
-                        && matches!(q.kind, horizon_client::projectiles::ProjectileKind::ShulkerBullet { .. })))
-                    && self.health_resources.damage.id(ty).is_some_and(|kind| {
-                        self.health_resources
-                            .damage
-                            .in_tag(kind, "minecraft:is_projectile")
-                    });
+                let bullet = by.is_some_and(|by| {
+                    self.where_held(by, |g| g.target_type(by) == "minecraft:shulker_bullet")
+                }) && self.health_resources.damage.id(ty).is_some_and(|kind| {
+                    self.health_resources
+                        .damage
+                        .in_tag(kind, "minecraft:is_projectile")
+                });
                 // DamageSource.getEntity is the causing player, even when
                 // another client issued the command or supplied the direct entity.
                 let guest = match cause.or(by) {

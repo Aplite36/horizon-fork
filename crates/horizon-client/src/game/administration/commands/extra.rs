@@ -127,9 +127,9 @@ pub(in crate::game) struct CommandExtras {
     /// The cameras of the guests of a server, by connection
     /// (game/network/lan_camera.rs).
     pub guest_cameras: HashMap<u32, super::super::lan_camera::GuestCamera>,
-    /// `/spectate` for a guest: connection and the camera's network id
+    /// `/spectate` for a guest: connection, and the camera's network id and level
     /// (None to stop), taken in the guests' tick.
-    pub camera_requests: Vec<(u32, Option<i32>)>,
+    pub camera_requests: Vec<(u32, Option<(i32, super::super::Dim)>)>,
     /// The spectators of entities that went through a portal, taken along in
     /// the guests' tick (`Entity.teleportSpectators`).
     pub camera_travels: Vec<super::super::server_travel::CameraTravel>,
@@ -240,7 +240,12 @@ impl Game<'_> {
         };
         match guest {
             Some(conn) => {
-                let camera = target.and_then(|t| self.network_entity_id(t));
+                let camera = target.and_then(|t| {
+                    let level = self
+                        .resident_target_dimension(t)
+                        .unwrap_or_else(|| self.target_level(t));
+                    Some((self.network_entity_id(t)?, level))
+                });
                 self.cmds.camera_requests.push((conn, camera));
             }
             None => self.set_camera(target),

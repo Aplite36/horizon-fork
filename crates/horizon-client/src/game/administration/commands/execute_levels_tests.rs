@@ -166,3 +166,45 @@ fn commands_change_an_entity_of_another_level() {
         assert_eq!(game.dim, Dim::Overworld);
     });
 }
+
+/// `Shulker.hurtServer` reads the type of the direct entity wherever that entity is: an open shulker
+/// that a bullet of another level hurts teleports away. The stone layers leave it room, and one of
+/// the six finds some whatever the draws.
+#[test]
+#[ignore = "daily"]
+fn a_shulker_teleports_from_a_bullet_of_another_level() {
+    with_game(|game| {
+        game.native_lifecycle.world_open_ready().unwrap();
+        game.build_registries();
+        game.set_allow_commands(true);
+        game.enter_level(Dim::Nether).unwrap();
+        assert!(game.run_command("summon shulker_bullet 3.5 70 -2.5 {UUID:[I;328,0,0,4]}"));
+        game.enter_level(Dim::Overworld).unwrap();
+        game.lan_assign_ids();
+        game.streaming
+            .insert_remote(&mut game.world, horizon_client::chunk::Chunk::empty(0, 0));
+        assert!(game.run_command("forceload add 0 0"));
+        for y in (60..=81).step_by(3) {
+            assert!(game.run_command(&format!("fill 0 {y} 0 15 {y} 15 stone")));
+        }
+        let shulkers = 5..11;
+        for n in shulkers.clone() {
+            assert!(game.run_command(&format!(
+                "summon shulker {n} 70 8 {{Peek:100b,UUID:[I;328,0,0,{n}]}}"
+            )));
+        }
+        for n in shulkers.clone() {
+            assert!(game.run_command(&format!(
+                "damage 148-0-0-0-{n:x} 1 mob_projectile by 148-0-0-0-4"
+            )));
+        }
+        let stayed = shulkers
+            .filter(|n| {
+                game.run_command(&format!(
+                    "execute positioned {n}.5 70 8.5 if entity @e[type=shulker,distance=..0.1]"
+                ))
+            })
+            .count();
+        assert!(stayed < 6, "no shulker teleported");
+    });
+}

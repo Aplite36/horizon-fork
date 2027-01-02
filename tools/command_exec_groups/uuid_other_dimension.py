@@ -139,5 +139,12 @@ def cases(cmd, setup):
     ops += [cmd(f'/{at}{line.format(u=text(twice))}') for at in ('', THERE + ' ')
             for line in ('data get entity {u} Pos[1]', 'kill {u}', 'data get entity {u} Pos[1]', 'kill {u}')]
     ops += clear
+    # `ServerPlayer.setCamera` takes the spectator into its camera's level.
+    watched = text(twice + 1)
+    ops += setup(f'/{THERE} {summon("armor_stand", "NoGravity:1b", twice + 1, "8 100 8")}', '/gamemode spectator')
+    ops += [cmd(f'/spectate {watched}'), {'op': 'tick', 'n': 2}]
+    ops += [cmd(f'/data get entity @s {path}') for path in ('Dimension', 'Pos[0]', 'Pos[1]', 'Pos[2]')]
+    ops += [cmd('/spectate'), *setup('/gamemode creative', f'/execute in overworld run tp @s {X + 8}.5 {Y} {Z + 13}.5')]
+    ops += clear
     return ops + setup(f'/scoreboard objectives remove {SPACE}', f'/team remove {SPACE}', '/clear @s', f'/{THERE} forceload remove 8 8', f'/{THERE} fill 0 98 0 15 99 15 air',
                        f'/fill {X} {Y - 1} {Z} {X + 15} {Y - 1} {Z + 15} air', f'/forceload remove {X} {Z}')
