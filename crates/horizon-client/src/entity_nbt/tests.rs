@@ -2214,7 +2214,7 @@ fn block_state_readers_fill_in_a_missing_namespace() {
             assert_eq!(state_from_nbt(&registry, &state), gravel, "{state:?}");
         }
     }
-    // Vanilla reads no block from an invalid identifier or from the old `Name` form.
+    // An invalid identifier is no block. Old saves wrote a full id in `Name`.
     for state in [
         string("Gravel"),
         string("gravel[]"),
