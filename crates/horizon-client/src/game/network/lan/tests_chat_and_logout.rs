@@ -539,7 +539,9 @@ fn a_mod_may_remove_a_fake_player_as_a_sleeper_leaves() {
         fn player_bed_leave(&self, host: &mut dyn ServerHost, event: &mut PlayerBedLeaveEvent<'_>) {
             let flags = (event.wake_immediately, event.update_level);
             self.0.lock().unwrap().push(flags);
-            assert!(host.player(1234).unwrap().remove_fake(host));
+            let level = host.level("minecraft:overworld").unwrap();
+            let fake = host.fake_player(level, 1234, "machine").unwrap();
+            assert!(fake.remove_fake(host));
         }
     }
 
