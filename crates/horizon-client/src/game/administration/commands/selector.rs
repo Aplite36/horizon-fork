@@ -22,7 +22,7 @@ impl Game<'_> {
         if let Some(uuids) = self.pinned(s) {
             return uuids
                 .into_iter()
-                .filter_map(|u| self.target_in_loaded_levels(u))
+                .filter_map(|u| self.target_by_uuid(u))
                 .collect();
         }
         if let Some(name) = &s.player_name {

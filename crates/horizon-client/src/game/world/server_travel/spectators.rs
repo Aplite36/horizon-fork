@@ -98,27 +98,33 @@ impl Game<'_> {
         }
     }
 
-    /// `ServerPlayer.setCamera` for an entity of another level than the guest's: the guest is
-    /// teleported into `level`, then watches from there. False when both are in the same level, or
-    /// in a region's game, which holds one level.
+    /// `ServerPlayer.setCamera` for an entity of a level that is not in place or not the guest's:
+    /// the guest is teleported into `level` if it is elsewhere, then watches from there. False when
+    /// both are in the level in place, or in a region's game, which holds one level.
     pub(in crate::game) fn spectate_across(&mut self, conn: u32, camera: i32, level: Dim) -> bool {
         if self.regions.link.is_some() || self.regions.worker {
             return false;
         }
-        let Some((source, own)) = self
-            .lan
-            .as_ref()
-            .and_then(|host| host.hub.guest(conn))
-            .map(|g| (Dim::from_name(g.dimension), g.entity_id))
-        else {
+        let Some((gi, source, own)) = self.lan.as_ref().and_then(|host| {
+            let gi = host.hub.guests.iter().position(|g| g.conn == conn)?;
+            let g = &host.hub.guests[gi];
+            Some((gi, Dim::from_name(g.dimension), g.entity_id))
+        }) else {
             return false;
         };
-        if source == level {
+        let back = self.dim;
+        if source == level && level == back {
             return false;
         }
-        let back = self.dim;
         if let Err(e) = self.enter_level(level) {
             log::error!("could not open {}: {e}", level.id());
+            return true;
+        }
+        if source == level {
+            self.guest_set_camera(gi, Some(camera));
+            if let Err(e) = self.enter_level(back) {
+                log::error!("could not reopen {}: {e}", back.id());
+            }
             return true;
         }
         let at = self.camera_state(camera).map(|(at, _)| at);

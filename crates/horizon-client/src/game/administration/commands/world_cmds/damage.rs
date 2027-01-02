@@ -156,6 +156,10 @@ impl Game<'_> {
             Some(direct) => self.where_held(direct, |g| g.entity_attack(cause.or(by), by)),
             None => self.entity_attack(cause, None),
         };
+        // The direct entity's level may not hold the causing one.
+        if let Some(causing @ Target::Mob(id)) = cause {
+            attack.held = self.where_held(causing, |g| g.attack_of(id as i32).held);
+        }
         // A mob or dragon can receive `mob_projectile` or `thrown` through the
         // same combat kind, but a pack may mute just one of the two.
         if matches!(target, Target::Mob(_) | Target::Dragon(_)) {

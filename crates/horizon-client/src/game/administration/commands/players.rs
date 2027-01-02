@@ -214,13 +214,21 @@ impl Game<'_> {
     /// `EntitySelector.findEntities` with a UUID: the first entity with it in the order of
     /// `MinecraftServer.getAllLevels`, whatever level the command runs in.
     pub(in crate::game) fn target_in_loaded_levels(&self, uuid: u128) -> Option<Target> {
-        self.loaded_dims().into_iter().find_map(|dim| {
-            if dim == self.dim {
-                self.target_by_uuid(uuid)
-            } else {
-                self.parked_target(dim, horizon_client::lan::playerdata::uuid_ints(uuid))
-            }
-        })
+        let player = self.target_by_uuid(uuid).filter(|t| t.is_player());
+        let level = player.map(|t| self.target_level(t));
+        let words = horizon_client::lan::playerdata::uuid_ints(uuid);
+        self.loaded_dims()
+            .into_iter()
+            .find_map(|dim| {
+                if level == Some(dim) {
+                    player
+                } else if dim == self.dim {
+                    self.target_with_uuid(words).filter(|t| !t.is_player())
+                } else {
+                    self.parked_target(dim, words)
+                }
+            })
+            .or(player)
     }
 
     /// `Level.getEntity(UUID)` of a level not in place, players aside.
