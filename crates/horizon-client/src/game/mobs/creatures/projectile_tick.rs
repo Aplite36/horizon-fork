@@ -473,11 +473,22 @@ impl Game<'_> {
                         if cache.free_stands {
                             self.drop_no_physics_stands(&p.kind, &mut near);
                         }
-                        p.tick(&ProjWorld {
+                        let world = ProjWorld {
                             w: &w,
                             targets: &near,
                             border,
-                        })
+                        };
+                        let owner = shooter.map_or(p.owner, |_| Some(Who::Player));
+                        match p.tick(&world) {
+                            (_, Hit::Block { pos, .. })
+                                if p.put_out_at(pos)
+                                    && self
+                                        .shot_melts_snow((owner, p.guest, p.owner_uuid), pos) =>
+                            {
+                                (p.fly_on_from_melted(&world), Hit::None)
+                            }
+                            result => result,
+                        }
                     };
                     if has_portals && p.arrow.is_none() && hit != Hit::None {
                         let hit_at = p.position;

@@ -145,6 +145,7 @@ pub trait ProjectileWorld {
         _to: Vec3,
         _bounds: Aabb,
         _fall_distance: f64,
+        _reset_at: Option<BlockPos>,
     ) -> Vec<BlockPos> {
         Vec::new()
     }
