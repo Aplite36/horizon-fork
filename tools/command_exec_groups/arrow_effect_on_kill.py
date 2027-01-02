@@ -1,6 +1,7 @@
 """`arrow effects on a kill`: an arrow that kills its target still gives it the arrow's effects."""
 
 GROUP = 'arrow effects on a kill'
+TAG = 33015  # UUIDs of the victims
 
 # The harness player's UUID.
 OWNER = '[I;-1608632253,-450807400,-1786055591,-2146546415]'
@@ -48,19 +49,20 @@ def cases(cmd, setup):
     `LivingEntity.remove` then runs the body's effects (`triggerOnDeathMobEffects`) 20 ticks later.
     The kill itself (`LivingEntity.die`) came first, inside the hurt: its advancements do not see the arrow's effects."""
     x0, y, z0 = 9300, 240, 9300
-    target = '@e[tag=shot,limit=1]'
     chunks = [[(x0 >> 4) + dx, (z0 >> 4) + dz] for dx in range(-1, 2) for dz in range(-1, 2)]
     ops = [*setup(f'/forceload add {x0 - 16} {z0 - 16} {x0 + 16} {z0 + 16}'),
            {'op': 'wait_chunks', 'chunks': chunks},
            *setup(f'/fill {x0 - 5} {y - 1} {z0 - 5} {x0 + 5} {y - 1} {z0 + 5} obsidian',
                   # Near enough that the monsters do not despawn.
                   '/gamemode creative @s', f'/tp @s {x0 + 0.5} {y + 30} {z0 + 0.5}')]
-    for n, (victim, nbt, (arrow, data)) in enumerate(SHOTS):
+    for n, (victim, nbt, (arrow, data)) in enumerate(SHOTS, 1):
+        # By UUID: a selector does not see the body (`Entity::isAlive`).
+        target = f'{TAG:08x}-0000-0000-0000-{n:04x}00000001'
         # Before each one: after a few shots the victims' randoms differ run to run, and so does the cobweb count.
         ops += [{'op': 'sync_randoms', 'uniquifier': 71 + n, 'entity_id': 20004000 + 100 * n,
                  'level_seed': 71 + n, 'player_seed': 71 + n},
                 *setup(*(f'/advancement revoke @s only {name}' for name in ADVANCEMENTS),
-                       f'/summon {victim} {x0 + 0.5} {y} {z0 + 0.5} {{NoAI:1b,Tags:["shot"],{nbt}}}'),
+                       f'/summon {victim} {x0 + 0.5} {y} {z0 + 0.5} {{UUID:[I;{TAG},0,{n},1],NoAI:1b,{nbt}}}'),
                 {'op': 'tick', 'n': 2},
                 *setup(f'/summon {arrow} {x0 - 1.5} {y + 0.4} {z0 + 0.5} '
                        f'{{Owner:{OWNER},HasBeenShot:1b,LeftOwner:1b,Motion:[1.0d,0.02d,0d],{data}}}'),
