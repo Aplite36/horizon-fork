@@ -56,6 +56,8 @@ def cases(cmd, setup):
             ops += [cmd(f'/data merge entity {uuid} {{{entries(namespace, second)}}}', expect_result=1),
                     *read(uuid, first + second), {'op': 'tick', 'n': 2}, *read(uuid, first + second),
                     cmd(f'/data get entity {uuid} attributes[{{id:"{second[0][0]}"}}]'),
+                    # A killed cube mob above the smallest size splits.
+                    *(setup(f'/data merge entity {uuid} {{Size:0}}') if 'Size:' in data else ()),
                     *setup(f'/tp {uuid} {x + 8} -200 {z + 8}', f'/kill {uuid}', '/kill @e[type=item]'),
                     {'op': 'tick', 'n': 22}]
     # Two spellings of one id: a later change outlasts both.
@@ -70,6 +72,6 @@ def cases(cmd, setup):
                 cmd(f'/attribute {uuid} scale get 1000', expect_result=5000),
                 cmd(f'/data get entity {uuid} attributes', expect_result=1),
                 *setup(f'/tp {uuid} {x + 8} -200 {z + 8}', f'/kill {uuid}'), {'op': 'tick', 'n': 22}]
-    return ops + setup('/kill @e[type=item]', '/kill @e[type=experience_orb]',
-                       f'/fill {x} {y - 1} {z} {x + 15} {y - 1} {z + 15} air', '/tp @s 8.5 230 8.5 0 0',
+    ops += [*setup('/kill @e[type=item]', '/kill @e[type=experience_orb]'), {'op': 'tick', 'n': 2}]
+    return ops + setup(f'/fill {x} {y - 1} {z} {x + 15} {y - 1} {z + 15} air', '/tp @s 8.5 230 8.5 0 0',
                        f'/forceload remove {x} {z}')
