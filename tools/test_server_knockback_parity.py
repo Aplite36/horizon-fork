@@ -16,9 +16,15 @@ players made of vanilla's protocol code, joins them both and runs one script on 
   Alice's motion packets and her sprint flag as the server sets it are compared exactly;
 - Bob, in creative, hits an end crystal (his own push, and Alice's, in survival nine blocks away: she is hurt and
   pushed by a blast Bob set off, or only hurt in Blast Protection armour);
+- TNT goes off and a wind charge bursts beside a boat and a saddled horse Bob drives: his client is sent the vehicle's push
+  (ServerExplosion.hurtEntities, `getControllingPassengerOrSelf`) and none of his own, as a passenger isn't pushed
+  (`Entity.isPushedByExplosions`);
 - a zombie hits Bob, twice: the knockback reaches Bob's client once his server-side copy has
   travelled a tick (the mob's hit, then ServerPlayer's travel, then ServerEntity.sendChanges). It is night, so
   that no zombie burns (a burning mob is in its hurt cooldown);
+- a snowball, an egg and an arrow fly into Bob, the arrow off his middle: a snowball pushes him without damage, an
+  egg does nothing, and a projectile pushes along its flight. With a raised shield, an arrow that starts in front of
+  him and lands behind his shoulder gets past it (the shield goes by where the projectile is when it hits);
 - Bob hits Alice just after her first airborne position. The motion packet must carry the jump's upward
   velocity, before the server's next travel tick reduces it.
 
@@ -184,6 +190,19 @@ def mob_hits_case(kind):
             'cmd Alice kill @e[type=!player]', 'cmd Alice gamemode survival']
 
 
+def projectile_case(kind, start, motion, shield=False):
+    """A projectile summoned at `start` from Bob's feet, flying at `motion`: his motion packet, if it pushes him. With
+    `shield` he holds one up, facing west or south (see `zombie_half_shield_case`)."""
+    at = ' '.join(str(V[i] + start[i]) for i in range(3))
+    fly = ','.join(f'{v}d' for v in motion)
+    raise_shield = ['cmd Bob item replace entity @s weapon.mainhand with minecraft:shield', 'ticks 2', 'use Bob',
+                    'ticks 30', *stand('Bob', V, 90, ticks=1)] if shield else []
+    return ['cmd Bob clear @s', 'cmd Bob effect give @s minecraft:resistance 1000 4 true',
+            'cmd Alice gamemode creative', *stand('Bob', V, 90), *raise_shield,
+            f'cmd Alice summon minecraft:{kind} {at} {{Motion:[{fly}]}}', 'ticks 20', *stand('Bob', V, 90),
+            'cmd Bob clear @s', 'cmd Alice kill @e[type=!player]', 'cmd Alice gamemode survival']
+
+
 def zombie_half_shield_case():
     """A zombie in front of Bob, who holds a raised half-blocking shield, hits him once.
 
@@ -236,6 +255,26 @@ def blast_case(blast, row, bystander=None):
                     f'cmd Alice tp Bob {V[0]} {V[1]} {V[2]} 90 0', *stand('Bob', V, 90)]
 
 
+HORSE = ',NoAI:1b,Tame:1b,equipment:{saddle:{id:"minecraft:saddle"}}'
+
+
+def driven_case(vehicle, nbt, row, blast='tnt'):
+    """TNT about to go off two blocks east of a vehicle Bob drives, in creative, or a wind charge bursting on the floor
+    a block and a half east: every push his client is sent.
+    Invulnerable, as the blast would break a boat this near; the horse has no AI, so it stands still until he rides it."""
+    at, z = (V[0], V[1], V[2] + row), V[2] + row
+    ridden = f'@e[type=minecraft:{vehicle},limit=1]'
+    summon = {'tnt': f'minecraft:tnt {at[0] + 2} {at[1]} {z} {{fuse:20s}}',
+              'wind': f'minecraft:wind_charge {at[0] + 1.5} {at[1] + 0.5} {z} {{Motion:[0.0d,-1.0d,0.0d]}}'}[blast]
+    return ['cmd Alice kill @e[type=!player]', 'cmd Bob gamemode creative',
+            f'cmd Alice tp Bob {at[0]} {at[1]} {at[2]} -90 0', *stand('Bob', at, -90), 'ticks 20',
+            f'cmd Alice summon minecraft:{vehicle} {at[0]} {at[1]} {z} {{Invulnerable:1b{nbt}}}', 'ticks 5',
+            f'cmd Bob ride @s mount {ridden}', 'ticks 10',
+            f'cmd Alice summon {summon}', 'ticks 30',
+            'cmd Bob ride @s dismount', 'cmd Bob gamemode survival', 'cmd Alice kill @e[type=!player]',
+            f'cmd Alice tp Bob {V[0]} {V[1]} {V[2]} 90 0', *stand('Bob', V, 90)]
+
+
 CASES = {
     'cow-plain': mob_case('cow'),
     'cow-sprint': mob_case('cow', sprint=True),
@@ -260,10 +299,18 @@ CASES = {
     'pvp-mace': pvp_case(weapon='minecraft:mace', mace=True),
     'pvp-cooldown': pvp_case(cooldown=True),
     'zombie-hits-bob': mob_hits_case('zombie'),
+    'snowball-hits-bob': projectile_case('snowball', (3, 1, 0), (-1.0, 0.0, 0.0)),
+    'egg-hits-bob': projectile_case('egg', (3, 1, 0), (-1.0, 0.0, 0.0)),
+    'arrow-off-centre': projectile_case('arrow', (3, 1, 0.25), (-1.5, 0.0, 0.0)),
+    'arrow-past-shield': projectile_case('arrow', (-0.5, 1, -1.5), (0.7, 0.0, 1.3), shield=True),
     'crystal-creative': blast_case('crystal', 16),
     'crystal-bystander': blast_case('crystal', 48, bystander='armoured'),
     'crystal-bystander-bare': blast_case('crystal', 64, bystander='bare'),
     'tnt-creative': blast_case('tnt', 32),
+    'tnt-drives-boat': driven_case('oak_boat', '', 80),
+    'tnt-drives-horse': driven_case('horse', HORSE, 96),
+    'wind-drives-boat': driven_case('oak_boat', '', 112, blast='wind'),
+    'wind-drives-horse': driven_case('horse', HORSE, 128, blast='wind'),
     'pvp-takeoff': pvp_takeoff_case(),
 }
 SETUP = ['cmd Alice gamerule spawn_mobs false', 'cmd Alice gamerule spawn_monsters false',
@@ -603,6 +650,10 @@ def main():
     pushed = [line for line in vanilla.get('crystal-bystander-bare', []) if line.startswith('Alice motion self ')]
     if not any(max(abs(float(line.split()[axis])) for axis in (3, 5)) > 0.1 for line in pushed):
         raise AssertionError(f'crystal-bystander-bare: the blast did not push Alice sideways in vanilla: {pushed}')
+    for case, vehicle in ((f'{blast}-drives-{name}', vehicle) for blast in ('tnt', 'wind')
+                          for name, vehicle in (('boat', 'oak_boat'), ('horse', 'horse'))):
+        if not any(line.startswith(f'Bob explode push {vehicle} ') for line in vanilla.get(case, [])):
+            raise AssertionError(f'{case}: vanilla did not send Bob the push: {vanilla.get(case)}')
     horizon = compared(rust)
     differ, fixed = [], []
     for case in CASES:
@@ -629,7 +680,8 @@ def main():
         scope='Knockback on a dedicated server, as two vanilla-codec players get it: a player hitting a cow and '
               'a zombie (plain, sprinting, Knockback II, critical, in the air; the mob\'s motion and path over 20 '
               'ticks), a player hitting a player (the same, a raised shield, netherite, two hits, a mace smash; '
-              'the victim\'s motion packet and the attacker\'s sprint) and a zombie hurting a player.'))
+              'the victim\'s motion packet and the attacker\'s sprint), a zombie hurting a player and a snowball, an egg and '
+              'arrows flying into one.'))
     print(f'server knockback: {len(CASES) - len(KNOWN)} of {len(CASES)} cases identical')
 
 

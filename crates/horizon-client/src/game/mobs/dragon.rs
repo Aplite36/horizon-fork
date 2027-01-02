@@ -274,7 +274,7 @@ horizon_client::impl_joined!(Crystal);
 horizon_mod_runtime::impl_attachment_lifetime!(Crystal);
 impl Crystal {
     /// `EntityType.END_CRYSTAL`: 2 x 2.
-    pub(super) fn bounds(&self) -> Aabb {
+    pub(in crate::game) fn bounds(&self) -> Aabb {
         let p = self.position;
         Aabb::new(
             Vec3::new(p.x - 1.0, p.y, p.z - 1.0),
@@ -1021,7 +1021,8 @@ impl Dragon {
         let (position, velocity, yaw) = horizon_client::entity_nbt::boat_from_nbt(tag)?;
         let mut d = Self::new(position, yaw, seed);
         d.velocity = velocity;
-        d.live.load(tag.get("attributes"), |_| true);
+        let named = horizon_client::entity_nbt::with_attribute_ids(tag);
+        d.live.load(named.get("attributes"), |_| true);
         // LivingEntity.readAdditionalSaveData reads Health through setHealth,
         // which clamps it to the live max health: the load in `persist` does
         // that clamp once the catalog is at hand.
