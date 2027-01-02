@@ -52,11 +52,6 @@ impl Game<'_> {
             && p.kind != ProjectileKind::EnderPearl
             && self.lan_projectile_hit(p, id, at)
         {
-            // In the shooter's turn, `guest_projectile_hit` goes on after that turn.
-            if self.lan_acting.is_some() || !shot_kind_explodes(&p.kind) {
-                return Ok(());
-            }
-            self.settle_shot_player(id);
             return self.shot_explodes(p, [at.x, at.y, at.z]);
         }
         // AbstractArrow.onHitEntity and AbstractWindCharge.onHitEntity
@@ -1135,7 +1130,7 @@ impl Game<'_> {
         }
     }
     /// Whether `hit` landed on the guest whose turn this is. Their death is settled only after
-    /// the turn (`settle_shot_player`), so a shot that explodes waits for that.
+    /// the turn (`lan_projectile_hit`), so a shot that explodes waits for that.
     fn in_victims_turn(&self, hit: Hit) -> bool {
         self.lan_acting.is_some()
             && matches!(
@@ -1148,7 +1143,7 @@ impl Game<'_> {
     }
     /// What follows `super.onHit` in `LargeFireball.onHit` and `WitherSkull.onHit`: the
     /// explosion. Nothing for any other projectile.
-    pub(super) fn shot_explodes(&mut self, p: &Projectile, at: [f64; 3]) -> Result<()> {
+    fn shot_explodes(&mut self, p: &Projectile, at: [f64; 3]) -> Result<()> {
         match p.kind {
             ProjectileKind::LargeFireball { power } => self.large_fireball_explodes(p, power, at),
             ProjectileKind::WitherSkull { .. } => self.wither_skull_explodes(p, at),
@@ -1191,11 +1186,4 @@ impl Game<'_> {
         self.combat.explosion_in_water = false;
         result
     }
-}
-/// The shots whose `onHit` explodes after the direct hit.
-pub(super) fn shot_kind_explodes(kind: &ProjectileKind) -> bool {
-    matches!(
-        kind,
-        ProjectileKind::LargeFireball { .. } | ProjectileKind::WitherSkull { .. }
-    )
 }

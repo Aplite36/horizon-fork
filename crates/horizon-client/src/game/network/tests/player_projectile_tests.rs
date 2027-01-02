@@ -3,7 +3,7 @@ use horizon_client::{
     command::args::GameMode,
     mobs::Who,
     motion::PlayerMotion,
-    projectiles::{Hit, Projectile, ProjectileKind},
+    projectiles::{Projectile, ProjectileKind},
 };
 use horizon_core::geometry::Vec3;
 
@@ -536,8 +536,7 @@ fn an_exploding_shot_destroys_the_items_of_the_player_it_killed() {
         ProjectileKind::LargeFireball { power: 1 },
         ProjectileKind::WitherSkull { dangerous: false },
     ] {
-        // Shot by nobody, then sent back by the guest 12: the blast answers to them.
-        for (health, kept, thrower) in [(1.0, 0, None), (7.0, 1, None), (1.0, 0, Some(12))] {
+        for (health, kept) in [(1.0, 0), (7.0, 1)] {
             with_guests(|game| {
                 game.world.chunks.insert(
                     (0, 0),
@@ -559,25 +558,19 @@ fn an_exploding_shot_destroys_the_items_of_the_player_it_killed() {
                 shot.id = 101;
                 shot.previous = Vec3::new(6.0, 64.5, 5.0);
                 shot.velocity = Vec3::new(1.5, 0.0, 0.0);
-                let hit = Hit::Entity {
-                    who: Who::Mob(13),
-                    at,
-                };
-                if let Some(thrower) = thrower {
-                    (shot.owner, shot.guest) = (Some(Who::Player), Some(thrower));
-                    game.guest_projectile_hit(thrower, &mut shot, hit).unwrap();
-                } else {
-                    game.projectile_hit(&shot, hit).unwrap();
-                }
+                game.projectile_hit(
+                    &shot,
+                    horizon_client::projectiles::Hit::Entity {
+                        who: Who::Mob(13),
+                        at,
+                    },
+                )
+                .unwrap();
                 game.tick_guests();
                 let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
-                assert!(guest.dead, "{kind:?} at {health} health by {thrower:?}");
+                assert!(guest.dead, "{kind:?} at {health} health");
                 assert!(guest.inventory[0].is_none());
-                assert_eq!(
-                    game.dropped.len(),
-                    kept,
-                    "{kind:?} at {health} health by {thrower:?}"
-                );
+                assert_eq!(game.dropped.len(), kept, "{kind:?} at {health} health");
             });
         }
     }

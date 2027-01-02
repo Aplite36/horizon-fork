@@ -3,7 +3,7 @@
 use super::Game;
 use horizon_client::{
     mobs::{MobEvent, PlayerView, Who},
-    projectiles::{Hit, Projectile},
+    projectiles::{Hit, Projectile, ProjectileKind},
 };
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_gameplay::lan::mobs as gp;
@@ -384,23 +384,17 @@ impl Game<'_> {
                 };
                 let _ = g.projectile_hit(p, hit);
             });
-        }
-        conn.is_some()
-    }
-
-    /// `ServerPlayer.die` of the player with the entity id `id`, if the shot that just hit them
-    /// killed them: vanilla runs it inside the hurt, so the explosion of that shot finds their
-    /// drops in the level. Call it outside every turn: the killer's score needs the killer's own.
-    /// False when `id` is no player a shot can hit.
-    pub(super) fn settle_shot_player(&mut self, id: u32) -> bool {
-        let conn = self
-            .lan
-            .as_ref()
-            .and_then(|host| gp::find_projectile_hit_guest(&host.hub, id));
-        if let Some(conn) = conn
-            && let Some(gi) = self.guest_index(conn)
-        {
-            self.guest_die(gi, conn);
+            // `ServerPlayer.die` runs inside the hurt: a shot that explodes next finds the
+            // player's drops in the level. Inside another player's turn the death waits for the
+            // victim's own tick: the killer's score needs a turn of its own.
+            if matches!(
+                p.kind,
+                ProjectileKind::LargeFireball { .. } | ProjectileKind::WitherSkull { .. }
+            ) && self.lan_acting.is_none()
+                && let Some(gi) = self.guest_index(conn)
+            {
+                self.guest_die(gi, conn);
+            }
         }
         conn.is_some()
     }

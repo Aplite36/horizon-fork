@@ -154,26 +154,6 @@ impl Game<'_> {
         {
             self.bind_mob_attacker(id, Some(conn));
         }
-        // A shot sent back that hit another player: its blast follows their death, in the
-        // thrower's turn again.
-        if let Some(Ok(())) = result
-            && projectile_impact::shot_kind_explodes(&p.kind)
-            && let Hit::Entity {
-                who: Who::Mob(id),
-                at,
-            } = hit
-            && self.settle_shot_player(id)
-        {
-            let blast = |g: &mut Self, p: &Projectile| {
-                g.shot_lands(p, hit, |g| g.shot_explodes(p, [at.x, at.y, at.z]))
-            };
-            if let Some(result) = self.as_guest(conn, |g| blast(g, p)) {
-                return result;
-            }
-            // A mod took the thrower out of the game at that death.
-            (p.owner, p.guest) = (None, None);
-            return blast(self, p);
-        }
         match result {
             Some(r) => r,
             None => {
@@ -863,16 +843,6 @@ impl Game<'_> {
     }
     /// A projectile's hit, landed in the attack of its owner.
     pub(in crate::game) fn projectile_hit(&mut self, p: &Projectile, hit: Hit) -> Result<()> {
-        self.shot_lands(p, hit, |g| g.projectile_hit_landed(p, hit))
-    }
-    /// Runs `land`, what the shot `p` does at `hit`, as that shot's attack, then settles what it
-    /// dealt.
-    fn shot_lands(
-        &mut self,
-        p: &Projectile,
-        hit: Hit,
-        land: impl FnOnce(&mut Self) -> Result<()>,
-    ) -> Result<()> {
         let mut attack = self.projectile_attack(p);
         if matches!(hit, Hit::Entity { .. }) {
             attack.direct_nbt = self.projectile_attack_nbt(p);
@@ -904,7 +874,7 @@ impl Game<'_> {
         } else {
             None
         };
-        let result = self.with_attack(attack, land);
+        let result = self.with_attack(attack, |g| g.projectile_hit_landed(p, hit));
         if area {
             if p.owner == Some(Who::Player) {
                 self.settle_dealt_stats_of(p.guest);
