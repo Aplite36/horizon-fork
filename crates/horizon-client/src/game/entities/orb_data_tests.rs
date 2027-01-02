@@ -424,3 +424,32 @@ fn a_remote_orb_keeps_the_spawn_rotation() {
         assert_eq!(game.orbs.last().expect("an orb").rotation, [90.0, 0.0]);
     });
 }
+
+/// `ExperienceOrb.hurtServer` from `/damage`: the hit comes off the health, and an orb at 0 or
+/// below leaves the level with its scores. An `Invulnerable` one refuses what does not bypass it.
+/// (`tools/command_exec_groups/orb_command_damage.py` measures the same on vanilla.)
+#[test]
+#[ignore = "daily"]
+fn a_damage_command_wears_an_orb_down() {
+    game(|game| {
+        let id = load(game, "{Pos:[4.5d,100d,4.5d],Value:3s,Health:5s}", 1);
+        assert!(run(game, "scoreboard objectives add hurt dummy").0);
+        assert!(run(game, &format!("scoreboard players set {ORB} hurt 7")).0);
+        let said = |amount: &str| Some(format!("Applied {amount} damage to Experience Orb"));
+        assert_eq!(run(game, &format!("damage {ORB} 1.5")), (true, said("1.5")));
+        assert_eq!(orb(game, id).health, 3);
+        assert_eq!(run(game, &format!("damage {ORB} 3")), (true, said("3.0")));
+        assert!(game.orbs.is_empty());
+        assert!(!run(game, &format!("scoreboard players get {ORB} hurt")).0);
+
+        let id = load(
+            game,
+            "{Pos:[4.5d,100d,4.5d],Value:3s,Health:5s,Invulnerable:1b}",
+            1,
+        );
+        assert!(!run(game, &format!("damage {ORB} 5")).0);
+        assert_eq!(orb(game, id).health, 5);
+        assert!(run(game, &format!("damage {ORB} 1 minecraft:out_of_world")).0);
+        assert_eq!(orb(game, id).health, 4);
+    });
+}
