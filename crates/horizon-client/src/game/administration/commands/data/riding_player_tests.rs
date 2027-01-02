@@ -8,26 +8,36 @@ fn root_vehicle(game: &mut Game<'_>, conn: u32) -> Option<Tag> {
     tag.get("RootVehicle").cloned()
 }
 
-fn ride(game: &mut Game<'_>, conn: u32, command: &str) {
+/// `RideCommand.mount` on the pig.
+fn mount(game: &mut Game<'_>, conn: u32) {
     let done = game.for_player(Target::Guest(conn), |g| {
-        g.run_command(&format!("ride @s {command}"))
+        g.ride_mount(Target::Player, Target::Mob(42)).is_ok()
     });
-    assert_eq!(done, Some(true), "{conn} {command}");
+    assert_eq!(done, Some(true), "{conn}");
+}
+
+/// `RideCommand.dismount`.
+fn dismount(game: &mut Game<'_>, conn: u32) {
+    game.for_player(Target::Guest(conn), |g| g.stop_riding())
+        .unwrap();
 }
 
 #[test]
 #[ignore = "daily"]
 fn a_riding_players_data_has_the_seat_and_the_vehicle_only_they_ride() {
     crate::game::native_guest_turn_tests::with_guests(|game| {
+        game.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
         let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
         game.mobs
             .push(Mob::new(42, pig, Vec3::new(8.0, 64.0, 5.0), 0.0));
-        let mount = "mount @e[type=pig,limit=1]";
 
         // Both read in the turn that mounts, before the guest's record has the vehicle.
         let (position, vehicle) = game
             .for_player(Target::Guest(12), |g| {
-                assert!(g.run_command(&format!("ride @s {mount}")));
+                assert!(g.ride_mount(Target::Player, Target::Mob(42)).is_ok());
                 let tag = g.command_target_nbt(Target::Player).unwrap();
                 (
                     entity_nbt::position(&tag).unwrap(),
@@ -44,15 +54,15 @@ fn a_riding_players_data_has_the_seat_and_the_vehicle_only_they_ride() {
         assert_eq!(vehicle.get("Attach"), entity.get("UUID"));
 
         // `hasExactlyOnePlayerPassenger`: with a second player aboard neither has it.
-        ride(game, 13, mount);
+        mount(game, 13);
         assert_eq!(root_vehicle(game, 12), None);
         assert_eq!(root_vehicle(game, 13), None);
-        ride(game, 13, "dismount");
+        dismount(game, 13);
         assert_eq!(root_vehicle(game, 13), None);
         assert_eq!(root_vehicle(game, 12), Some(vehicle));
 
         // Reading it leaves nothing behind that a later save would bring back.
-        ride(game, 12, "dismount");
+        dismount(game, 12);
         assert_eq!(root_vehicle(game, 12), None);
         let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
         let kept = guest.saved.as_ref().and_then(|tag| tag.get("RootVehicle"));
