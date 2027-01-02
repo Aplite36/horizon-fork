@@ -1020,7 +1020,8 @@ impl Dragon {
         let (position, velocity, yaw) = horizon_client::entity_nbt::boat_from_nbt(tag)?;
         let mut d = Self::new(position, yaw, seed);
         d.velocity = velocity;
-        d.live.load(tag.get("attributes"), |_| true);
+        let named = horizon_client::entity_nbt::with_attribute_ids(tag);
+        d.live.load(named.get("attributes"), |_| true);
         // Vanilla getFloatOr/getIntOr accept any numeric tag type.
         // LivingEntity.readAdditionalSaveData reads Health through setHealth,
         // which clamps it to the live max health: the load in `persist` does

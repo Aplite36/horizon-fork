@@ -239,7 +239,9 @@ fn apply_list<'a>(
     entries: impl Iterator<Item = (&'a Tag, BaseSource)>,
 ) -> Result<()> {
     for (entry, source) in entries {
-        let Some(key) = text(entry.get("id")).and_then(|id| attributes.key(&id)) else {
+        let Some(key) = text(entry.get("id"))
+            .and_then(|id| attributes.key(&horizon_core::identifier::full(&id)))
+        else {
             continue;
         };
         let modifiers = saved_modifiers(entry);
@@ -1030,6 +1032,19 @@ mod tests {
         assert_eq!(read(&live), Some(32.0));
         live.invalidate();
         assert_eq!(read(&live), Some(32.0));
+    }
+
+    #[test]
+    fn a_player_reads_attribute_ids_without_a_namespace() {
+        for id in ["scale", ":scale", "minecraft:scale"] {
+            let mut live = player("minecraft:scale", 100.0);
+            let saved = Tag::List(vec![Tag::compound([
+                ("id", string(id)),
+                ("base", Tag::Double(2f64.to_bits())),
+            ])]);
+            apply_saved(&mut live, Some(&saved)).unwrap();
+            assert_eq!(live.computed_value_of("minecraft:scale").unwrap(), 2.0);
+        }
     }
 
     /// arismoko/horizon#3728: with a mod's widened bounds, a base past vanilla's survives a
