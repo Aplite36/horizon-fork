@@ -14,8 +14,8 @@ WORN = [
     ('zombie_horse', 'Tame:1b,', SADDLE, 'saddle', False),
     ('camel', '', SADDLE, 'saddle', False),
     ('donkey', 'Tame:1b,', SADDLE, 'saddle', False),
-    ('nautilus', '', SADDLE, 'saddle', False),
-    ('nautilus', '', BODY, 'golden_nautilus_armor', False),
+    ('nautilus', 'Owner:[I;1,2,3,4],', SADDLE, 'saddle', False),
+    ('nautilus', 'Owner:[I;1,2,3,4],', BODY, 'golden_nautilus_armor', False),
     ('llama', 'Tame:1b,', BODY, 'red_carpet', True),
     ('trader_llama', 'Tame:1b,', BODY, 'red_carpet', True),
     ('happy_ghast', '', BODY, 'red_harness', True),
@@ -41,7 +41,7 @@ def cases(cmd, setup):
                         expect_result=1)])
         return str(uuid.UUID(int=(0x33115 << 96) | number))
 
-    def die(mob, item, damage='generic'):
+    def die(mob, item, damage='generic_kill'):
         ops.extend([cmd(f'/data get entity {mob} drop_chances'), cmd(f'/damage {mob} 2000 {damage}'),
                     {'op': 'tick', 'n': 1},
                     cmd(f'/execute if entity @e[type=item,nbt={{Item:{{id:"minecraft:{item}"}}}}]'),
