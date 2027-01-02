@@ -103,6 +103,44 @@ fn a_summoned_orb_keeps_the_position_it_was_asked_for() {
     });
 }
 
+/// The reply names the orb, also when a mod answers its join by spawning another entity.
+#[test]
+#[ignore = "daily"]
+fn a_summoned_orb_is_named_by_itself_when_its_join_spawns_another_entity() {
+    use mod_api::{EntityJoinLevelEvent, Flow, Hooks, ModEntry, ServerHost};
+
+    struct PigPerOrb;
+    #[mod_api::__subscriptions]
+    impl Hooks for PigPerOrb {
+        fn entity_join_level(
+            &self,
+            host: &mut dyn ServerHost,
+            event: &mut EntityJoinLevelEvent<'_>,
+        ) -> Flow {
+            if event.kind == "minecraft:experience_orb" {
+                host.summon(
+                    "minecraft:overworld",
+                    "minecraft:pig",
+                    [1.5, 100.0, 1.5],
+                    Default::default(),
+                );
+            }
+            Flow::Continue
+        }
+    }
+    let mods: mod_api::Mods = vec![ModEntry::new("pig-per-orb", Box::new(PigPerOrb))].into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            assert!(game.run_command("summon minecraft:experience_orb 4.5 100 4.5"));
+            assert_eq!(game.mobs.len(), 1, "the mod's pig");
+            let orb = game.orbs.last().expect("an orb").id;
+            let uuid = horizon_client::save::uuid_text(game.persist.uuid_of(orb).unwrap());
+            let reply = game.ui.chat.recent_components(1).remove(0);
+            assert_eq!(reply["with"][0]["insertion"], uuid.as_str());
+        });
+    });
+}
+
 /// `ItemEntity.getName` in command feedback: a dropped item with no authored
 /// name is named by its description translation (`block.minecraft.stone`),
 /// with no literal fallback baked in for one language; an authored

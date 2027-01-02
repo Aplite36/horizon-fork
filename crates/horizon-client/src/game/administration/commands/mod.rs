@@ -599,8 +599,8 @@ impl Game<'_> {
             _ => self.other_display_name(t),
         }
     }
-    /// `Entity.getName` of an entity that is no player.
-    pub(super) fn target_bare_name(&self, t: Target) -> Text {
+    /// `Entity.getName` of an entity that is no player, mob or dragon.
+    pub(super) fn other_bare_name(&self, t: Target) -> Text {
         match t {
             // ItemEntity.getName: its CustomName, else the stack's
             // `getItemName`: a part's `item_name`, else the name its contents
@@ -632,9 +632,6 @@ impl Game<'_> {
                 }
                 self.target_type_name(t)
             }
-            Target::Mob(id) => self
-                .mob_by_id(id)
-                .map_or_else(|| Text::translate("entity.", &[]), |m| m.command_name()),
             // `Entity.getName`: the name the stand has now. A name tag changes
             // it after the stand's compound was loaded. Until then the loaded
             // component answers: the live text has its `§` codes resolved, and
@@ -656,7 +653,6 @@ impl Game<'_> {
                     (None, _) => Text::translate("entity.minecraft.armor_stand", &[]),
                 }
             }
-            Target::Dragon(id) => self.dragon_name(id),
             Target::General(id) => self
                 .general_row(id)
                 .and_then(|row| row.custom_name.clone())

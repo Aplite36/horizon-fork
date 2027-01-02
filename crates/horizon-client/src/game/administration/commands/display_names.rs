@@ -48,10 +48,20 @@ impl Game<'_> {
         let kind = horizon_client::command::args::normalize(&m.kind.id);
         display_name(&name, self.mob_team_of(m), &kind, self.persist.uuid_of(id))
     }
+    /// `Entity.getName` of an entity that is no player.
+    pub(super) fn target_bare_name(&self, t: Target) -> Text {
+        match t {
+            Target::Mob(id) => self
+                .mob_by_id(id)
+                .map_or_else(|| Text::translate("entity.", &[]), |m| m.command_name()),
+            Target::Dragon(id) => self.dragon_name(id),
+            _ => self.other_bare_name(t),
+        }
+    }
     /// `Entity.getDisplayName` of an entity that is no player, mob or dragon,
     /// as [`mob_command_name`](Self::mob_command_name) for a mob.
     pub(super) fn other_display_name(&self, t: Target) -> Text {
-        self.named_display_name(t, &self.target_bare_name(t))
+        self.named_display_name(t, &self.other_bare_name(t))
     }
     /// [`other_display_name`](Self::other_display_name) of `t`, whose `getName` is `name`.
     pub(super) fn named_display_name(&self, t: Target, name: &Text) -> Text {
@@ -152,7 +162,7 @@ impl Game<'_> {
         )
     }
     /// `EnderDragon.getName`: its CustomName, else "Ender Dragon".
-    pub(super) fn dragon_name(&self, id: u32) -> Text {
+    fn dragon_name(&self, id: u32) -> Text {
         match self.persist_raw(id).and_then(|r| r.get("CustomName")) {
             Some(c) => {
                 horizon_client::scoreboard::comp_text(&horizon_client::scoreboard::tag_to_json(c))

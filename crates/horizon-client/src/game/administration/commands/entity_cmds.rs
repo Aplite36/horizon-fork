@@ -382,13 +382,14 @@ impl Game<'_> {
                         0,
                     );
                     let (_, uuid) = crate::game::item_entities::orb_random();
-                    self.persist.uuids.insert(orb.id, uuid);
+                    let id = orb.id;
+                    self.persist.uuids.insert(id, uuid);
                     self.orbs.push(orb);
                     // tryAddFreshEntityWithPassengers refused: ERROR_DUPLICATE_UUID.
-                    if !self.native_joins_flush(false, self.next_entity) {
+                    if !self.native_joins_flush(false, id) {
                         return Err(err("commands.summon.failed.uuid", &[]));
                     }
-                    name = self.summoned_name(Target::Orb(self.next_entity));
+                    name = self.summoned_name(Target::Orb(id));
                 }
                 "lightning_bolt" => {
                     let block = [
